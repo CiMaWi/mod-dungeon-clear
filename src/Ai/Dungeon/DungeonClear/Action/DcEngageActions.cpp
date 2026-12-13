@@ -2904,6 +2904,46 @@ namespace
         }
         return yards;
     }
+
+    // A member the dungeon finder brought in: its group is the finder's (WD6c).
+    bool InFinderGroup(Player* bot)
+    {
+        Group const* const group = bot->GetGroup();
+        return group && group->isLFGGroup();
+    }
+
+    // The finder's way out (dungeons WD6c): what a player's client sends from the finder's teleport button, queued on
+    // the bot's own session so the world thread's session update hands it to the finder, which takes the member back
+    // to where it joined (the core refuses it dead, falling, fighting, on a vehicle or on another map than the
+    // finder's dungeon). False once the tries are spent: the walk or the stone decide then.
+    bool AskFinder(Player* bot, DcExitWalk& exit, uint32 now)
+    {
+        if (exit.finderSentMs)
+        {
+            if (getMSTimeDiff(exit.finderSentMs, now) < DcExitRules::kFinderWaitMs)
+                return true;
+            exit.finderSentMs = 0;
+            LOG_INFO("playerbots.dungeonclear", "[DC:{}] leaving the instance: finder try {} did not take it out",
+                     bot->GetName(), exit.finderTries);
+        }
+        if (!DcExitRules::TakesFinder(InFinderGroup(bot), exit.finderTries))
+        {
+            LOG_INFO("playerbots.dungeonclear",
+                     "[DC:{}] leaving the instance: no finder way out after {} tr(ies) -> the walk or the stone",
+                     bot->GetName(), exit.finderTries);
+            exit.way = DcExitRules::Way::None;
+            return false;
+        }
+        ++exit.finderTries;
+        exit.finderSentMs = now;
+        bool const out = true;
+        WorldPacket* const packet = new WorldPacket(CMSG_LFG_TELEPORT, 1);
+        *packet << out;
+        bot->GetSession()->QueuePacket(packet);
+        LOG_INFO("playerbots.dungeonclear", "[DC:{}] leaving the instance: the finder's teleport out (try {})",
+                 bot->GetName(), exit.finderTries);
+        return true;
+    }
 }
 
 bool DungeonClearDisableOnClearedAction::Execute(Event /*event*/)
@@ -2937,6 +2977,12 @@ bool DungeonClearLeaveInstanceAction::Execute(Event /*event*/)
     uint32 const now = std::max<uint32>(getMSTime(), 1u);
     if (exit->way == DcExitRules::Way::None)
         Decide(*exit, now);
+    if (exit->way == DcExitRules::Way::Finder)
+    {
+        if (AskFinder(bot, *exit, now))
+            return true;
+        Decide(*exit, now);  // the tries spent: the walk or the stone
+    }
     // Both may end the leaving (rs.exit reset): nothing reads `exit` after them.
     return exit->way == DcExitRules::Way::Hearth ? Hearth(rs, *exit, now) : Walk(rs, *exit, now);
 }
@@ -2982,6 +3028,14 @@ void DungeonClearLeaveInstanceAction::BuildRoute(DcExitWalk& exit)
 
 void DungeonClearLeaveInstanceAction::Decide(DcExitWalk& exit, uint32 now)
 {
+    // A party the finder brought in leaves by the finder first: no route to build for it.
+    if (DcExitRules::TakesFinder(InFinderGroup(bot), exit.finderTries))
+    {
+        exit.way = DcExitRules::Way::Finder;
+        LOG_INFO("playerbots.dungeonclear", "[DC:{}] leaving the instance: a dungeon finder group -> finder",
+                 bot->GetName());
+        return;
+    }
     BuildRoute(exit);
     bool const ready = StoneReady();
     exit.walkYd = exit.path.reachable ? RouteYards(bot, exit.path) : 0.0f;

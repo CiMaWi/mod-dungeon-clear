@@ -8,8 +8,8 @@
 
 #include <cstdint>
 
-// The game-free half of leaving the instance after a finished run (dungeons WD3a): which way a member leaves by,
-// how long its walk out may take, what a walk past that time does and which `DungeonRun leave <way>` word the
+// The game-free half of leaving the instance after a finished run (dungeons WD3a; the finder's way, WD6c): which
+// way a member leaves by, how long its walk out may take, what a walk past that time does and which `DungeonRun leave <way>` word the
 // member writes once it stands outside. DungeonClearLeaveInstanceAction gathers the facts (the stone, the route,
 // the clock); the choices are made here, pinned by tests/dc-exit-rules-selftest.cpp.
 namespace DcExitRules
@@ -19,7 +19,20 @@ namespace DcExitRules
         None,    // not decided yet (the member has not had its first leave tick)
         Walk,    // walk to the instance's exit and step into its trigger
         Hearth,  // use the hearthstone
+        Finder,  // the dungeon finder's teleport out, back to where the member joined it (WD6c)
     };
+
+    // The finder's port is a far teleport at the world thread's next session update; a member still inside after
+    // this long counts the try as failed (the core refuses a dead, falling or fighting member, or another map).
+    inline constexpr uint32_t kFinderWaitMs = 10000;
+    inline constexpr uint32_t kMaxFinderTries = 2;
+
+    // The finder's way out comes first for a member the finder brought in (its group is a dungeon finder group), as
+    // the entrance it used may be one no walk reaches; once its tries are spent, the walk or the stone (Choose).
+    inline bool TakesFinder(bool finderGroup, uint32_t finderTries)
+    {
+        return finderGroup && finderTries < kMaxFinderTries;
+    }
 
     // A walk longer than this takes the stone when it is ready, as a player would rather hearth than walk back
     // through a whole cleared dungeon. 300 yd is about 45 s of running, several minutes on a winding route.
@@ -88,6 +101,8 @@ namespace DcExitRules
                 return "leave walk";
             case Way::Hearth:
                 return "leave hearth";
+            case Way::Finder:
+                return "leave finder";
             default:
                 return nullptr;
         }

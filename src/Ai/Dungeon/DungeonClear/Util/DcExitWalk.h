@@ -32,6 +32,8 @@ struct DcExitWalk
     uint32 hearthTries = 0;
     uint32 hearthCastMs = 0;  // getMSTime() of the cast in flight (0: none)
     uint32 routeBuilds = 0;
+    uint32 finderTries = 0;
+    uint32 finderSentMs = 0;  // getMSTime() of the finder port asked for (0: none)
 
     ChunkedPathfinder::Result path;
     DungeonFollowerState follower;

@@ -4,7 +4,8 @@
  */
 
 // Standalone check of the rules for leaving the instance after a finished run
-// (src/Ai/Dungeon/DungeonClear/Util/DcExitRules.h, dungeons WD3a): the way a member leaves by, the walk's deadline,
+// (src/Ai/Dungeon/DungeonClear/Util/DcExitRules.h, dungeons WD3a; the finder's way, WD6c): the way a member leaves
+// by, the finder's way first for a member it brought in, the walk's deadline,
 // what an overdue walk and a failed hearth do next, the leave row's word, and the glide's rejoin watch
 // (Util/DcProgressWatchdog.h, the WD3 review fix). Run by the hub's
 // `node tools/selftests.js --repo <mod-dungeon-clear>` (tests/selftests.json).
@@ -48,6 +49,13 @@ int main()
     Check(DcExitRules::Choose(true, false, 40.0f) == Way::Hearth, "ready stone, no route to the exit: hearth");
     Check(DcExitRules::Choose(false, true, longWalk * 4.0f) == Way::Walk, "no stone, long walk: walk");
     Check(DcExitRules::Choose(false, false, 0.0f) == Way::Walk, "no stone, no route: walk what there is");
+
+    // The finder's way: first for a member of a finder group, for its tries; then the walk or the stone decide.
+    Check(DcExitRules::TakesFinder(true, 0), "finder group, no try yet: the finder");
+    Check(DcExitRules::TakesFinder(true, DcExitRules::kMaxFinderTries - 1), "finder group, a try left: the finder");
+    Check(!DcExitRules::TakesFinder(true, DcExitRules::kMaxFinderTries), "finder group, tries spent: walk or stone");
+    Check(!DcExitRules::TakesFinder(false, 0), "a party that came in by the entrance: never the finder");
+    Check(DcExitRules::kMaxFinderTries >= 1 && DcExitRules::kFinderWaitMs > 0, "the finder is tried, and waited for");
 
     // The deadline: grows with the walk, never below the base, bounded for a nonsense length.
     Check(DcExitRules::WalkDeadlineMs(0.0f) == DcExitRules::kWalkBaseMs, "no walk: the base");
@@ -94,6 +102,7 @@ int main()
     // The leave row's word.
     Check(Same(DcExitRules::LeaveWord(Way::Walk), "leave walk"), "walk word");
     Check(Same(DcExitRules::LeaveWord(Way::Hearth), "leave hearth"), "hearth word");
+    Check(Same(DcExitRules::LeaveWord(Way::Finder), "leave finder"), "finder word");
     Check(DcExitRules::LeaveWord(Way::None) == nullptr, "no way, no row");
 
     std::cout << "dc-exit-rules: " << passed << " passed, " << failed << " failed\n";
