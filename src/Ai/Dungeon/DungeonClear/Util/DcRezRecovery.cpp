@@ -11,6 +11,7 @@
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcCombatFlag.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcGrantRow.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
@@ -876,8 +877,14 @@ namespace DcRezRecovery
                 // behind at the boss.
                 member->RemoveAurasDueToSpell(27827);
                 member->ResurrectPlayer(1.0f, /*applySickness*/ false);
+                RecordGrant(member, DcRunRowRules::Grant::Revive, 0, row->mapId);
                 member->SpawnCorpseBones();
             }
+            // A released ghost can stand on another map: no yards then.
+            uint32 const moved = member->GetMapId() == row->mapId
+                                     ? static_cast<uint32>(member->GetExactDist(destX, destY, destZ))
+                                     : 0;
+            RecordGrant(member, DcRunRowRules::Grant::TpWipe, moved, row->mapId);
             member->TeleportTo(row->mapId, destX, destY, destZ, destO);
         };
 

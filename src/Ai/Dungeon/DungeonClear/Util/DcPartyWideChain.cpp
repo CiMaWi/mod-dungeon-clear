@@ -21,6 +21,7 @@
 
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcGrantRow.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRawPathDrive.h"
@@ -95,6 +96,7 @@ namespace
         bot->GetMotionMaster()->Clear();
         bot->RemoveUnitMovementFlag(MOVEMENTFLAG_FALLING | MOVEMENTFLAG_FALLING_FAR |
                                     MOVEMENTFLAG_SWIMMING);
+        RecordGrant(bot, DcRunRowRules::Grant::TpFall, static_cast<uint32>(bot->GetExactDist(tx, ty, tz)));
         bot->NearTeleportTo(tx, ty, tz, bot->GetOrientation(), /*casting*/ false,
                             /*vehicle*/ false, /*withPet*/ true);
         if (finalise)

@@ -31,6 +31,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcCoreCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFlightLeg.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFormGate.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcGrantRow.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcOculusDriverDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcOculusFlightDecision.h"
@@ -443,7 +444,8 @@ bool DungeonClearOculusRiderAction::Execute(Event /*event*/)
         }
 
         case RiderAction::FabricateEssence:
-            bot->AddItem(colour.essence, 1);
+            if (bot->AddItem(colour.essence, 1))
+                RecordGrant(bot, DcRunRowRules::Grant::Item, colour.essence);
             if (in.island == SITE_R1_GIVERS)
                 LOG_WARN("playerbots.dungeonclear",
                          "[DC:{}] DcOc WARN essence fabricated: {} has had no {} essence for {}s on Drakos's "
@@ -562,7 +564,11 @@ bool DungeonClearOculusRiderAction::Execute(Event /*event*/)
             {
                 gap = bot->GetPositionZ() - snap.z;
                 if (gap > 0.5f)
+                {
+                    RecordGrant(bot, DcRunRowRules::Grant::TpSettle,
+                                static_cast<uint32>(bot->GetExactDist(snap.x, snap.y, snap.z + 0.1f)));
                     bot->NearTeleportTo(snap.x, snap.y, snap.z + 0.1f, bot->GetOrientation());
+                }
             }
             st.ClearOcLeg();
             st.ocBaseGuid.Clear();

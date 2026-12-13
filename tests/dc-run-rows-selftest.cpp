@@ -4,7 +4,8 @@
  */
 
 // Standalone check of the run's DungeonRun row rules (src/Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h, dungeons
-// WD1b): the end words, the death funnel's end and wipe kind, the run's minutes and a boss row's index. Run by the
+// WD1b, WD1c): the end words, the death funnel's end and wipe kind, the grant words, the run's minutes and a boss
+// row's index. Run by the
 // hub's `node tools/selftests.js --repo <mod-dungeon-clear>` (tests/selftests.json).
 #include <cstdint>
 #include <cstring>
@@ -35,6 +36,7 @@ bool Same(char const* a, char const* b) { return a && b && std::strcmp(a, b) == 
 int main()
 {
     using DcRunRowRules::End;
+    using DcRunRowRules::Grant;
     using Reason = DcRezDecision::Reason;
 
     // End words: the four of world-log.md's DungeonRun row; a moved run writes none.
@@ -60,6 +62,18 @@ int main()
         std::string const w = DcRunRowRules::WipeWord(r);
         Check(w.rfind("wipe ", 0) == 0 && w.find(' ', 5) == std::string::npos, "one detail word: " + w);
     }
+
+    // Grant words: one per kind of handout, each "grant <kind>".
+    Check(Same(DcRunRowRules::GrantWord(Grant::Item), "grant item"), "grant item");
+    Check(Same(DcRunRowRules::GrantWord(Grant::Revive), "grant revive"), "grant revive");
+    Check(Same(DcRunRowRules::GrantWord(Grant::TpStranded), "grant tp_stranded"), "grant tp_stranded");
+    Check(Same(DcRunRowRules::GrantWord(Grant::TpBreath), "grant tp_breath"), "grant tp_breath");
+    Check(Same(DcRunRowRules::GrantWord(Grant::TpGap), "grant tp_gap"), "grant tp_gap");
+    Check(Same(DcRunRowRules::GrantWord(Grant::TpParty), "grant tp_party"), "grant tp_party");
+    Check(Same(DcRunRowRules::GrantWord(Grant::TpSettle), "grant tp_settle"), "grant tp_settle");
+    Check(Same(DcRunRowRules::GrantWord(Grant::TpFall), "grant tp_fall"), "grant tp_fall");
+    Check(Same(DcRunRowRules::GrantWord(Grant::TpWipe), "grant tp_wipe"), "grant tp_wipe");
+    Check(Same(DcRunRowRules::GrantWord(Grant::TpSeat), "grant tp_seat"), "grant tp_seat");
 
     // Minutes: rounded, 0 for an unknown start, across getMSTime's wrap.
     Check(DcRunRowRules::Minutes(0, 600000) == 0, "unknown start -> 0");

@@ -25,6 +25,7 @@
 #include "ModelIgnoreFlags.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcBossStandDown.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFormGate.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcGrantRow.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
 #include "Log.h"
 #include "MotionMaster.h"
@@ -246,6 +247,7 @@ namespace
             float const ty = ly + std::sin(angle) * off;
 
             member->GetMotionMaster()->Clear();
+            RecordGrant(member, DcRunRowRules::Grant::TpGap, static_cast<uint32>(member->GetExactDist(tx, ty, lz)));
             member->NearTeleportTo(tx, ty, lz, member->GetOrientation(),
                                    /*casting*/ false, /*vehicle*/ false, /*withPet*/ true);
             ++idx;
@@ -392,6 +394,7 @@ namespace
 void DungeonEventExecutor::RelocateParty(Player* bot, AiObjectContext* context, float lx, float ly, float lz)
 {
     bot->GetMotionMaster()->Clear();
+    RecordGrant(bot, DcRunRowRules::Grant::TpParty, static_cast<uint32>(bot->GetExactDist(lx, ly, lz)));
     bot->NearTeleportTo(lx, ly, lz, bot->GetOrientation());
     PullStrandedFollowersAcross(bot, lx, ly, lz);
     // Backstop for whatever combat survived the caller's combat gate (a
@@ -809,6 +812,7 @@ StepResult DungeonEventExecutor::RunStep(Player* bot, AiObjectContext* context,
                 bot->AddItem(step.itemId, 1);
                 if (!bot->HasItemCount(step.itemId, 1))
                     return StepResult::Running;  // bags full this tick — retry
+                RecordGrant(bot, DcRunRowRules::Grant::Item, step.itemId);
                 LOG_INFO("playerbots.dungeonclear",
                          "[DC:{}] event-step Use GO '{}': granted carried item {}",
                          bot->GetName(), go->GetName(), step.itemId);
@@ -1097,8 +1101,12 @@ StepResult DungeonEventExecutor::RunStep(Player* bot, AiObjectContext* context,
             // floor we routed to). Settle the leader exactly on the landing so stock
             // nav resumes cleanly (and the followers fan out around it there).
             if (std::fabs(bot->GetPositionZ() - step.landZ) > 3.0f)
+            {
+                RecordGrant(bot, DcRunRowRules::Grant::TpSettle,
+                            static_cast<uint32>(bot->GetExactDist(step.landX, step.landY, step.landZ)));
                 bot->NearTeleportTo(step.landX, step.landY, step.landZ,
                                     bot->GetOrientation());
+            }
             PullStrandedFollowersAcross(bot, step.landX, step.landY, step.landZ);
             return StepResult::Done;
         }
@@ -1242,6 +1250,7 @@ StepResult DungeonEventExecutor::RunStep(Player* bot, AiObjectContext* context,
                 item = bot->GetItemByEntry(step.itemId);
                 if (!item)
                     return StepResult::Running;  // bags full this tick — retry
+                RecordGrant(bot, DcRunRowRules::Grant::Item, step.itemId);
             }
             LOG_INFO("playerbots.dungeonclear",
                      "[dungeon-clear] {} event-step UseItem {} (encounter trigger)",
@@ -1344,6 +1353,8 @@ StepResult DungeonEventExecutor::RunStep(Player* bot, AiObjectContext* context,
             {
                 bot->AddItem(step.itemId, 1);
                 item = bot->GetItemByEntry(step.itemId);
+                if (item)
+                    RecordGrant(bot, DcRunRowRules::Grant::Item, step.itemId);
             }
             if (!item)
                 return StepResult::Running;  // bags full this tick — retry
@@ -1419,6 +1430,7 @@ StepResult DungeonEventExecutor::RunStep(Player* bot, AiObjectContext* context,
                 item = bot->GetItemByEntry(step.itemId);
                 if (!item)
                     return StepResult::Running;  // bags full this tick — retry
+                RecordGrant(bot, DcRunRowRules::Grant::Item, step.itemId);
             }
 
             // 4. WAIT OUT THE ITEM'S OWN COOLDOWN. 37888 carries a 10s

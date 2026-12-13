@@ -12,6 +12,7 @@
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcBossStandDown.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcCombatFlag.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcGrantRow.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPartyState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPullPlanner.h"
@@ -310,6 +311,8 @@ namespace DcStrandedRecovery
             float const ty = ly + std::sin(angle) * off;
 
             member->GetMotionMaster()->Clear();
+            RecordGrant(member, DcRunRowRules::Grant::TpStranded,
+                        static_cast<uint32>(member->GetExactDist(tx, ty, lz)));
             member->NearTeleportTo(tx, ty, lz, member->GetOrientation(),
                                    /*casting*/ false, /*vehicle*/ false, /*withPet*/ true);
             ++moved;

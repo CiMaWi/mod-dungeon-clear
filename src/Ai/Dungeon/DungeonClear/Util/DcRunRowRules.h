@@ -70,6 +70,50 @@ namespace DcRunRowRules
         }
     }
 
+    // What the driver puts on a bot without the bot doing it: an item, a revive, or a teleport by its cause. Every
+    // such site writes one row (DcGrantRow.h), so a run's handouts can be counted.
+    enum class Grant : uint8_t
+    {
+        Item,        // an item added to the bags
+        Revive,      // a resurrection no member cast
+        TpStranded,  // a member left out of range, brought to the tank
+        TpBreath,    // a member under water with no swim leg, brought to the tank
+        TpGap,       // a follower brought across a gap the leader crossed
+        TpParty,     // the leader, moved on by a scripted party relocation
+        TpSettle,    // set down on a landing after a fall or a dismount
+        TpFall,      // a fall on a scripted crossing: back to its start or on to its end
+        TpWipe,      // the raid regroup at the entrance after a wipe
+        TpSeat,      // put on a seat at a scripted board
+    };
+
+    // The grant row's word.
+    inline char const* GrantWord(Grant grant)
+    {
+        switch (grant)
+        {
+            case Grant::Item:
+                return "grant item";
+            case Grant::Revive:
+                return "grant revive";
+            case Grant::TpStranded:
+                return "grant tp_stranded";
+            case Grant::TpBreath:
+                return "grant tp_breath";
+            case Grant::TpGap:
+                return "grant tp_gap";
+            case Grant::TpParty:
+                return "grant tp_party";
+            case Grant::TpSettle:
+                return "grant tp_settle";
+            case Grant::TpFall:
+                return "grant tp_fall";
+            case Grant::TpWipe:
+                return "grant tp_wipe";
+            default:
+                return "grant tp_seat";
+        }
+    }
+
     // A run's whole minutes, rounded, from its start stamp to now (getMSTime values; the difference wraps like
     // getMSTimeDiff). 0 when the start is unknown (stamp 0).
     inline uint32_t Minutes(uint32_t startMs, uint32_t nowMs)
