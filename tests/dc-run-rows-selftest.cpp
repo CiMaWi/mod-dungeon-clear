@@ -63,6 +63,18 @@ int main()
         Check(w.rfind("wipe ", 0) == 0 && w.find(' ', 5) == std::string::npos, "one detail word: " + w);
     }
 
+    // The dungeon purpose's outcome (WD5c): all cleared is done, a run-ending failure or wipe fails, the rest says
+    // nothing.
+    using DcRunRowRules::RunOutcome;
+    Check(DcRunRowRules::OutcomeOf(End::Done) == RunOutcome::Done, "outcome: all cleared -> done");
+    Check(DcRunRowRules::OutcomeOf(End::Failed) == RunOutcome::Failed, "outcome: failed -> failed");
+    Check(DcRunRowRules::OutcomeOf(End::WipedOut) == RunOutcome::Failed, "outcome: wiped out -> failed");
+    Check(DcRunRowRules::OutcomeOf(End::Abandoned) == RunOutcome::None, "outcome: abandoned -> nothing");
+    Check(DcRunRowRules::OutcomeOf(End::None) == RunOutcome::None, "outcome: moved to another tank -> nothing");
+    Check(DcRunRowRules::OutcomeOf(DcRunRowRules::EndOfDeath(Reason::Wipe)) == RunOutcome::Failed &&
+              DcRunRowRules::OutcomeOf(DcRunRowRules::EndOfDeath(Reason::TimedOut)) == RunOutcome::Failed,
+          "outcome: every death the funnel ends on fails the purpose");
+
     // Grant words: one per kind of handout, each "grant <kind>".
     Check(Same(DcRunRowRules::GrantWord(Grant::Item), "grant item"), "grant item");
     Check(Same(DcRunRowRules::GrantWord(Grant::Revive), "grant revive"), "grant revive");

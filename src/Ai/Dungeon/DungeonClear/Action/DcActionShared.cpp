@@ -26,6 +26,7 @@
 #include "DisableMgr.h"
 #include "GameObject.h"
 #include "Group.h"
+#include "GroupPurposeMgr.h"
 #include "InstanceScript.h"
 #include "Log.h"
 #include "Map.h"
@@ -346,9 +347,19 @@ namespace DcActionShared
         // are deliberately separate (their pre-run lifetime differs).
         DcRun::Of(ctx).Reset();
         if (bot && wasEnabled)
+        {
             if (char const* word = DcRunRowRules::EndWord(end))
                 EventLog::DungeonRun(bot, runMap ? runMap : bot->GetMapId(), word, 0,
                                      DcRunRowRules::Minutes(startMs, getMSTime()));
+            // The party's dungeon purpose hears how its run ended (dungeons WD5c); a group without one ignores it.
+            // The bot's own group, read on its thread; the call only queues, the world thread ends the purpose once
+            // the members are out.
+            DcRunRowRules::RunOutcome const outcome = DcRunRowRules::OutcomeOf(end);
+            if (outcome != DcRunRowRules::RunOutcome::None)
+                if (Group* group = bot->GetGroup())
+                    GroupPurposeMgr::Instance().QueueRunEnd(group->GetGUID().GetCounter(),
+                                                            outcome == DcRunRowRules::RunOutcome::Done);
+        }
         if (bot)
         {
             DcStatusPublisher::UnmarkActiveTank(bot->GetGUID());

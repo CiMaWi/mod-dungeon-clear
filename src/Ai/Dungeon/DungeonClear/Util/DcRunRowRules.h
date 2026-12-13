@@ -46,6 +46,31 @@ namespace DcRunRowRules
         }
     }
 
+    // What a run's end tells the party's dungeon purpose (dungeons WD5c, through mod-playerbots'
+    // GroupPurposeMgr::QueueRunEnd): all cleared is done; a failure or a wipe that ends the run (the second at the
+    // same place, or no way back; never the first, retried one) fails it. None and Abandoned tell it nothing: the run
+    // moved to another tank, or was switched off or left, and the purpose's deadline or a disband ends it.
+    enum class RunOutcome : uint8_t
+    {
+        None,
+        Done,
+        Failed,
+    };
+
+    inline RunOutcome OutcomeOf(End end)
+    {
+        switch (end)
+        {
+            case End::Done:
+                return RunOutcome::Done;
+            case End::Failed:
+            case End::WipedOut:
+                return RunOutcome::Failed;
+            default:
+                return RunOutcome::None;
+        }
+    }
+
     // The death funnel's end: a wipe ends the run wiped out, every other death it gives up on fails it.
     inline End EndOfDeath(DcRezDecision::Reason reason)
     {
