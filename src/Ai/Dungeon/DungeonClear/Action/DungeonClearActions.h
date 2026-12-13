@@ -596,6 +596,32 @@ public:
     bool Execute(Event event) override;
 };
 
+struct DcExitWalk;
+struct DcRunState;
+
+// Every member bot after a finished run (dungeons WD3a), paired with
+// DungeonClearLeaveInstanceTrigger. At its first tick the member builds one route
+// to the instance's nearest door exit (DcZoneLine::ExitsOf) and picks its way
+// (DcExitRules::Choose): the hearthstone for a long walk with the stone ready,
+// else the walk, glided along the route (DriveGlideToEnd) and ended by reporting
+// the exit trigger as a client does. An overdue walk takes the stone when ready,
+// else the member gives up and stays; nothing teleports it. The `leave` row is
+// written by DcStrategyGate's strip once the member stands outside.
+class DungeonClearLeaveInstanceAction : public DcMovementAction
+{
+public:
+    DungeonClearLeaveInstanceAction(PlayerbotAI* botAI) : DcMovementAction(botAI, "dungeon clear leave instance") {}
+    bool Execute(Event event) override;
+
+private:
+    bool StoneReady() const;
+    void BuildRoute(DcExitWalk& exit);
+    void Decide(DcExitWalk& exit, uint32 now);
+    bool Hearth(DcRunState& rs, DcExitWalk& exit, uint32 now);
+    bool Walk(DcRunState& rs, DcExitWalk& exit, uint32 now);
+    bool GiveUp(DcRunState& rs, char const* why);
+};
+
 // Phantom-combat escape hatch. Fired by DungeonClearBreakStuckCombatTrigger once a
 // DC member has been flagged in combat with nothing fightable (no attacker, no
 // victim, no reachable holder) for DungeonClear.StuckCombatTimeout seconds. Force-

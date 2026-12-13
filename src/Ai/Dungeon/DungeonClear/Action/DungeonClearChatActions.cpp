@@ -395,7 +395,9 @@ bool DcOnAction::Execute(Event event)
         }
     }
 
-    // Reset transient state and enable.
+    // Reset transient state and enable. A way out left from an earlier run's end
+    // (dungeons WD3a) does not survive a new run.
+    DcRun::Of(context).exit.reset();
     DcRun::Of(context).enabled = true;
     // Raid runs flip the non-interference contract (boss stand-down; see
     // DcRunState). Map::IsDungeon() was verified above, so this is the honest

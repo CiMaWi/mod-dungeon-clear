@@ -27,6 +27,7 @@ public:
         creators["dungeon clear party died"] = &DungeonClearTriggerContext::party_died;
         creators["dungeon clear rez party"] = &DungeonClearTriggerContext::rez_party;
         creators["dungeon clear all cleared"] = &DungeonClearTriggerContext::all_cleared;
+        creators["dungeon clear leave instance"] = &DungeonClearTriggerContext::leave_instance;
         creators["dungeon clear recover stranded"] = &DungeonClearTriggerContext::recover_stranded;
         creators["dungeon clear stalled"] = &DungeonClearTriggerContext::stalled;
         creators["dungeon clear follow tank"] = &DungeonClearTriggerContext::follow_tank;
@@ -88,6 +89,7 @@ private:
     static Trigger* party_died(PlayerbotAI* ai) { return new DungeonClearPartyDiedTrigger(ai); }
     static Trigger* rez_party(PlayerbotAI* ai) { return new DungeonClearRezPartyTrigger(ai); }
     static Trigger* all_cleared(PlayerbotAI* ai) { return new DungeonClearAllClearedTrigger(ai); }
+    static Trigger* leave_instance(PlayerbotAI* ai) { return new DungeonClearLeaveInstanceTrigger(ai); }
     static Trigger* recover_stranded(PlayerbotAI* ai) { return new DungeonClearRecoverStrandedTrigger(ai); }
     static Trigger* stalled(PlayerbotAI* ai) { return new DungeonClearStalledTrigger(ai); }
     static Trigger* follow_tank(PlayerbotAI* ai) { return new DungeonClearFollowTankTrigger(ai); }

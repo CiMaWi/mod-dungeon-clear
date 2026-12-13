@@ -905,6 +905,11 @@ bool DungeonClearRezPartyTrigger::IsActive()
            !DcRezRecovery::PairedTargetFor(plan, bot).IsEmpty();
 }
 
+bool DungeonClearLeaveInstanceTrigger::IsActive()
+{
+    return bot && DcRun::Of(context).exit != nullptr;
+}
+
 bool DungeonClearAllClearedTrigger::IsActive()
 {
     if (!bot)
@@ -945,6 +950,29 @@ bool DungeonClearAllClearedTrigger::IsActive()
     // loot is lost. Hold while a roll is open or a boss corpse is unlooted, for
     // at most kFinalLootWaitMs (a corpse nobody can loot must not hang the run).
     uint32 const waitMs = DcLootPolicy::kFinalLootWaitMs;
+
+    // In a fight (the trigger is in the combat engine too, dungeons WD3a): creatures
+    // that engaged after the last boss held the end until the run's deadline (the
+    // non-combat engine never ticked again). Hold the same bound, then end the run in
+    // the fight; the members' way out waits for the fight's end on its own.
+    if (bot->IsInCombat())
+    {
+        uint32 const now = getMSTime();
+        if (!rs.finalLootHoldSinceMs)
+        {
+            rs.finalLootHoldSinceMs = now ? now : 1u;
+            LOG_INFO("playerbots.dungeonclear", "[DC:{}] all cleared: in a fight, holding run end up to {}s",
+                     bot->GetName(), waitMs / IN_MILLISECONDS);
+            return false;
+        }
+        if (getMSTimeDiff(rs.finalLootHoldSinceMs, now) < waitMs)
+            return false;
+        LOG_INFO("playerbots.dungeonclear",
+                 "[DC:{}] all cleared: still in a fight after {}s -> ending run in the fight", bot->GetName(),
+                 waitMs / IN_MILLISECONDS);
+        return true;
+    }
+
     std::string const pending = DcLootPolicy::DescribePendingBossLoot(bot, bosses);
     if (pending.empty())
     {

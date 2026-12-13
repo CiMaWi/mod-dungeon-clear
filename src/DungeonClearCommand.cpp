@@ -29,6 +29,7 @@
 #include <cstdlib>
 #include <sstream>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "PlayerbotAIConfig.h"
@@ -55,6 +56,8 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
+#include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
+#include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
 
 using namespace Acore::ChatCommands;
 
@@ -373,6 +376,7 @@ public:
             { "config", HandleConfig, SEC_PLAYER, Console::No },
             { "spectate", HandleSpectate, SEC_PLAYER, Console::No },
             { "start",  HandleStart,  SEC_GAMEMASTER, Console::Yes },
+            { "cleared", HandleCleared, SEC_GAMEMASTER, Console::Yes },
             { "test",   dcTestTable },
             { "lab",    dcLabTable },
             { "dungeonqueuefill", dcQueueFillTable },
@@ -449,6 +453,44 @@ public:
         if (!DcRun::Of(leaderAI).enabled)
             return reply("refused: dc on did not start the run (its reason is in DungeonClear.log)," + where);
         return reply("ok," + where);
+    }
+
+    // `.dc cleared <bot>` (console or GM, test only, dungeons WD3a): marks every
+    // entry of the running run's roster reached, as the objective latch does
+    // (ClearedAnchors), so the run's own end follows: the all-cleared trigger, the
+    // `end done` row, the members' way out. The completed-encounter mask the
+    // driver reads cannot be set from outside. A party of bots only. One reply
+    // line, `DCCLEARED <bot>: ok ...` or `... refused: why`.
+    static bool HandleCleared(ChatHandler* handler, std::string botName)
+    {
+        auto reply = [handler, &botName](std::string const& text)
+        {
+            handler->SendSysMessage("DCCLEARED " + botName + ": " + text);
+            return true;
+        };
+        if (!DcModule::IsEnabled())
+            return reply("refused: DungeonClear.Enable is off");
+        Player* const bot = ObjectAccessor::FindPlayerByName(botName, false);
+        if (!bot || !bot->IsInWorld())
+            return reply("refused: not online");
+        if (!GET_PLAYERBOT_AI(bot) || DcPlayerbotCompat::IsSelfBot(bot))
+            return reply("refused: not a bot");
+        if (!bot->GetGroup() || !DcActionShared::IsAllBotParty(bot))
+            return reply("refused: not in a party of bots alone");
+        Player* const owner = DcLeaderSignal::FindRunOwner(bot);
+        PlayerbotAI* const ownerAI = owner ? GET_PLAYERBOT_AI(owner) : nullptr;
+        if (!ownerAI || !DcRun::Of(ownerAI).enabled)
+            return reply("refused: no run going in the party");
+        AiObjectContext* const ctx = ownerAI->GetAiObjectContext();
+        std::vector<DungeonBossInfo> const& roster =
+            ctx->GetValue<std::vector<DungeonBossInfo>>(DcKey::DungeonBosses)->Get();
+        if (roster.empty())
+            return reply("refused: the run has no roster yet");
+        std::unordered_set<uint32>& cleared = ctx->GetValue<std::unordered_set<uint32>&>(DcKey::ClearedAnchors)->Get();
+        for (DungeonBossInfo const& entry : roster)
+            cleared.insert(entry.entry);
+        return reply("ok, " + std::to_string(roster.size()) + " roster entries marked cleared, owner=" +
+                     owner->GetName() + " map=" + std::to_string(owner->GetMapId()));
     }
 
     // --- `.dc test` — the automated test-run harness ------------------------

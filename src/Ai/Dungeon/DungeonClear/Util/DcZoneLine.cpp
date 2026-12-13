@@ -8,6 +8,7 @@
 #include "DungeonClearMath.h"
 #include "DungeonClearTuning.h"
 
+#include "G3D/Vector3.h"
 #include "ObjectMgr.h"
 #include "Player.h"
 
@@ -170,6 +171,44 @@ bool DcZoneLine::SegmentClipsVolume(AreaTrigger const& at, float ax, float ay, f
     return DungeonClearMath::SegmentIntersectsAABB2D(lax, lay, lbx, lby,
                                                      -halfLength, -halfWidth,
                                                      halfLength, halfWidth);
+}
+
+std::vector<AreaTrigger> const& DcZoneLine::ExitsOf(uint32 mapId)
+{
+    using ExitIndex = std::unordered_map<uint32, std::vector<AreaTrigger>>;
+    // Built once from the zone-line index and the teleports onto each map, by
+    // value and lazily for the reasons Index() gives.
+    static ExitIndex const exits = []
+    {
+        std::unordered_map<uint32, std::vector<G3D::Vector3>> arrivals;
+        for (auto const& [triggerId, teleport] : sObjectMgr->GetAllAreaTriggerTeleports())
+            arrivals[teleport.target_mapId].emplace_back(teleport.target_X, teleport.target_Y, teleport.target_Z);
+
+        ExitIndex built;
+        for (auto const& [map, lines] : Index())
+        {
+            std::vector<AreaTrigger>& doors = built[map];
+            auto const landed = arrivals.find(map);
+            for (AreaTrigger const& at : lines)
+            {
+                if (landed == arrivals.end())
+                    break;
+                G3D::Vector3 const centre(at.x, at.y, at.z);
+                for (G3D::Vector3 const& arrival : landed->second)
+                    if ((arrival - centre).length() <= ExitNearArrival)
+                    {
+                        doors.push_back(at);
+                        break;
+                    }
+            }
+            if (doors.empty())
+                doors = lines;
+        }
+        return built;
+    }();
+    static std::vector<AreaTrigger> const none;
+    auto const itr = exits.find(mapId);
+    return itr == exits.end() ? none : itr->second;
 }
 
 bool DcZoneLine::MapHasZoneLines(uint32 mapId)

@@ -146,6 +146,16 @@ public:
     bool IsActive() override;
 };
 
+// Every member bot after a finished run (dungeons WD3a): active while the run's end
+// has handed this bot a way out of the instance (DcRunState::exit). One state read;
+// DungeonClearLeaveInstanceAction checks the rest.
+class DungeonClearLeaveInstanceTrigger : public Trigger
+{
+public:
+    DungeonClearLeaveInstanceTrigger(PlayerbotAI* botAI) : Trigger(botAI, "dungeon clear leave instance", 1) {}
+    bool IsActive() override;
+};
+
 // Stranded-member recovery failsafe. Fires ONLY on the leader tank when the run
 // has shown no progress for DungeonClear.StrandedRecoveryNoProgressSecs while a
 // bot party member is stuck out of range (fell under the world / wedged in

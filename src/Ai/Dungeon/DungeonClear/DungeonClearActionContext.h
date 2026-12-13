@@ -32,6 +32,7 @@ public:
         creators["dungeon clear disable on death"] = &DungeonClearActionContext::disable_on_death;
         creators["dungeon clear rez party"] = &DungeonClearActionContext::rez_party;
         creators["dungeon clear disable on cleared"] = &DungeonClearActionContext::disable_on_cleared;
+        creators["dungeon clear leave instance"] = &DungeonClearActionContext::leave_instance;
         creators["dungeon clear break stuck combat"] = &DungeonClearActionContext::break_stuck_combat;
         creators["dungeon clear recover stranded"] = &DungeonClearActionContext::recover_stranded;
         creators["dungeon clear door blocked"] = &DungeonClearActionContext::door_blocked;
@@ -104,6 +105,7 @@ private:
     static Action* disable_on_death(PlayerbotAI* ai) { return new DungeonClearDisableOnDeathAction(ai); }
     static Action* rez_party(PlayerbotAI* ai) { return new DungeonClearRezPartyAction(ai); }
     static Action* disable_on_cleared(PlayerbotAI* ai) { return new DungeonClearDisableOnClearedAction(ai); }
+    static Action* leave_instance(PlayerbotAI* ai) { return new DungeonClearLeaveInstanceAction(ai); }
     static Action* break_stuck_combat(PlayerbotAI* ai) { return new DungeonClearBreakStuckCombatAction(ai); }
     static Action* recover_stranded(PlayerbotAI* ai) { return new DungeonClearRecoverStrandedAction(ai); }
     static Action* door_blocked(PlayerbotAI* ai) { return new DungeonClearDoorBlockedAction(ai); }

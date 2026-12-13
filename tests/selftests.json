@@ -6,6 +6,13 @@
                 "src"
             ],
             "success": "dc-run-rows: \\d+ passed, 0 failed"
+        },
+        {
+            "file": "dc-exit-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-exit-rules: \\d+ passed, 0 failed"
         }
     ]
 }

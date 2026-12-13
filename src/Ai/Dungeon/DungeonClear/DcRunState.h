@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <string>
 #include <utility>
 #include <unordered_map>
@@ -69,6 +70,8 @@ struct DcTestExtra
     std::string value;
     bool numeric = false;
 };
+
+struct DcExitWalk;  // Util/DcExitWalk.h
 
 struct DcRunState
 {
@@ -239,6 +242,15 @@ struct DcRunState
     // getMSTime() the all-cleared trigger first held the run end for pending boss
     // loot (0 = not holding). Capped by DcLootPolicy::kFinalLootWaitMs.
     uint32 finalLootHoldSinceMs = 0;
+
+    // === leaving the instance (every member bot, dungeons WD3a) ===================
+    // Set on each member bot of an all-bot party by DungeonClearDisableOnClearedAction
+    // AFTER the run's Reset, so the run's end hands its members a way out; read by
+    // the `dungeon clear leave instance` trigger (non-null = leaving) and its
+    // action, and by DcStrategyGate's strip, which writes the `leave` row once the
+    // member stands outside. Held by pointer so this header stays light; Reset() and
+    // `dc on` clear it, and it is bound to the instance id it was set in.
+    std::shared_ptr<DcExitWalk> exit;
 
     // === Blackwing Lair — Razorgore's orb and egg run (leader-owned) =============
     // The one encounter DC orchestrates from INSIDE a raid fight (see

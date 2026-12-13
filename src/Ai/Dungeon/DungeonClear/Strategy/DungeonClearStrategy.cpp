@@ -24,6 +24,13 @@ void DungeonClearStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
         "dungeon clear all cleared",
         { NextAction("dungeon clear disable on cleared", DcRel::AllCleared) }));
 
+    // After the run: every member bot walks out of the instance, or hearths when the
+    // walk is long and the stone is ready (dungeons WD3a). Inert until the run's end
+    // hands the member its way out (one state read).
+    triggers.push_back(new TriggerNode(
+        "dungeon clear leave instance",
+        { NextAction("dungeon clear leave instance", DcRel::LeaveInstance) }));
+
     // Stranded-member recovery failsafe (single-owner, non-combat). When the run
     // has frozen for the configured window with a bot member stuck out of range
     // (fell under the world / wedged), teleport the strays to the tank — or, when
@@ -485,6 +492,14 @@ void DungeonClearCombatStrategy::InitTriggers(std::vector<TriggerNode*>& trigger
     triggers.push_back(new TriggerNode(
         "dungeon clear break stuck combat",
         { NextAction("dungeon clear break stuck combat", DcRel::BreakStuckCombat) }));
+
+    // The run's end in a fight (dungeons WD3a): creatures that engage after the last
+    // boss must not hold the end forever (the trigger lives in the non-combat engine
+    // too). In combat it ends the run once DcLootPolicy::kFinalLootWaitMs has passed
+    // since the end was first held, fight or not.
+    triggers.push_back(new TriggerNode(
+        "dungeon clear all cleared",
+        { NextAction("dungeon clear disable on cleared", DcRel::AllCleared) }));
 
     // The in-combat half of the advanced pull: once the tank aggros, run it back
     // to the camp before releasing the party. Relevance above the stock combat
