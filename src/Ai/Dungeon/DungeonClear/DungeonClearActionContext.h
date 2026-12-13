@@ -11,6 +11,7 @@
 #include "Ai/Dungeon/DungeonClear/Action/BetterLootRollAction.h"
 #include "Ai/Dungeon/DungeonClear/Action/DungeonClearActions.h"
 #include "Ai/Dungeon/DungeonClear/Action/DungeonClearChatActions.h"
+#include "Ai/Dungeon/DungeonClear/Action/DcWipeActions.h"
 #include "Ai/Dungeon/DungeonClear/Action/StayDeadAction.h"
 
 class DungeonClearActionContext : public NamedObjectContext<Action>
@@ -32,6 +33,8 @@ public:
         creators["dungeon clear disable on death"] = &DungeonClearActionContext::disable_on_death;
         creators["dungeon clear rez party"] = &DungeonClearActionContext::rez_party;
         creators["dungeon clear disable on cleared"] = &DungeonClearActionContext::disable_on_cleared;
+        creators["dungeon clear leave instance"] = &DungeonClearActionContext::leave_instance;
+        creators["dungeon clear wipe recovery"] = &DungeonClearActionContext::wipe_recovery;
         creators["dungeon clear break stuck combat"] = &DungeonClearActionContext::break_stuck_combat;
         creators["dungeon clear recover stranded"] = &DungeonClearActionContext::recover_stranded;
         creators["dungeon clear door blocked"] = &DungeonClearActionContext::door_blocked;
@@ -87,6 +90,12 @@ public:
         // is off or the bot is outside an instance. Last-registration-wins, so
         // this replaces the playerbots creator for every bot of this class.
         creators["auto release"] = &DungeonClearActionContext::auto_release;
+
+        // Override mod-playerbots' "find corpse": after a wipe of a 5-man party
+        // (dungeons WD3b) the ghost walks back to the run's entrance and rises
+        // inside instead of taking the spirit healer (DcWipeActions.h). Inert
+        // (defers to stock) for every ghost not in a wipe's recovery.
+        creators["find corpse"] = &DungeonClearActionContext::find_corpse;
     }
 
 private:
@@ -104,6 +113,8 @@ private:
     static Action* disable_on_death(PlayerbotAI* ai) { return new DungeonClearDisableOnDeathAction(ai); }
     static Action* rez_party(PlayerbotAI* ai) { return new DungeonClearRezPartyAction(ai); }
     static Action* disable_on_cleared(PlayerbotAI* ai) { return new DungeonClearDisableOnClearedAction(ai); }
+    static Action* leave_instance(PlayerbotAI* ai) { return new DungeonClearLeaveInstanceAction(ai); }
+    static Action* wipe_recovery(PlayerbotAI* ai) { return new DungeonClearWipeRecoveryAction(ai); }
     static Action* break_stuck_combat(PlayerbotAI* ai) { return new DungeonClearBreakStuckCombatAction(ai); }
     static Action* recover_stranded(PlayerbotAI* ai) { return new DungeonClearRecoverStrandedAction(ai); }
     static Action* door_blocked(PlayerbotAI* ai) { return new DungeonClearDoorBlockedAction(ai); }
@@ -144,6 +155,7 @@ private:
 
     static Action* better_loot_roll(PlayerbotAI* ai) { return new DungeonClearBetterLootRollAction(ai); }
     static Action* auto_release(PlayerbotAI* ai) { return new DungeonClearStayDeadAction(ai); }
+    static Action* find_corpse(PlayerbotAI* ai) { return new DungeonClearFindCorpseAction(ai); }
 };
 
 #endif

@@ -454,3 +454,15 @@ TEST(DungeonClearRelevanceTest, PullOutranksTheObjectiveDriverItCanStarve)
     // all alike — the stand-down has to be authoritative, not advisory.
     EXPECT_GT(DcRel::Pull, DcRel::EventDue);
 }
+
+// Leaving the instance after a finished run (dungeons WD3a). The end hands out the
+// way out, so the walk ranks below AllCleared; above StrandedRecovery and the
+// driving ladder (inert once the run has ended) and the follower rungs, so a
+// member's walk owns its ticks.
+TEST(DungeonClearRelevanceTest, LeaveInstanceBelowTheEndAboveTheLadder)
+{
+    EXPECT_LT(DcRel::LeaveInstance, DcRel::AllCleared);
+    EXPECT_GT(DcRel::LeaveInstance, DcRel::StrandedRecovery);
+    EXPECT_GT(DcRel::LeaveInstance, DcRel::TransitPack);
+    EXPECT_GT(DcRel::LeaveInstance, DcRel::FollowTank);
+}

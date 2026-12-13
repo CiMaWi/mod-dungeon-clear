@@ -8,6 +8,7 @@
 #include "DungeonClearMath.h"
 #include "DungeonClearTuning.h"
 
+#include "G3D/Vector3.h"
 #include "ObjectMgr.h"
 #include "Player.h"
 
@@ -170,6 +171,69 @@ bool DcZoneLine::SegmentClipsVolume(AreaTrigger const& at, float ax, float ay, f
     return DungeonClearMath::SegmentIntersectsAABB2D(lax, lay, lbx, lby,
                                                      -halfLength, -halfWidth,
                                                      halfLength, halfWidth);
+}
+
+std::vector<AreaTrigger> const& DcZoneLine::ExitsOf(uint32 mapId)
+{
+    using ExitIndex = std::unordered_map<uint32, std::vector<AreaTrigger>>;
+    // Built once from the zone-line index and the teleports onto each map, by
+    // value and lazily for the reasons Index() gives.
+    static ExitIndex const exits = []
+    {
+        std::unordered_map<uint32, std::vector<G3D::Vector3>> arrivals;
+        for (auto const& [triggerId, teleport] : sObjectMgr->GetAllAreaTriggerTeleports())
+            arrivals[teleport.target_mapId].emplace_back(teleport.target_X, teleport.target_Y, teleport.target_Z);
+
+        ExitIndex built;
+        for (auto const& [map, lines] : Index())
+        {
+            std::vector<AreaTrigger>& doors = built[map];
+            auto const landed = arrivals.find(map);
+            for (AreaTrigger const& at : lines)
+            {
+                if (landed == arrivals.end())
+                    break;
+                G3D::Vector3 const centre(at.x, at.y, at.z);
+                for (G3D::Vector3 const& arrival : landed->second)
+                    if ((arrival - centre).length() <= ExitNearArrival)
+                    {
+                        doors.push_back(at);
+                        break;
+                    }
+            }
+            if (doors.empty())
+                doors = lines;
+        }
+        return built;
+    }();
+    static std::vector<AreaTrigger> const none;
+    auto const itr = exits.find(mapId);
+    return itr == exits.end() ? none : itr->second;
+}
+
+std::vector<AreaTrigger> const& DcZoneLine::EntrancesTo(uint32 mapId)
+{
+    using EntranceIndex = std::unordered_map<uint32, std::vector<AreaTrigger>>;
+    // Built once, lazily and by value, for the reasons Index() gives; the same
+    // rows (a real sphere or box, a teleport off the trigger's own map), keyed
+    // by where the teleport lands instead of where the trigger stands.
+    static EntranceIndex const entrances = []
+    {
+        EntranceIndex built;
+        for (auto const& [triggerId, teleport] : sObjectMgr->GetAllAreaTriggerTeleports())
+        {
+            AreaTrigger const* at = sObjectMgr->GetAreaTrigger(triggerId);
+            if (!at || teleport.target_mapId == at->map)
+                continue;
+            if (at->radius <= 0.0f && at->length <= 0.0f && at->width <= 0.0f && at->height <= 0.0f)
+                continue;
+            built[teleport.target_mapId].push_back(*at);
+        }
+        return built;
+    }();
+    static std::vector<AreaTrigger> const none;
+    auto const itr = entrances.find(mapId);
+    return itr == entrances.end() ? none : itr->second;
 }
 
 bool DcZoneLine::MapHasZoneLines(uint32 mapId)

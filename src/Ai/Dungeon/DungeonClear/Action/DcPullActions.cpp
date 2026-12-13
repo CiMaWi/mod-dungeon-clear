@@ -2834,6 +2834,7 @@ bool DungeonClearPullManeuverAction::Execute(Event /*event*/)
                              camp.GetPositionZ() - pulled->GetPositionZ(),
                              pulled->GetPositionZ(), camp.GetPositionZ(), tx, ty, tz);
 
+                    // no grant row: a creature, not a bot
                     pulled->NearTeleportTo(tx, ty, tz, pulled->GetAngle(bot));
                     return true;
                 }

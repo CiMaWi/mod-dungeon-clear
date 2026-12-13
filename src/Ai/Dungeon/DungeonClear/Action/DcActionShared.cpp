@@ -22,9 +22,12 @@
 
 #include "Creature.h"
 #include "DBCStores.h"
+#include "EventLog.h"
 #include "DisableMgr.h"
 #include "GameObject.h"
 #include "Group.h"
+#include "GroupPurposeMgr.h"
+#include "InstanceScript.h"
 #include "Log.h"
 #include "Map.h"
 #include "ModelIgnoreFlags.h"
@@ -43,10 +46,14 @@
 #include "SpellAuras.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
+#include "Timer.h"
 #include "Ai/Dungeon/DungeonClear/DcApproachState.h"
 #include "Ai/Dungeon/DungeonClear/Data/DcEventDoorRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
+#include "Ai/Dungeon/DungeonClear/Data/DungeonWingRegistry.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
+#include "DcStrategyGate.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearApproach.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcEngageGeometry.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearMath.h"
@@ -264,17 +271,134 @@ namespace DcActionShared
         return ResolveRangedWeaponPull(botAI, bot);
     }
 
+    bool IsAllBotParty(Player* bot)
+    {
+        Group* const group = bot ? bot->GetGroup() : nullptr;
+        if (!group)
+            return false;
+        for (Group::MemberSlot const& slot : group->GetMemberSlots())
+        {
+            Player* const member = ObjectAccessor::FindConnectedPlayer(slot.guid);
+            if (!member || !GET_PLAYERBOT_AI(member) || DcPlayerbotCompat::IsSelfBot(member))
+                return false;
+        }
+        return true;
+    }
 
-    void DisableDungeonClear(PlayerbotAI* botAI, std::string const& reason)
+    PartyStart StartPartyRun(Player* bot, std::string const& wing)
+    {
+        if (!bot || !bot->GetGroup())
+            return {false, "refused: not in a party"};
+        if (!IsAllBotParty(bot))
+            return {false, "refused: the party holds a player or an offline member"};
+        Player* const leader = DcLeaderSignal::FindLeaderTank(bot);
+        PlayerbotAI* const leaderAI = leader ? GET_PLAYERBOT_AI(leader) : nullptr;
+        if (!leaderAI)
+            return {false, "refused: no living tank bot of the party on its map"};
+        if (!leader->GetMap() || !leader->GetMap()->IsDungeon())
+            return {false, "refused: the leader " + leader->GetName() + " is not in a dungeon"};
+
+        // Members in the leader's instance: a member that entered on its own
+        // gets an instance copy of its own and never joins the run.
+        uint32 members = 0;
+        uint32 together = 0;
+        for (GroupReference* ref = bot->GetGroup()->GetFirstMember(); ref; ref = ref->next())
+            if (Player* const member = ref->GetSource())
+            {
+                ++members;
+                if (member->GetMap() == leader->GetMap())
+                    ++together;
+            }
+        std::string const where = " leader=" + leader->GetName() + " map=" + std::to_string(leader->GetMapId()) +
+                                  " instance=" + std::to_string(leader->GetInstanceId()) +
+                                  " together=" + std::to_string(together) + "/" + std::to_string(members);
+        // A second `dc on` would reset the running run's state.
+        if (DcRun::Of(leaderAI).enabled)
+            return {true, "ok, already running," + where};
+
+        DcStrategyGate::Reconcile(leader);
+        leaderAI->DoSpecificAction("dc on", Event(kConsoleStartSource, wing, nullptr), true);
+        if (!DcRun::Of(leaderAI).enabled)
+            return {false, "refused: dc on did not start the run (its reason is in DungeonClear.log)," + where};
+        return {true, "ok," + where};
+    }
+
+    namespace
+    {
+        // The bosses of a run's part of the instance that are down, as the boss row counts them; `roster` gets the
+        // run's roster size.
+        uint32 BossIndexOf(PlayerbotAI* runAI, Map* map, uint32 completedMask, uint32& roster)
+        {
+            DcRunState const& run = DcRun::Of(runAI);
+            // The run wing's encounter bits (Blackrock Spire and the like), so the other wing's kills do not count.
+            uint32 wingMask = 0;
+            if (DcRunWing::Holds(run.runWing, map->GetInstanceId()))
+                if (DungeonWingLayout const* layout = DungeonWingRegistry::Get(map->GetId()))
+                    for (DungeonWing const& wing : layout->wings)
+                        if (wing.token == run.runWing.token)
+                            wingMask = wing.encounterMask;
+            roster = static_cast<uint32>(
+                runAI->GetAiObjectContext()->GetValue<std::vector<DungeonBossInfo>>(DcKey::DungeonBosses)->Get().size());
+            return DcRunRowRules::BossIndex(completedMask, wingMask, roster);
+        }
+    }
+
+    void WriteBossRow(Map* map, uint32 completedMask)
+    {
+        if (!map || !map->IsDungeon())
+            return;
+        Map::PlayerList const& players = map->GetPlayers();
+        for (Map::PlayerList::const_iterator itr = players.begin(); itr != players.end(); ++itr)
+        {
+            Player* const member = itr->GetSource();
+            PlayerbotAI* const memberAI = member ? GET_PLAYERBOT_AI(member) : nullptr;
+            if (!memberAI || !DcRun::Of(memberAI).enabled)
+                continue;
+            DcRunState const& run = DcRun::Of(memberAI);
+            uint32 roster = 0;
+            uint32 const index = BossIndexOf(memberAI, map, completedMask, roster);
+            EventLog::DungeonRun(member, run.runMap ? run.runMap : map->GetId(), "boss", index, roster);
+        }
+    }
+
+    uint32 RunPoint(PlayerbotAI* ownerAI, Map* map)
+    {
+        if (!ownerAI || !map)
+            return 0;
+        InstanceMap* const instance = map->ToInstanceMap();
+        InstanceScript* const script = instance ? instance->GetInstanceScript() : nullptr;
+        uint32 roster = 0;
+        return BossIndexOf(ownerAI, map, script ? script->GetCompletedEncounterMask() : 0u, roster);
+    }
+
+    void DisableDungeonClear(PlayerbotAI* botAI, std::string const& reason, DcRunRowRules::End end)
     {
         AiObjectContext* ctx = botAI->GetAiObjectContext();
         Player* bot = botAI->GetBot();
+        // The DungeonRun end row's facts, read before the reset below clears them (dungeons WD1b).
+        bool const wasEnabled = DcRun::Of(ctx).enabled;
+        uint32 const startMs = DcRun::Of(ctx).startMs;
+        uint32 const runMap = DcRun::Of(ctx).runMap;
         // One reset clears the whole run-level state — enabled flag, the pause
         // cluster (paused / reason / auto-paused door), the selected-boss override,
         // and the two leader-fight latches (leader-combat-since / party-engaged) —
         // in lockstep. See DcRunState. The pull preference/bool + daze revoke below
         // are deliberately separate (their pre-run lifetime differs).
         DcRun::Of(ctx).Reset();
+        if (bot && wasEnabled)
+        {
+            if (char const* word = DcRunRowRules::EndWord(end))
+                EventLog::DungeonRun(bot, runMap ? runMap : bot->GetMapId(), word, 0,
+                                     DcRunRowRules::Minutes(startMs, getMSTime()));
+            // The party's dungeon purpose hears how its run ended (dungeons WD5c); a group without one ignores it.
+            // The bot's own group, read on its thread; the call only queues, the world thread ends the purpose once
+            // the members are out.
+            DcRunRowRules::RunOutcome const outcome = DcRunRowRules::OutcomeOf(end);
+            if (outcome != DcRunRowRules::RunOutcome::None)
+                if (Group* group = bot->GetGroup())
+                    GroupPurposeMgr::Instance().QueueRunEnd(group->GetGUID().GetCounter(),
+                                                            outcome == DcRunRowRules::RunOutcome::Done);
+        }
         if (bot)
         {
             DcStatusPublisher::UnmarkActiveTank(bot->GetGUID());
@@ -1078,16 +1202,38 @@ DcMovementAction::GlideOutcome DcMovementAction::DriveGlideToEnd(
                          std::fabs(bot->GetPositionZ() - curPt->z) > DC_CORRIDOR_Z_BAND;
     if (deviation > DungeonPathFollower::OFF_PATH_THRESHOLD || vertOff)
     {
-        DcMoveTo(mapId, hop.point.x, hop.point.y, hop.point.z,
-                 /*idle*/ false, /*react*/ false, /*normal_only*/ false,
-                 /*exact_waypoint*/ false, MovementPriority::MOVEMENT_NORMAL);
+        // A rejoin that comes no nearer to its route point is lost, like a failed
+        // Resnap: the caller rebuilds the route from where the bot stands (the
+        // leave) or parks and reports (the door walk-in). Re-issuing it held two
+        // walk-outs 7-10yd off one point for the whole walk (dungeons WD3 review).
+        constexpr float kRejoinMinClose = 0.5f;
+        constexpr uint32 kRejoinStallMs = 6000;
+        float const gap = bot->GetExactDist(hop.point.x, hop.point.y, hop.point.z);
+        uint32 const rejoinKey = (follower.segmentIdx << 16) | follower.pointIdx;
+        if (!wedgeWatch.TickRejoin(rejoinKey, gap, kRejoinMinClose, getMSTime(), kRejoinStallMs))
+        {
+            LOG_INFO("playerbots.dungeonclear",
+                     "[DC:{}] {} off-line {:.1f}yd: no nearer to route point ({:.1f},{:.1f},{:.1f}) "
+                     "(seg {} pt {}) for {}s from ({:.1f},{:.1f},{:.1f}) -> route lost",
+                     bot->GetName(), tag, deviation, hop.point.x, hop.point.y, hop.point.z, follower.segmentIdx,
+                     follower.pointIdx, kRejoinStallMs / IN_MILLISECONDS, bot->GetPositionX(), bot->GetPositionY(),
+                     bot->GetPositionZ());
+            wedgeWatch.EndRejoin();
+            DcMovement::ResolveEscortConflict(bot);
+            appr.longPathExpiresMs = 0;
+            follower = DungeonFollowerState{};
+            return GlideOutcome::OffPathLost;
+        }
+        bool const rejoining = DcMoveTo(mapId, hop.point.x, hop.point.y, hop.point.z,
+                                        /*idle*/ false, /*react*/ false, /*normal_only*/ false,
+                                        /*exact_waypoint*/ false, MovementPriority::MOVEMENT_NORMAL);
         LOG_DEBUG("playerbots.dungeonclear",
                   "[DC:{}] {} off-line {:.1f}yd (vertOff={}) -> rejoining route via "
-                  "generated path (seg {} pt {})",
-                  bot->GetName(), tag, deviation, vertOff,
-                  follower.segmentIdx, follower.pointIdx);
+                  "generated path (seg {} pt {}, {:.1f}yd to it, moved={})",
+                  bot->GetName(), tag, deviation, vertOff, follower.segmentIdx, follower.pointIdx, gap, rejoining);
         return GlideOutcome::Moved;
     }
+    wedgeWatch.EndRejoin();
 
     // Continuous escort spline along the upcoming polyline run — linear, wall-safe,
     // no per-point stops. SplinePath owns the stand-up / cast-interrupt /

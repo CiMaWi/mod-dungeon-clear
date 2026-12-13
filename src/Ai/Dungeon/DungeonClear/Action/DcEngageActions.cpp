@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "Creature.h"
+#include "EventLog.h"
 #include "CreatureAI.h"
 #include "DBCStores.h"
 #include "GameObject.h"
@@ -64,6 +65,14 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcPullPlanner.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStrandedRecovery.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcExitRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcExitWalk.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcZoneLine.h"
+#include "ObjectMgr.h"
+#include "TestConstraints.h"
+#include "WorldPacket.h"
+#include "WorldSession.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRaidMuster.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSmartRest.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTankForm.h"
@@ -2787,6 +2796,14 @@ bool DungeonClearDisableOnDeathAction::Execute(Event /*event*/)
                                          : DcRezRecovery::Plan{};
     std::string const& deadName = plan.deadName;
 
+    // The DungeonRun wipe row (dungeons WD1b), on the run owner, whether the run
+    // regroups or ends below; point index 0 until checkpoints exist.
+    PlayerbotAI* const ownerAI = RunOwnerAI(bot, botAI);
+    if (Player* const owner = ownerAI ? ownerAI->GetBot() : nullptr)
+        if (DcRun::Of(ownerAI).enabled)
+            EventLog::DungeonRun(owner, DcRun::Of(ownerAI).runMap ? DcRun::Of(ownerAI).runMap : owner->GetMapId(),
+                                 DcRunRowRules::WipeWord(plan.verdict.reason));
+
     // RAID WIPE -> entrance regroup, not a disable: revive the raid at the
     // instance entrance and keep the run going. Falls through to the classic
     // disable only when no entrance is known for the map.
@@ -2815,14 +2832,337 @@ bool DungeonClearDisableOnDeathAction::Execute(Event /*event*/)
             break;
     }
 
-    DisableDungeonClear(RunOwnerAI(bot, botAI), reason);
+    DisableDungeonClear(ownerAI, reason, DcRunRowRules::EndOfDeath(plan.verdict.reason));
     return true;
+}
+
+namespace
+{
+    constexpr uint32 kHearthstoneItem = 6948;   // StartingHistoryRules.h's ITEM_HEARTHSTONE
+    constexpr uint32 kHearthstoneSpell = 8690;  // the stone's spell (NewRpgTeleportLegs.cpp)
+    constexpr uint32 kTriggerResendMs = 3000;   // a refused trigger report is repeated this often
+}
+
+// The way out begins (dungeons WD3a): every living member bot of the party in the
+// run's instance gets its exit state, decided and walked on its own tick. Only a
+// party of bots: with a player in it, the player decides when to leave. Members
+// on the driver's map only (same map thread).
+void DcActionShared::BeginLeaving(Player* driver)
+{
+    Map* const map = driver ? driver->GetMap() : nullptr;
+    Group* const group = driver ? driver->GetGroup() : nullptr;
+    if (!map || !map->IsDungeon() || !group)
+        return;
+    for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+        if (Player* const member = ref->GetSource();
+            member && (!GET_PLAYERBOT_AI(member) || DcPlayerbotCompat::IsSelfBot(member)))
+        {
+            LOG_INFO("playerbots.dungeonclear", "[DC:{}] run done: {} is a player, the party stays until it leaves",
+                     driver->GetName(), member->GetName());
+            return;
+        }
+    uint32 const now = std::max<uint32>(getMSTime(), 1u);
+    uint32 leaving = 0;
+    for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+    {
+        Player* const member = ref->GetSource();
+        PlayerbotAI* const memberAI = member ? GET_PLAYERBOT_AI(member) : nullptr;
+        if (!memberAI || member->GetMap() != map || !member->IsAlive())
+            continue;
+        auto exit = std::make_shared<DcExitWalk>();
+        exit->map = map->GetId();
+        exit->instanceId = map->GetInstanceId();
+        exit->sinceMs = now;
+        DcRun::Of(memberAI).exit = std::move(exit);
+        ++leaving;
+    }
+    LOG_INFO("playerbots.dungeonclear", "[DC:{}] run done: {} member(s) leave the instance", driver->GetName(),
+             leaving);
+}
+
+namespace
+{
+    // The route's walking length from where the bot stands.
+    float RouteYards(Player* bot, ChunkedPathfinder::Result const& path)
+    {
+        G3D::Vector3 last(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+        float yards = 0.0f;
+        for (PathSegment const& seg : path.segments)
+        {
+            if (seg.polyline.empty())
+            {
+                G3D::Vector3 const end(seg.ex, seg.ey, seg.ez);
+                yards += (end - last).length();
+                last = end;
+                continue;
+            }
+            for (G3D::Vector3 const& point : seg.polyline)
+            {
+                yards += (point - last).length();
+                last = point;
+            }
+        }
+        return yards;
+    }
+
+    // A member the dungeon finder brought in: its group is the finder's (WD6c).
+    bool InFinderGroup(Player* bot)
+    {
+        Group const* const group = bot->GetGroup();
+        return group && group->isLFGGroup();
+    }
+
+    // The finder's way out (dungeons WD6c): what a player's client sends from the finder's teleport button, queued on
+    // the bot's own session so the world thread's session update hands it to the finder, which takes the member back
+    // to where it joined (the core refuses it dead, falling, fighting, on a vehicle or on another map than the
+    // finder's dungeon). False once the tries are spent: the walk or the stone decide then.
+    bool AskFinder(Player* bot, DcExitWalk& exit, uint32 now)
+    {
+        if (exit.finderSentMs)
+        {
+            if (getMSTimeDiff(exit.finderSentMs, now) < DcExitRules::kFinderWaitMs)
+                return true;
+            exit.finderSentMs = 0;
+            LOG_INFO("playerbots.dungeonclear", "[DC:{}] leaving the instance: finder try {} did not take it out",
+                     bot->GetName(), exit.finderTries);
+        }
+        if (!DcExitRules::TakesFinder(InFinderGroup(bot), exit.finderTries))
+        {
+            LOG_INFO("playerbots.dungeonclear",
+                     "[DC:{}] leaving the instance: no finder way out after {} tr(ies) -> the walk or the stone",
+                     bot->GetName(), exit.finderTries);
+            exit.way = DcExitRules::Way::None;
+            return false;
+        }
+        ++exit.finderTries;
+        exit.finderSentMs = now;
+        bool const out = true;
+        WorldPacket* const packet = new WorldPacket(CMSG_LFG_TELEPORT, 1);
+        *packet << out;
+        bot->GetSession()->QueuePacket(packet);
+        LOG_INFO("playerbots.dungeonclear", "[DC:{}] leaving the instance: the finder's teleport out (try {})",
+                 bot->GetName(), exit.finderTries);
+        return true;
+    }
 }
 
 bool DungeonClearDisableOnClearedAction::Execute(Event /*event*/)
 {
-    DisableDungeonClear(RunOwnerAI(bot, botAI), DcActionShared::kReasonAllCleared);
+    DisableDungeonClear(RunOwnerAI(bot, botAI), DcActionShared::kReasonAllCleared, DcRunRowRules::End::Done);
+    // The run's end hands every member bot its way out (dungeons WD3a), after the
+    // Reset inside DisableDungeonClear, which would clear it.
+    BeginLeaving(bot);
     return true;
+}
+
+bool DungeonClearLeaveInstanceAction::Execute(Event /*event*/)
+{
+    DcRunState& rs = DcRun::Of(context);
+    DcExitWalk* const exit = rs.exit.get();
+    if (!exit)
+        return false;
+    Map* const map = bot->GetMap();
+    if (!bot->IsAlive() || !map || map->GetId() != exit->map || map->GetInstanceId() != exit->instanceId)
+    {
+        // Died (it releases and writes no row) or stands somewhere else than the run's instance.
+        rs.exit.reset();
+        return false;
+    }
+    // The exit or the stone took it: the leave row follows once it stands outside (DcStrategyGate's strip).
+    if (bot->IsBeingTeleported())
+        return true;
+    if (bot->IsInCombat())
+        return false;
+
+    uint32 const now = std::max<uint32>(getMSTime(), 1u);
+    if (exit->way == DcExitRules::Way::None)
+        Decide(*exit, now);
+    if (exit->way == DcExitRules::Way::Finder)
+    {
+        if (AskFinder(bot, *exit, now))
+            return true;
+        Decide(*exit, now);  // the tries spent: the walk or the stone
+    }
+    // Both may end the leaving (rs.exit reset): nothing reads `exit` after them.
+    return exit->way == DcExitRules::Way::Hearth ? Hearth(rs, *exit, now) : Walk(rs, *exit, now);
+}
+
+bool DungeonClearLeaveInstanceAction::StoneReady() const
+{
+    return TestConstraints::HearthAllowed(botAI->testConstraints) && bot->HasItemCount(kHearthstoneItem, 1, false) &&
+           !bot->HasSpellCooldown(kHearthstoneSpell) && !bot->IsNonMeleeSpellCast(false);
+}
+
+void DungeonClearLeaveInstanceAction::BuildRoute(DcExitWalk& exit)
+{
+    // The nearest door first (straight line); the second-nearest too when the first
+    // route does not reach its door. One or two builds, at the leave or after a lost
+    // route, never per tick.
+    ++exit.routeBuilds;
+    std::vector<AreaTrigger const*> doors;
+    for (AreaTrigger const& at : DcZoneLine::ExitsOf(exit.map))
+        doors.push_back(&at);
+    std::sort(doors.begin(), doors.end(), [this](AreaTrigger const* a, AreaTrigger const* b)
+              { return bot->GetExactDist(a->x, a->y, a->z) < bot->GetExactDist(b->x, b->y, b->z); });
+
+    exit.path = ChunkedPathfinder::Result{};
+    exit.triggerId = 0;
+    for (size_t i = 0; i < doors.size() && i < 2; ++i)
+    {
+        AreaTrigger const* const at = doors[i];
+        ChunkedPathfinder::Result built = ChunkedPathfinder::Build(bot, exit.map, 0, at->x, at->y, at->z);
+        if (!exit.triggerId || (built.complete && !exit.path.complete))
+        {
+            exit.path = std::move(built);
+            exit.triggerId = at->entry;
+        }
+        if (exit.path.complete)
+            break;
+    }
+    exit.follower = DungeonFollowerState{};
+    exit.appr.Reset();
+    exit.wedgeWatch.Reset();
+    if (exit.path.reachable)
+        DungeonPathFollower::SeedCursor(bot, exit.path, exit.follower);
+}
+
+void DungeonClearLeaveInstanceAction::Decide(DcExitWalk& exit, uint32 now)
+{
+    // A party the finder brought in leaves by the finder first: no route to build for it.
+    if (DcExitRules::TakesFinder(InFinderGroup(bot), exit.finderTries))
+    {
+        exit.way = DcExitRules::Way::Finder;
+        LOG_INFO("playerbots.dungeonclear", "[DC:{}] leaving the instance: a dungeon finder group -> finder",
+                 bot->GetName());
+        return;
+    }
+    BuildRoute(exit);
+    bool const ready = StoneReady();
+    exit.walkYd = exit.path.reachable ? RouteYards(bot, exit.path) : 0.0f;
+    exit.way = DcExitRules::Choose(ready, exit.path.complete, exit.walkYd);
+    exit.walkStartMs = now;
+    exit.walkBudgetMs = DcExitRules::WalkDeadlineMs(exit.walkYd);
+    AreaTrigger const* const at = exit.triggerId ? sObjectMgr->GetAreaTrigger(exit.triggerId) : nullptr;
+    std::string const route =
+        exit.path.complete ? "complete" : (exit.path.reachable ? "partial" : "none: " + exit.path.failureReason);
+    LOG_INFO("playerbots.dungeonclear",
+             "[DC:{}] leaving the instance: exit trigger {} {:.0f}yd away, walk {:.0f}yd (route {}), stone {} -> {}",
+             bot->GetName(), exit.triggerId, at ? bot->GetExactDist(at->x, at->y, at->z) : 0.0f, exit.walkYd, route,
+             ready ? "ready" : "not ready", exit.way == DcExitRules::Way::Hearth ? "hearth" : "walk");
+}
+
+bool DungeonClearLeaveInstanceAction::Hearth(DcRunState& rs, DcExitWalk& exit, uint32 now)
+{
+    if (exit.hearthCastMs)
+    {
+        // Casting, or the transfer pending: stand still (a move breaks the cast).
+        if (getMSTimeDiff(exit.hearthCastMs, now) < DcExitRules::kHearthWaitMs)
+            return true;
+        exit.hearthCastMs = 0;
+        LOG_INFO("playerbots.dungeonclear", "[DC:{}] leaving the instance: hearth try {} did not take it out",
+                 bot->GetName(), exit.hearthTries);
+    }
+    if (StoneReady() && exit.hearthTries < DcExitRules::kMaxHearthTries)
+    {
+        ++exit.hearthTries;
+        if (botAI->DoSpecificAction("hearthstone", Event(), true))
+        {
+            exit.hearthCastMs = now;
+            LOG_INFO("playerbots.dungeonclear", "[DC:{}] leaving the instance: hearthstone (try {})", bot->GetName(),
+                     exit.hearthTries);
+            return true;
+        }
+        LOG_INFO("playerbots.dungeonclear", "[DC:{}] leaving the instance: the hearthstone was refused (try {})",
+                 bot->GetName(), exit.hearthTries);
+    }
+    bool const haveRoute = exit.triggerId && exit.path.reachable;
+    switch (DcExitRules::OnHearthFailed(StoneReady(), exit.hearthTries, haveRoute, exit.walkOverdue))
+    {
+        case DcExitRules::Next::Hearth:
+            return true;
+        case DcExitRules::Next::Walk:
+            exit.way = DcExitRules::Way::Walk;
+            exit.walkStartMs = now;
+            exit.walkBudgetMs = DcExitRules::WalkDeadlineMs(exit.walkYd);
+            LOG_INFO("playerbots.dungeonclear", "[DC:{}] leaving the instance: no hearth -> walk {:.0f}yd",
+                     bot->GetName(), exit.walkYd);
+            return true;
+        default:
+            return GiveUp(rs, "no hearth and no walk out");
+    }
+}
+
+bool DungeonClearLeaveInstanceAction::Walk(DcRunState& rs, DcExitWalk& exit, uint32 now)
+{
+    AreaTrigger const* const at = exit.triggerId ? sObjectMgr->GetAreaTrigger(exit.triggerId) : nullptr;
+    if (!at)
+        return GiveUp(rs, "no exit trigger on the map");
+
+    if (getMSTimeDiff(exit.walkStartMs, now) > exit.walkBudgetMs)
+    {
+        exit.walkOverdue = true;
+        LOG_INFO("playerbots.dungeonclear",
+                 "[DC:{}] leaving the instance: walk overdue after {}s, {:.0f}yd from exit trigger {}", bot->GetName(),
+                 exit.walkBudgetMs / IN_MILLISECONDS, bot->GetExactDist(at->x, at->y, at->z), exit.triggerId);
+        if (DcExitRules::OnWalkOverdue(StoneReady(), exit.hearthTries) == DcExitRules::Next::Hearth)
+        {
+            exit.way = DcExitRules::Way::Hearth;
+            return true;
+        }
+        return GiveUp(rs, "walk overdue, no stone");
+    }
+
+    if (bot->IsInAreaTriggerRadius(at))
+    {
+        // What a player's client sends on entering the trigger: the core's own handler checks it and teleports.
+        if (exit.triggerSentMs && getMSTimeDiff(exit.triggerSentMs, now) < kTriggerResendMs)
+            return true;
+        exit.triggerSentMs = now;
+        WorldPacket packet(CMSG_AREATRIGGER);
+        packet << exit.triggerId;
+        packet.rpos(0);
+        bot->GetSession()->HandleAreaTriggerOpcode(packet);
+        LOG_INFO("playerbots.dungeonclear", "[DC:{}] leaving the instance: at exit trigger {} after {}s -> {}",
+                 bot->GetName(), exit.triggerId, getMSTimeDiff(exit.walkStartMs, now) / IN_MILLISECONDS,
+                 bot->IsBeingTeleported() ? "teleport accepted" : "refused, retrying");
+        return true;
+    }
+
+    if (exit.path.reachable && !exit.path.segments.empty())
+    {
+        GlideOutcome const outcome =
+            DriveGlideToEnd(exit.path, exit.follower, exit.appr, exit.wedgeWatch, exit.map, "leave");
+        if (outcome == GlideOutcome::Moved || outcome == GlideOutcome::Riding || outcome == GlideOutcome::Blocked)
+            return true;
+        if (outcome == GlideOutcome::OffPathLost)
+        {
+            // Lost once: a new route from where the member stands. Lost again: no
+            // more glide on it (a reset cursor would only lose it once more), the
+            // member steps for the trigger until the walk's deadline.
+            if (exit.routeBuilds < DcExitRules::kMaxRouteBuilds)
+            {
+                LOG_INFO("playerbots.dungeonclear", "[DC:{}] leaving the instance: route lost -> rebuilding",
+                         bot->GetName());
+                BuildRoute(exit);
+                return true;
+            }
+            LOG_INFO("playerbots.dungeonclear",
+                     "[DC:{}] leaving the instance: route lost again -> stepping for exit trigger {}", bot->GetName(),
+                     exit.triggerId);
+            exit.path = ChunkedPathfinder::Result{};
+        }
+    }
+    // The route's end (as close as the navmesh goes) or no route: step for the trigger itself.
+    DcMoveTo(exit.map, at->x, at->y, at->z);
+    return true;
+}
+
+bool DungeonClearLeaveInstanceAction::GiveUp(DcRunState& rs, char const* why)
+{
+    LOG_INFO("playerbots.dungeonclear", "[DC:{}] leaving the instance: gives up ({}), stays inside", bot->GetName(),
+             why);
+    rs.exit.reset();
+    return false;
 }
 
 bool DungeonClearBreakStuckCombatAction::Execute(Event /*event*/)

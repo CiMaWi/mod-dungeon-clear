@@ -40,6 +40,16 @@ namespace DcRel
     inline constexpr float LootRollPending = 95.0f;  // resolve an open loot-roll window at once
     inline constexpr float DoorReopened    = 90.0f;  // auto-resume when a player opens the door
     inline constexpr float AllCleared      = 50.0f;  // congratulate + disable
+    // Every member bot after a finished run (dungeons WD3a): walk out of the
+    // instance or hearth. Below AllCleared (the end hands out the way out), above
+    // StrandedRecovery (42) and the whole driving ladder, all inert once the run
+    // has ended, and far above the follower rungs (FollowTank 25), so a member's
+    // walk owns its ticks.
+    inline constexpr float LeaveInstance   = 45.0f;  // member: leave the instance after the run
+    // After a wipe (dungeons WD3b): a member risen inside, and the owner's hold
+    // until the retry. Above LeaveInstance (it hands out the way out when the run
+    // ended at its second wipe), below AllCleared.
+    inline constexpr float WipeRecovery    = 47.0f;  // member/owner: back from a wipe, retry
     // Stranded-member recovery failsafe (leader-only, non-combat). When the run
     // has frozen for StrandedRecoveryNoProgressSecs with a bot member stuck out of
     // range, teleport the strays to the tank. Sits ABOVE the whole leader driving

@@ -35,6 +35,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcChessBoard.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcChessConductor.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcChessDecision.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcGrantRow.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
@@ -1139,6 +1140,8 @@ namespace DcKarazhan
                 float cx, cy;
                 BoardCentre(cx, cy);
                 bot->GetMotionMaster()->Clear();
+                RecordGrant(bot, DcRunRowRules::Grant::TpSeat,
+                            static_cast<uint32>(bot->GetExactDist(x, y, HALL_FLOOR_Z + SEAT_DROP_YD)));
                 bot->NearTeleportTo(x, y, HALL_FLOOR_Z + SEAT_DROP_YD, bot->GetAbsoluteAngle(cx, cy));
                 LOG_DEBUG("playerbots.dungeonclear", "DC_CHESS {} holds its piece: to seat {}", bot->GetName(),
                           DcLeaderSignal::GetChessSeat(bot));

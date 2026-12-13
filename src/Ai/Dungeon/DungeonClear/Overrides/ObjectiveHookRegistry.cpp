@@ -33,6 +33,7 @@
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFormGate.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcGrantRow.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRaidMuster.h"
@@ -151,6 +152,7 @@ namespace
             gunpowder = bot->GetItemByEntry(DM_ITEM_GUNPOWDER);
             if (!gunpowder)
                 return ObjectiveArriveResult::Running;  // bags full this tick
+            RecordGrant(bot, DcRunRowRules::Grant::Item, DM_ITEM_GUNPOWDER);
         }
 
         // Feral-form druids can't cast the item spell at all — shift back first
@@ -665,9 +667,10 @@ namespace
         if (bot->GetItemByEntry(OH_ITEM_INCENDIARY_BOMBS))
             return ObjectiveArriveResult::Done;
         bot->AddItem(OH_ITEM_INCENDIARY_BOMBS, 1);
-        return bot->GetItemByEntry(OH_ITEM_INCENDIARY_BOMBS)
-                   ? ObjectiveArriveResult::Done
-                   : ObjectiveArriveResult::Running;  // bags full this tick — retry
+        if (!bot->GetItemByEntry(OH_ITEM_INCENDIARY_BOMBS))
+            return ObjectiveArriveResult::Running;  // bags full this tick — retry
+        RecordGrant(bot, DcRunRowRules::Grant::Item, OH_ITEM_INCENDIARY_BOMBS);
+        return ObjectiveArriveResult::Done;
     }
 
     // --- The Mechanar: GrantCacheKeyAndLoot (hook id 4) -------------------
@@ -778,6 +781,7 @@ namespace
             key = bot->GetItemByEntry(MECH_ITEM_CACHE_KEY);
             if (!key)
                 return ObjectiveArriveResult::Running;  // bags full this tick — retry
+            RecordGrant(bot, DcRunRowRules::Grant::Item, MECH_ITEM_CACHE_KEY);
         }
 
         // Close the final yards if the objective anchor left us just outside the

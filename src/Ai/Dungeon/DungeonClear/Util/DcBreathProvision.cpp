@@ -25,6 +25,7 @@
 #include "Ai/Dungeon/DungeonClear/DcRunState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcBreathSource.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFormGate.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcGrantRow.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPartyWideChain.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
@@ -89,6 +90,7 @@ namespace
             elixir = p->GetItemByEntry(DcBreathSource::ITEM_ELIXIR_OF_WATER_BREATHING);
             if (!elixir)
                 return false;  // bags full this tick — retry
+            RecordGrant(p, DcRunRowRules::Grant::Item, DcBreathSource::ITEM_ELIXIR_OF_WATER_BREATHING);
             LOG_INFO("playerbots.dungeonclear",
                      "[DC:{}] water breathing: granted an Elixir of Water Breathing (no shaman or "
                      "warlock to buff)",
@@ -268,6 +270,8 @@ void DcBreathProvision::WatchdogTick(Player* bot)
                 float const tx = bot->GetPositionX() + std::cos(angle) * off;
                 float const ty = bot->GetPositionY() + std::sin(angle) * off;
                 m->GetMotionMaster()->Clear();
+                RecordGrant(m, DcRunRowRules::Grant::TpBreath,
+                            static_cast<uint32>(m->GetExactDist(tx, ty, bot->GetPositionZ())));
                 m->NearTeleportTo(tx, ty, bot->GetPositionZ(), m->GetOrientation(),
                                   /*casting*/ false, /*vehicle*/ false, /*withPet*/ true);
                 ++moved;

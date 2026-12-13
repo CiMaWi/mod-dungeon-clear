@@ -10,6 +10,7 @@
 #include "PlayerbotAI.h"
 #include "Playerbots.h"
 #include "Timer.h"
+#include "Ai/Dungeon/DungeonClear/Action/DcWipeActions.h"
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
 #include "Ai/Dungeon/DungeonClear/DcRunState.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
@@ -88,12 +89,21 @@ bool DungeonClearStayDeadAction::isUseful()
     // an active run alone: a party death auto-disables a 5-man run (DungeonClearPartyDiedTrigger), so by the time
     // bots are bodies `enabled` is often false already. Read live (not cached) so `.reload config` and per-run
     // overrides take effect without a restart; the "often" cadence makes the lookup negligible.
+    // A wipe of a 5-man party (dungeons WD3b) is marked first, before this body may release, with the hold on or off:
+    // every member then runs back as a ghost instead of taking the spirit healer.
+    if (bot)
+        DcWipe::NoteBody(bot);
     Map const* map = bot ? bot->GetMap() : nullptr;
     if (!map || !map->IsDungeon() || !DcSettings::GetBool(bot, "PreventBotRelease"))
         return AutoReleaseSpiritAction::isUseful();
 
     // Alive or a ghost: nothing to hold (the stock answer is no)
     if (!bot->isDead() || bot->HasPlayerFlag(PLAYER_FLAGS_GHOST))
+        return AutoReleaseSpiritAction::isUseful();
+
+    // A body in a wipe's recovery (NoteBody marked it) runs back with the others: a raiser that rises inside waits for
+    // the party there and raises nobody, so a hold for it would last to the bound (dungeons WDL2)
+    if (botAI && DcRun::Of(botAI).wipe.active)
         return AutoReleaseSpiritAction::isUseful();
 
     // The body's clock: the first call that sees it dead stands for the death

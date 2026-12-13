@@ -146,6 +146,16 @@ public:
     bool IsActive() override;
 };
 
+// Every member bot after a finished run (dungeons WD3a): active while the run's end
+// has handed this bot a way out of the instance (DcRunState::exit). One state read;
+// DungeonClearLeaveInstanceAction checks the rest.
+class DungeonClearLeaveInstanceTrigger : public Trigger
+{
+public:
+    DungeonClearLeaveInstanceTrigger(PlayerbotAI* botAI) : Trigger(botAI, "dungeon clear leave instance", 1) {}
+    bool IsActive() override;
+};
+
 // Stranded-member recovery failsafe. Fires ONLY on the leader tank when the run
 // has shown no progress for DungeonClear.StrandedRecoveryNoProgressSecs while a
 // bot party member is stuck out of range (fell under the world / wedged in
@@ -235,7 +245,7 @@ public:
 // Rest-target triggers. Fire on every bot in an active DC run (tank AND
 // followers) while out of combat and below the run's chosen rest target
 // (DungeonClear.RestManaPct / RestHealthPct). They drive the stock playerbots
-// "drink" / "food" actions so bots top up to the group's target even when it is
+// "drink" / "eat" actions so bots top up to the group's target even when it is
 // above mod-playerbots' own stop thresholds; DungeonClearMultiplier caps the
 // other side so a target below the stock stop is honoured too. Inert when the
 // target is 0 (inherit the playerbots value).

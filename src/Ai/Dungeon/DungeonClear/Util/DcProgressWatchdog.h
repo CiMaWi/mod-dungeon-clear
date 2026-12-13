@@ -43,7 +43,30 @@ struct DcProgressWatchdog
     float         bestDist       = -1.0f;  // closest approach to the active target (<0 = unset)
     std::uint32_t lastProgressMs = 0;      // wall-clock of the last progress (time-budget sites)
 
+    // Off-line rejoin watch (DcMovementAction::DriveGlideToEnd): the route point the generated walk back to the
+    // route heads for (segment << 16 | point), its closest approach and when that came (<0 = no watch).
+    std::uint32_t rejoinKey    = 0;
+    float         rejoinBest   = -1.0f;
+    std::uint32_t rejoinBestMs = 0;
+
     void Reset() { *this = DcProgressWatchdog{}; }
+
+    // One rejoin tick toward route point `key`, `gap` yards away. False once the walk to the same point has come
+    // no nearer than its best by minClose for windowMs: the rejoin makes no progress. A new point starts a new
+    // watch; EndRejoin (the glide back on the line) ends one.
+    bool TickRejoin(std::uint32_t key, float gap, float minClose, std::uint32_t nowMs, std::uint32_t windowMs)
+    {
+        if (rejoinBest < 0.0f || key != rejoinKey || gap < rejoinBest - minClose)
+        {
+            rejoinKey = key;
+            rejoinBest = gap;
+            rejoinBestMs = nowMs;
+            return true;
+        }
+        return nowMs - rejoinBestMs < windowMs;
+    }
+
+    void EndRejoin() { rejoinBest = -1.0f; }
 
     // Displacement tick. moving = bot->isMoving(); moved = distance travelled
     // since the previous sample. A no-progress tick is one that is moving yet

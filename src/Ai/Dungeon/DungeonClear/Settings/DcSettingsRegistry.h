@@ -172,6 +172,11 @@ inline constexpr DcSettingDef kDcSettings[] =
     // budget ends winnable raid recoveries early (Plan B's multi-rezzer election
     // scales the work, this scales the clock).
     { "PostCombatRezTimeoutSecs", DcType::UInt,  90, 10, 600,  true, kDcNoHeroic, 180 },
+    // A wipe of a 5-man party (dungeons WD3b): the members run back as ghosts and
+    // rise at the entrance; the run goes on to the place of the wipe this many
+    // seconds after the last one stands inside (a second wipe there ends the run).
+    // See Util/DcWipeRules.h.
+    { "WipeRetrySeconds",         DcType::UInt,  30,  0, 600,  false },
 
     // Stranded-member recovery failsafe. The dominant way a run stalls now is a
     // party member falling THROUGH the world geometry (or wedging where the

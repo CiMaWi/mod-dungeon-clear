@@ -326,6 +326,20 @@ DungeonClear.PostCombatRez = 1
 DungeonClear.PostCombatRezTimeoutSecs = 90
 
 #
+#    DungeonClear.WipeRetrySeconds
+#        A wipe of a 5-man bot party (every member dead): the members release,
+#        run back to the entrance as ghosts and rise inside; the run waits this
+#        many seconds after the last one stands inside, then goes on to the place
+#        of the wipe. A second wipe at the same place (no boss killed in between)
+#        ends the run, and the members walk out. Raids keep their entrance
+#        regroup. Honoured live on `.reload config`.
+#
+#        Default: 30
+#
+
+DungeonClear.WipeRetrySeconds = 30
+
+#
 #    DungeonClear.StrandedRecovery
 #        Stranded-member recovery failsafe. The dominant way a run stalls now is
 #        a party member falling THROUGH the world geometry (or wedging where the

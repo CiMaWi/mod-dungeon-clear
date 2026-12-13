@@ -18,7 +18,9 @@
 #include <string>
 
 #include "Define.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
 
+class Map;
 class PlayerbotAI;
 class Player;
 class Unit;
@@ -153,11 +155,53 @@ namespace DcActionShared
     // drift apart on the wording.
     inline constexpr char kReasonAllCleared[] = "All bosses cleared!";
 
+    // The source of the event a start from outside the party hands `dc on` (StartPartyRun: the console's `.dc start
+    // <bot>`, dungeons WD1b, and the automatic start of a dungeon purpose's party, WD6b): it has no owner, and
+    // IsAuthorized accepts it only for a party whose members are all bots (IsAllBotParty), so a party with a real
+    // player is never started from outside.
+    inline constexpr char kConsoleStartSource[] = "dc console";
+
+    // True when `bot` is in a group and every member of it is an online bot that is not a player's self-bot. An
+    // offline member counts as a player: nothing proves it is a bot.
+    bool IsAllBotParty(Player* bot);
+
+    // What StartPartyRun did: `started` when the run goes (started now or already running); `text` the console's
+    // reply after the bot's name: `ok, leader=X map=M instance=I together=N/M`, `ok, already running, ...` or
+    // `refused: <why>`.
+    struct PartyStart
+    {
+        bool started = false;
+        std::string text;
+    };
+
+    // World thread: starts the run of `bot`'s all-bot party as a member's `dc on` would, from outside the instance or
+    // inside; the `dc on` (kConsoleStartSource, wing token `wing`, empty for the module's pick) goes to the party's
+    // leading tank, which must stand in a dungeon. A running run is left alone: a second `dc on` would reset it.
+    PartyStart StartPartyRun(Player* bot, std::string const& wing);
+
+    // The DungeonRun `boss` row of the run in `map` (dungeons WD1b), after the instance credited an encounter that
+    // changed its completed mask: written on the run owner, index = the bosses of the run down, value = the run's
+    // roster size. No run in the map, no row. Called on the map's thread (the core's encounter hook).
+    void WriteBossRow(Map* map, uint32 completedMask);
+
+    // The run's place for its wipe rows (dungeons WD3b): the bosses of the run's roster down in `map`'s instance,
+    // counted as the boss row counts them. 0 before the first kill.
+    uint32 RunPoint(PlayerbotAI* ownerAI, Map* map);
+
+    // The way out begins (dungeons WD3a): every living member bot of the party in the driver's instance gets its exit
+    // state, decided and walked on its own tick. Only a party of bots; members on the driver's map only (same map
+    // thread). Called after DisableDungeonClear, whose Reset would clear it. Defined with the leave action.
+    void BeginLeaving(Player* driver);
+
     // Tear the run down: clears every "dungeon clear *" value and announces the
     // reason. Mode goes disabled. Every run-end path funnels through here, so
     // this is also where the `.dc test` harness observes the run ending (see
     // DcTestRunManager::OnRunDisabled — a no-op outside a monitored test run).
-    void DisableDungeonClear(PlayerbotAI* botAI, std::string const& reason);
+    //
+    // `end` is how the run ends for its DungeonRun end row (DcRunRowRules::EndWord), written once, when a run was
+    // enabled: Done for all cleared, the death funnel's wipe or failure, None where the run moves to another tank.
+    void DisableDungeonClear(PlayerbotAI* botAI, std::string const& reason,
+                             DcRunRowRules::End end = DcRunRowRules::End::Abandoned);
 
     // Mode stays enabled; set a stall reason the fallback trigger / `dc status`
     // read, announced once per reason change.

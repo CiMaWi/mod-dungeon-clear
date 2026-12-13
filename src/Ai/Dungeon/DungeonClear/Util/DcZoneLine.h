@@ -6,6 +6,8 @@
 #ifndef _PLAYERBOT_DCZONELINE_H
 #define _PLAYERBOT_DCZONELINE_H
 
+#include <vector>
+
 #include "Define.h"
 
 struct AreaTrigger;
@@ -93,6 +95,24 @@ namespace DcZoneLine
     // Both halves at once: the one call a placement site makes. True => this
     // candidate would put someone through the zone line, reject it.
     bool WouldCrossTheLine(Player* bot, float x, float y, float z);
+
+    // --- The way out (dungeons WD3a) ----------------------------------------
+    // A door exit stands this close to where a teleport INTO the map lands (an
+    // entrance's arrival point): 5-24 yd on every 5-man door of the world data,
+    // while the nearest fall catcher (the slabs above) is 33 yd from one.
+    inline constexpr float ExitNearArrival = 28.0f;
+
+    // The instance's door exits on `mapId`: the zone lines that stand within
+    // ExitNearArrival of an arrival point onto the map, so a fall catcher is not
+    // walked into. A map where no zone line passes that test gets all of them.
+    // Empty on a map with no zone line. Copies held by value, like the index.
+    std::vector<AreaTrigger> const& ExitsOf(uint32 mapId);
+
+    // --- The way back in (dungeons WD3b) ---------------------------------------
+    // The zone lines on other maps whose teleport leads onto `mapId`: the
+    // entrances a ghost walks to after a wipe. Empty when none leads there.
+    // Built once, copies held by value, like the index.
+    std::vector<AreaTrigger> const& EntrancesTo(uint32 mapId);
 }
 
 #endif  // _PLAYERBOT_DCZONELINE_H

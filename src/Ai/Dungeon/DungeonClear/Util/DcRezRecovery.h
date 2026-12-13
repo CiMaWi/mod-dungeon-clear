@@ -15,6 +15,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRezDecision.h"
 
 class Player;
+class PlayerbotAI;
 class SpellInfo;
 
 // Engine glue for post-combat party resurrection (see DcRezDecision.h for the
@@ -117,6 +118,12 @@ namespace DcRezRecovery
     // relocated. False when no entrance row exists for the map (the caller
     // falls back to the classic disable).
     bool RegroupAtEntrance(Player* bot);
+
+    // The owner's cursors after a wipe (the raid regroup, and a 5-man party back at
+    // the entrance after its run back, dungeons WD3b): pull, approach, long path,
+    // sticky boss, stall reason, the rez clocks and the progress stamp. The run
+    // stays enabled.
+    void ResetRunCursors(PlayerbotAI* ownerAI);
 
     // "Neko is coming to resurrect Bib." / "Waiting for you to resurrect
     // Bib." — one status-panel sentence for the current recovery, empty when

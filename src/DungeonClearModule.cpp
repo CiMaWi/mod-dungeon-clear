@@ -65,6 +65,9 @@
 #include "ObjectAccessor.h"
 #include "Player.h"
 #include "PlayerScript.h"
+#include "GlobalScript.h"
+#include "InstanceScript.h"
+#include "Map.h"
 #include "UnitScript.h"
 
 #include "Playerbots.h"
@@ -73,6 +76,14 @@
 #include "AiObjectContextAccess.h"
 #include "DcModuleEnable.h"
 #include "DcStrategyGate.h"
+#include "DungeonCatalog.h"
+#include "GroupMgr.h"
+#include "GroupPurposeMgr.h"
+
+#include <memory>
+#include <string>
+#include <unordered_set>
+#include <vector>
 
 // Per-class context registries — each owns its own shared static lists.
 #include "DKAiObjectContext.h"
@@ -91,6 +102,7 @@
 #include "Util/DcProvisionBudget.h"
 #include "Util/DcSpectator.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
+#include "Ai/Dungeon/DungeonClear/Action/DcActionShared.h"
 #include "Ai/Dungeon/DungeonClear/DungeonClearActionContext.h"
 #include "Ai/Dungeon/DungeonClear/DungeonClearStrategyContext.h"
 #include "Ai/Dungeon/DungeonClear/DungeonClearTriggerContext.h"
@@ -125,6 +137,10 @@ namespace
     // ResetStrategies() fired mid-dungeon (group/talent/LFG/reset), which is why
     // it MUST keep running and not depend on any entry event.
     constexpr uint32 DC_STRATEGY_GATE_SWEEP_MS = 3 * 1000;
+
+    // Dungeons WD6b: how often the world thread looks for dungeon purposes whose
+    // party is all in (the playerbots pass marks them once a second).
+    constexpr uint32 DC_AUTO_START_SWEEP_MS = 1000;
 }
 
 namespace
@@ -575,6 +591,65 @@ public:
 // bot AI. (This was PlayerbotScript::OnPlayerbotUpdate until mod-playerbots
 // #2765 retired that hook; it ran just before session/map updates, this runs
 // just after them, which is the same place in the cyclic order.)
+namespace
+{
+    // Dungeons WD6b (WD.12): the party of a dungeon purpose starts its run by itself once every member stands in one
+    // instance of the purpose's dungeon, from the purpose, as `.dc start` would (StartPartyRun), with the wing of the
+    // purpose's catalogue target. The purpose's step is the cue and the latch: the playerbots pass sets ALL_IN_STEP,
+    // a start (or a run already going) moves it to RUN_STEP, so a run is started at most once per purpose, also while
+    // the members are still inside after its end. A refusal (no living tank, a member left) is tried again at the next
+    // pass and logged once per asker. World thread, between map updates.
+    void StartAllInParties(std::unordered_set<uint32>& refused)
+    {
+        std::shared_ptr<GroupPurposeMgr::View const> const view = GroupPurposeMgr::Instance().CurrentView();
+        if (!view || !view->dungeons)
+        {
+            refused.clear();
+            return;
+        }
+
+        std::shared_ptr<DungeonCatalog::Catalogue const> const catalogue = DungeonCatalog::Current();
+        std::unordered_set<uint32> waiting;
+        std::vector<uint32> started;
+        for (auto const& [groupId, purpose] : view->byGroup)
+        {
+            if (purpose.kind != GroupPurposeRules::Kind::Dungeon ||
+                purpose.state != GroupPurposeRules::State::Ready || purpose.step != GroupPurposeRules::ALL_IN_STEP)
+                continue;
+
+            Player* member = nullptr;
+            if (Group* const group = sGroupMgr->GetGroupByGUID(groupId))
+                for (GroupReference* ref = group->GetFirstMember(); ref && !member; ref = ref->next())
+                    if (Player* const candidate = ref->GetSource(); candidate && candidate->IsInWorld())
+                        member = candidate;
+            DungeonCatalog::Entry const* const entry =
+                catalogue && purpose.target ? catalogue->Find(purpose.target) : nullptr;
+            std::string const wing = entry ? entry->row.wing : std::string();
+            DcActionShared::PartyStart const result =
+                member ? DcActionShared::StartPartyRun(member, wing)
+                       : DcActionShared::PartyStart{false, "refused: no member in world"};
+            if (result.started)
+            {
+                started.push_back(purpose.asker);
+                LOG_INFO("playerbots.dungeonclear", "Dungeon purpose of asker {} (group {}): the party is all in, {}",
+                         purpose.asker, groupId, result.text);
+                continue;
+            }
+            waiting.insert(purpose.asker);
+            if (refused.insert(purpose.asker).second)
+                LOG_WARN("playerbots.dungeonclear",
+                         "Dungeon purpose of asker {} (group {}): the party is all in, the start {} (tried again "
+                         "every second)",
+                         purpose.asker, groupId, result.text);
+        }
+
+        for (auto it = refused.begin(); it != refused.end();)
+            it = waiting.count(*it) ? std::next(it) : refused.erase(it);
+        for (uint32 const asker : started)
+            GroupPurposeMgr::Instance().NoteRunStarted(asker);
+    }
+}
+
 class DungeonClearReaperScript : public WorldScript
 {
 public:
@@ -674,10 +749,20 @@ public:
             _gateSweepAccumMs = 0;
             DcStrategyGate::ReconcileAllBots();
         }
+
+        // A dungeon purpose's party starts its run by itself once all are in.
+        _autoStartAccumMs += diff;
+        if (_autoStartAccumMs >= DC_AUTO_START_SWEEP_MS)
+        {
+            _autoStartAccumMs = 0;
+            StartAllInParties(_autoStartRefused);
+        }
     }
 
 private:
     uint32 _gateSweepAccumMs = 0;
+    uint32 _autoStartAccumMs = 0;
+    std::unordered_set<uint32> _autoStartRefused;  // askers whose refused start was logged
 };
 
 // WORKAROUND for an upstream Zul'Farrak core-script typo (fixed on branch
@@ -899,6 +984,30 @@ public:
     }
 };
 
+// The DungeonRun `boss` row (dungeons WD1b): the core credits an encounter on
+// the map's thread; when the credit changed the instance's completed mask, the
+// run in that map (if any) writes its row. Event-driven, nothing per tick.
+class DungeonClearRunRowScript : public GlobalScript
+{
+public:
+    DungeonClearRunRowScript()
+        : GlobalScript("DungeonClearRunRowScript", {
+            GLOBALHOOK_ON_AFTER_UPDATE_ENCOUNTER_STATE
+        }) {}
+
+    void OnAfterUpdateEncounterState(Map* map, EncounterCreditType /*type*/, uint32 /*creditEntry*/,
+                                     Unit* /*source*/, Difficulty /*difficulty_fixed*/,
+                                     std::list<DungeonEncounter const*> const* /*encounters*/, uint32 /*dungeonCompleted*/,
+                                     bool updated) override
+    {
+        if (!updated || !map || !DcModule::IsEnabled())
+            return;
+        InstanceMap* const instance = map->ToInstanceMap();
+        InstanceScript* const script = instance ? instance->GetInstanceScript() : nullptr;
+        DcActionShared::WriteBossRow(map, script ? script->GetCompletedEncounterMask() : 0u);
+    }
+};
+
 void AddSC_dungeon_clear_module()
 {
     new DungeonClearRegistrarWorldScript();
@@ -917,6 +1026,7 @@ void AddSC_dungeon_clear_module()
     new DungeonClearStratFallenCritterScript();
     new DungeonClearIronHallGuardianScript();
     new DungeonClearEranikusCombatReleaseScript();
+    new DungeonClearRunRowScript();
 
     // `.dc test` harness: receive each changed STATUS frame for the monitored
     // tank (addon messages only reach real players in the bot's group, and the

@@ -15,7 +15,10 @@
 #include "Playerbots.h"
 #include "PlayerbotAI.h"
 
+#include "EventLog.h"
+
 #include "Ai/Dungeon/DungeonClear/Action/DcActionShared.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcExitWalk.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFollowerLifecycle.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
@@ -41,7 +44,24 @@ namespace
     {
         AiObjectContext* ctx = botAI->GetAiObjectContext();
 
-        if (DcRun::Of(ctx).enabled)
+        // The `leave` row (dungeons WD3a): a member leaving after a finished run writes
+        // how it left once it stands outside, alive (a dead member released and writes
+        // none). Exactly once per run: the state goes with the row.
+        DcRunState& run = DcRun::Of(ctx);
+        if (run.exit)
+        {
+            if (bot->IsAlive() && bot->GetMapId() != run.exit->map)
+                if (char const* word = DcExitRules::LeaveWord(run.exit->way))
+                    EventLog::DungeonRun(bot, run.exit->map, word);
+            run.exit.reset();
+        }
+
+        // A wipe's recovery (dungeons WD3b): a ghost leaving for the graveyard keeps
+        // its run and its way back; it comes back in and rises. A living member
+        // leaving is out of the recovery.
+        if (run.wipe.active && bot->IsAlive())
+            run.wipe = DcWipeRecovery{};
+        if (DcRun::Of(ctx).enabled && !run.wipe.active)
             DcActionShared::DisableDungeonClear(
                 botAI, "Left the dungeon \xe2\x80\x94 dungeon clear disabled.");
 

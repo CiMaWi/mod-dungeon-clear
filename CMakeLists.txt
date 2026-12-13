@@ -15,6 +15,10 @@
 
 AC_ADD_SCRIPT("${CMAKE_CURRENT_LIST_DIR}/src")
 
+# New files added: Action/DcWipeActions.{h,cpp}, Util/DcWipeRules.h
+#   (dungeons WD3b: a wipe of a 5-man party runs back as ghosts, rises at the
+#    entrance, retries once; a second wipe at the same place ends the run.)
+
 # New files added: Data/HealLeashRegistry.{h,cpp}
 #   (per-map camp leash for the healer LOS reposition — Karazhan's Banquet Hall,
 #    where healers chasing DPS onto the ballroom floor aggroed idle packs.)

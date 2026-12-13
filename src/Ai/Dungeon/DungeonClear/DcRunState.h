@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <string>
 #include <utility>
 #include <unordered_map>
@@ -23,6 +24,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRunProgress.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcThrottle.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
 
 // The authoritative, leader-owned state of one dungeon-clear RUN — the run's
 // identity/mode, its current manual-override objective, and the two cross-bot
@@ -70,6 +72,8 @@ struct DcTestExtra
     bool numeric = false;
 };
 
+struct DcExitWalk;  // Util/DcExitWalk.h
+
 struct DcRunState
 {
     // === run session — cleared by Reset() (dc on / dc off / death / all-cleared) ===
@@ -83,6 +87,12 @@ struct DcRunState
     // Util/DcBossStandDown). Stamped rather than re-derived so the flag is
     // one honest fact of the run session, cleared with it by Reset().
     bool        raidRun = false;
+
+    // The run's start stamp (getMSTime, never 0 once started) and its map, for the DungeonRun end row's minutes
+    // and map (dungeons WD1b): DisableDungeonClear reads them before Reset(), and a strip on leaving the dungeon
+    // runs after the map changed. A run that moves to another tank carries both (DcOnAction).
+    uint32      startMs = 0;
+    uint32      runMap  = 0;
 
     // Short human phrase describing WHY the run is paused, for the status panel to
     // tell a manual `dc pause` apart from a door auto-pause. Set at each pause site
@@ -233,6 +243,26 @@ struct DcRunState
     // getMSTime() the all-cleared trigger first held the run end for pending boss
     // loot (0 = not holding). Capped by DcLootPolicy::kFinalLootWaitMs.
     uint32 finalLootHoldSinceMs = 0;
+
+    // === leaving the instance (every member bot, dungeons WD3a) ===================
+    // Set on each member bot of an all-bot party by DungeonClearDisableOnClearedAction
+    // AFTER the run's Reset, so the run's end hands its members a way out; read by
+    // the `dungeon clear leave instance` trigger (non-null = leaving) and its
+    // action, and by DcStrategyGate's strip, which writes the `leave` row once the
+    // member stands outside. Held by pointer so this header stays light; Reset() and
+    // `dc on` clear it, and it is bound to the instance id it was set in.
+    std::shared_ptr<DcExitWalk> exit;
+
+    // === a wipe (dungeons WD3b, Util/DcWipeRules.h) ================================
+    // `wipe`: this member's way back after its party died, on its own state (a ghost walks on another map's thread
+    // than the run's owner). Set by the first body that sees the wipe (DcWipe::NoteBody), read by the "find corpse"
+    // override (the walk to the entrance), the `dungeon clear wipe recovery` rung (risen inside) and DcStrategyGate's
+    // strip, which keeps the run of a member in recovery. `wipeHold`/`wipeCount`: the owner's hold until the retry and
+    // the run's wipes per place. All cleared by Reset() (`dc on`/`dc off`, the run's end); the end of a run at its
+    // second wipe sets the members' `wipe` again after that reset.
+    DcWipeRecovery wipe;
+    DcWipeHold wipeHold;
+    DcWipeRules::Count wipeCount;
 
     // === Blackwing Lair — Razorgore's orb and egg run (leader-owned) =============
     // The one encounter DC orchestrates from INSIDE a raid fight (see
