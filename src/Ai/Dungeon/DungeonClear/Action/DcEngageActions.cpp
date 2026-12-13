@@ -2841,44 +2841,47 @@ namespace
     constexpr uint32 kHearthstoneItem = 6948;   // StartingHistoryRules.h's ITEM_HEARTHSTONE
     constexpr uint32 kHearthstoneSpell = 8690;  // the stone's spell (NewRpgTeleportLegs.cpp)
     constexpr uint32 kTriggerResendMs = 3000;   // a refused trigger report is repeated this often
+}
 
-    // The way out begins (dungeons WD3a): every living member bot of the party in the
-    // run's instance gets its exit state, decided and walked on its own tick. Only a
-    // party of bots: with a player in it, the player decides when to leave. Members
-    // on the driver's map only (same map thread).
-    void BeginLeaving(Player* driver)
-    {
-        Map* const map = driver ? driver->GetMap() : nullptr;
-        Group* const group = driver ? driver->GetGroup() : nullptr;
-        if (!map || !map->IsDungeon() || !group)
-            return;
-        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
-            if (Player* const member = ref->GetSource();
-                member && (!GET_PLAYERBOT_AI(member) || DcPlayerbotCompat::IsSelfBot(member)))
-            {
-                LOG_INFO("playerbots.dungeonclear", "[DC:{}] run done: {} is a player, the party stays until it leaves",
-                         driver->GetName(), member->GetName());
-                return;
-            }
-        uint32 const now = std::max<uint32>(getMSTime(), 1u);
-        uint32 leaving = 0;
-        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+// The way out begins (dungeons WD3a): every living member bot of the party in the
+// run's instance gets its exit state, decided and walked on its own tick. Only a
+// party of bots: with a player in it, the player decides when to leave. Members
+// on the driver's map only (same map thread).
+void DcActionShared::BeginLeaving(Player* driver)
+{
+    Map* const map = driver ? driver->GetMap() : nullptr;
+    Group* const group = driver ? driver->GetGroup() : nullptr;
+    if (!map || !map->IsDungeon() || !group)
+        return;
+    for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+        if (Player* const member = ref->GetSource();
+            member && (!GET_PLAYERBOT_AI(member) || DcPlayerbotCompat::IsSelfBot(member)))
         {
-            Player* const member = ref->GetSource();
-            PlayerbotAI* const memberAI = member ? GET_PLAYERBOT_AI(member) : nullptr;
-            if (!memberAI || member->GetMap() != map || !member->IsAlive())
-                continue;
-            auto exit = std::make_shared<DcExitWalk>();
-            exit->map = map->GetId();
-            exit->instanceId = map->GetInstanceId();
-            exit->sinceMs = now;
-            DcRun::Of(memberAI).exit = std::move(exit);
-            ++leaving;
+            LOG_INFO("playerbots.dungeonclear", "[DC:{}] run done: {} is a player, the party stays until it leaves",
+                     driver->GetName(), member->GetName());
+            return;
         }
-        LOG_INFO("playerbots.dungeonclear", "[DC:{}] run done: {} member(s) leave the instance", driver->GetName(),
-                 leaving);
+    uint32 const now = std::max<uint32>(getMSTime(), 1u);
+    uint32 leaving = 0;
+    for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+    {
+        Player* const member = ref->GetSource();
+        PlayerbotAI* const memberAI = member ? GET_PLAYERBOT_AI(member) : nullptr;
+        if (!memberAI || member->GetMap() != map || !member->IsAlive())
+            continue;
+        auto exit = std::make_shared<DcExitWalk>();
+        exit->map = map->GetId();
+        exit->instanceId = map->GetInstanceId();
+        exit->sinceMs = now;
+        DcRun::Of(memberAI).exit = std::move(exit);
+        ++leaving;
     }
+    LOG_INFO("playerbots.dungeonclear", "[DC:{}] run done: {} member(s) leave the instance", driver->GetName(),
+             leaving);
+}
 
+namespace
+{
     // The route's walking length from where the bot stands.
     float RouteYards(Player* bot, ChunkedPathfinder::Result const& path)
     {

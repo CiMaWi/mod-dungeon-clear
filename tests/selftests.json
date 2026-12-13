@@ -13,6 +13,13 @@
                 "src"
             ],
             "success": "dc-exit-rules: \\d+ passed, 0 failed"
+        },
+        {
+            "file": "dc-wipe-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-wipe-rules: \\d+ passed, 0 failed"
         }
     ]
 }

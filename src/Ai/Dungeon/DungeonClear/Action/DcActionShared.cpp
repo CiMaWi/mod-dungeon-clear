@@ -283,6 +283,26 @@ namespace DcActionShared
         return true;
     }
 
+    namespace
+    {
+        // The bosses of a run's part of the instance that are down, as the boss row counts them; `roster` gets the
+        // run's roster size.
+        uint32 BossIndexOf(PlayerbotAI* runAI, Map* map, uint32 completedMask, uint32& roster)
+        {
+            DcRunState const& run = DcRun::Of(runAI);
+            // The run wing's encounter bits (Blackrock Spire and the like), so the other wing's kills do not count.
+            uint32 wingMask = 0;
+            if (DcRunWing::Holds(run.runWing, map->GetInstanceId()))
+                if (DungeonWingLayout const* layout = DungeonWingRegistry::Get(map->GetId()))
+                    for (DungeonWing const& wing : layout->wings)
+                        if (wing.token == run.runWing.token)
+                            wingMask = wing.encounterMask;
+            roster = static_cast<uint32>(
+                runAI->GetAiObjectContext()->GetValue<std::vector<DungeonBossInfo>>(DcKey::DungeonBosses)->Get().size());
+            return DcRunRowRules::BossIndex(completedMask, wingMask, roster);
+        }
+    }
+
     void WriteBossRow(Map* map, uint32 completedMask)
     {
         if (!map || !map->IsDungeon())
@@ -295,20 +315,20 @@ namespace DcActionShared
             if (!memberAI || !DcRun::Of(memberAI).enabled)
                 continue;
             DcRunState const& run = DcRun::Of(memberAI);
-            // The run wing's encounter bits (Blackrock Spire and the like), so the other wing's kills do not count.
-            uint32 wingMask = 0;
-            if (DcRunWing::Holds(run.runWing, map->GetInstanceId()))
-                if (DungeonWingLayout const* layout = DungeonWingRegistry::Get(map->GetId()))
-                    for (DungeonWing const& wing : layout->wings)
-                        if (wing.token == run.runWing.token)
-                            wingMask = wing.encounterMask;
-            uint32 const roster = static_cast<uint32>(memberAI->GetAiObjectContext()
-                                                          ->GetValue<std::vector<DungeonBossInfo>>(DcKey::DungeonBosses)
-                                                          ->Get()
-                                                          .size());
-            EventLog::DungeonRun(member, run.runMap ? run.runMap : map->GetId(), "boss",
-                                 DcRunRowRules::BossIndex(completedMask, wingMask, roster), roster);
+            uint32 roster = 0;
+            uint32 const index = BossIndexOf(memberAI, map, completedMask, roster);
+            EventLog::DungeonRun(member, run.runMap ? run.runMap : map->GetId(), "boss", index, roster);
         }
+    }
+
+    uint32 RunPoint(PlayerbotAI* ownerAI, Map* map)
+    {
+        if (!ownerAI || !map)
+            return 0;
+        InstanceMap* const instance = map->ToInstanceMap();
+        InstanceScript* const script = instance ? instance->GetInstanceScript() : nullptr;
+        uint32 roster = 0;
+        return BossIndexOf(ownerAI, map, script ? script->GetCompletedEncounterMask() : 0u, roster);
     }
 
     void DisableDungeonClear(PlayerbotAI* botAI, std::string const& reason, DcRunRowRules::End end)

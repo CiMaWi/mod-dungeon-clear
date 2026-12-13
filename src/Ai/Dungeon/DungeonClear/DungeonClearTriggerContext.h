@@ -8,6 +8,7 @@
 
 #include "ChatCommandTrigger.h"
 #include "NamedObjectContext.h"
+#include "Ai/Dungeon/DungeonClear/Action/DcWipeActions.h"
 #include "Ai/Dungeon/DungeonClear/Trigger/DungeonClearTriggers.h"
 
 class DungeonClearTriggerContext : public NamedObjectContext<Trigger>
@@ -28,6 +29,7 @@ public:
         creators["dungeon clear rez party"] = &DungeonClearTriggerContext::rez_party;
         creators["dungeon clear all cleared"] = &DungeonClearTriggerContext::all_cleared;
         creators["dungeon clear leave instance"] = &DungeonClearTriggerContext::leave_instance;
+        creators["dungeon clear wipe recovery"] = &DungeonClearTriggerContext::wipe_recovery;
         creators["dungeon clear recover stranded"] = &DungeonClearTriggerContext::recover_stranded;
         creators["dungeon clear stalled"] = &DungeonClearTriggerContext::stalled;
         creators["dungeon clear follow tank"] = &DungeonClearTriggerContext::follow_tank;
@@ -90,6 +92,7 @@ private:
     static Trigger* rez_party(PlayerbotAI* ai) { return new DungeonClearRezPartyTrigger(ai); }
     static Trigger* all_cleared(PlayerbotAI* ai) { return new DungeonClearAllClearedTrigger(ai); }
     static Trigger* leave_instance(PlayerbotAI* ai) { return new DungeonClearLeaveInstanceTrigger(ai); }
+    static Trigger* wipe_recovery(PlayerbotAI* ai) { return new DungeonClearWipeRecoveryTrigger(ai); }
     static Trigger* recover_stranded(PlayerbotAI* ai) { return new DungeonClearRecoverStrandedTrigger(ai); }
     static Trigger* stalled(PlayerbotAI* ai) { return new DungeonClearStalledTrigger(ai); }
     static Trigger* follow_tank(PlayerbotAI* ai) { return new DungeonClearFollowTankTrigger(ai); }

@@ -792,6 +792,27 @@ namespace DcRezRecovery
         return ObjectGuid::Empty;
     }
 
+    void ResetRunCursors(PlayerbotAI* ownerAI)
+    {
+        // The fight is over and the party stands at the entrance, so every cursor
+        // pointed at the boss room is stale. Same cluster `dc on` clears, minus the
+        // run-level toggles — the run stays ENABLED and re-enters the normal advance
+        // pipeline from the entrance.
+        AiObjectContext* ctx = ownerAI->GetAiObjectContext();
+        ctx->GetValue<DcPullContext&>(DcKey::PullContext)->Get().Reset();
+        ctx->GetValue<DcApproachState&>(DcKey::ApproachState)->Get().Reset();
+        ctx->GetValue<ChunkedPathfinder::Result&>(DcKey::LongPath)->Reset();
+        ctx->GetValue<uint32>(DcKey::StickyBoss)->Set(0u);
+        ctx->GetValue<std::string&>(DcKey::StallReason)->Get().clear();
+
+        DcRunState& run = DcRun::Of(ownerAI);
+        run.rezPendingSinceMs = 0;
+        run.rezAnnounceMs = 0;
+        run.noRezzerSinceMs = 0;
+        run.noRezzerQuietSinceMs = 0;
+        run.progress.stampMs = 0;  // stranded clock re-arms on the next evaluation
+    }
+
     bool RegroupAtEntrance(Player* bot)
     {
         if (!bot)
@@ -896,23 +917,8 @@ namespace DcRezRecovery
         else
             regroupMember(owner);
 
-        // Run-state hygiene on the owner: the fight is over and the raid is at
-        // the entrance, so every cursor pointed at the boss room is stale. Same
-        // cluster `dc on` clears, minus the run-level toggles — the run stays
-        // ENABLED and re-enters the normal advance pipeline from the entrance.
-        AiObjectContext* ctx = ownerAI->GetAiObjectContext();
-        ctx->GetValue<DcPullContext&>(DcKey::PullContext)->Get().Reset();
-        ctx->GetValue<DcApproachState&>(DcKey::ApproachState)->Get().Reset();
-        ctx->GetValue<ChunkedPathfinder::Result&>(DcKey::LongPath)->Reset();
-        ctx->GetValue<uint32>(DcKey::StickyBoss)->Set(0u);
-        ctx->GetValue<std::string&>(DcKey::StallReason)->Get().clear();
-
-        DcRunState& run = DcRun::Of(ownerAI);
-        run.rezPendingSinceMs = 0;
-        run.rezAnnounceMs = 0;
-        run.noRezzerSinceMs = 0;
-        run.noRezzerQuietSinceMs = 0;
-        run.progress.stampMs = 0;  // stranded clock re-arms on the next evaluation
+        // Run-state hygiene on the owner: the raid is at the entrance.
+        ResetRunCursors(ownerAI);
 
         if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot))
             DcStatusPublisher::SendAddonMessage(

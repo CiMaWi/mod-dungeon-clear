@@ -46,6 +46,10 @@ namespace DcRel
     // has ended, and far above the follower rungs (FollowTank 25), so a member's
     // walk owns its ticks.
     inline constexpr float LeaveInstance   = 45.0f;  // member: leave the instance after the run
+    // After a wipe (dungeons WD3b): a member risen inside, and the owner's hold
+    // until the retry. Above LeaveInstance (it hands out the way out when the run
+    // ended at its second wipe), below AllCleared.
+    inline constexpr float WipeRecovery    = 47.0f;  // member/owner: back from a wipe, retry
     // Stranded-member recovery failsafe (leader-only, non-combat). When the run
     // has frozen for StrandedRecoveryNoProgressSecs with a bot member stuck out of
     // range, teleport the strays to the tank. Sits ABOVE the whole leader driving

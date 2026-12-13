@@ -56,7 +56,12 @@ namespace
             run.exit.reset();
         }
 
-        if (DcRun::Of(ctx).enabled)
+        // A wipe's recovery (dungeons WD3b): a ghost leaving for the graveyard keeps
+        // its run and its way back; it comes back in and rises. A living member
+        // leaving is out of the recovery.
+        if (run.wipe.active && bot->IsAlive())
+            run.wipe = DcWipeRecovery{};
+        if (DcRun::Of(ctx).enabled && !run.wipe.active)
             DcActionShared::DisableDungeonClear(
                 botAI, "Left the dungeon \xe2\x80\x94 dungeon clear disabled.");
 

@@ -27,6 +27,14 @@ void DungeonClearStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
     // After the run: every member bot walks out of the instance, or hearths when the
     // walk is long and the stone is ready (dungeons WD3a). Inert until the run's end
     // hands the member its way out (one state read).
+    // After a wipe (dungeons WD3b): a member risen inside drops its way back (or
+    // leaves when the run ended at that wipe); the owner holds the paused run until
+    // every member is back, then retries. Above LeaveInstance, which a run ended at
+    // its second wipe hands out here. Inert outside a wipe's recovery (one state read).
+    triggers.push_back(new TriggerNode(
+        "dungeon clear wipe recovery",
+        { NextAction("dungeon clear wipe recovery", DcRel::WipeRecovery) }));
+
     triggers.push_back(new TriggerNode(
         "dungeon clear leave instance",
         { NextAction("dungeon clear leave instance", DcRel::LeaveInstance) }));

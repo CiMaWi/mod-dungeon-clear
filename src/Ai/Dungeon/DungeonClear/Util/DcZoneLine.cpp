@@ -211,6 +211,31 @@ std::vector<AreaTrigger> const& DcZoneLine::ExitsOf(uint32 mapId)
     return itr == exits.end() ? none : itr->second;
 }
 
+std::vector<AreaTrigger> const& DcZoneLine::EntrancesTo(uint32 mapId)
+{
+    using EntranceIndex = std::unordered_map<uint32, std::vector<AreaTrigger>>;
+    // Built once, lazily and by value, for the reasons Index() gives; the same
+    // rows (a real sphere or box, a teleport off the trigger's own map), keyed
+    // by where the teleport lands instead of where the trigger stands.
+    static EntranceIndex const entrances = []
+    {
+        EntranceIndex built;
+        for (auto const& [triggerId, teleport] : sObjectMgr->GetAllAreaTriggerTeleports())
+        {
+            AreaTrigger const* at = sObjectMgr->GetAreaTrigger(triggerId);
+            if (!at || teleport.target_mapId == at->map)
+                continue;
+            if (at->radius <= 0.0f && at->length <= 0.0f && at->width <= 0.0f && at->height <= 0.0f)
+                continue;
+            built[teleport.target_mapId].push_back(*at);
+        }
+        return built;
+    }();
+    static std::vector<AreaTrigger> const none;
+    auto const itr = entrances.find(mapId);
+    return itr == entrances.end() ? none : itr->second;
+}
+
 bool DcZoneLine::MapHasZoneLines(uint32 mapId)
 {
     ZoneLineIndex const& index = Index();

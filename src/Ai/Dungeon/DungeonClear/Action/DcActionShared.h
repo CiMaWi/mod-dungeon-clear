@@ -169,6 +169,15 @@ namespace DcActionShared
     // roster size. No run in the map, no row. Called on the map's thread (the core's encounter hook).
     void WriteBossRow(Map* map, uint32 completedMask);
 
+    // The run's place for its wipe rows (dungeons WD3b): the bosses of the run's roster down in `map`'s instance,
+    // counted as the boss row counts them. 0 before the first kill.
+    uint32 RunPoint(PlayerbotAI* ownerAI, Map* map);
+
+    // The way out begins (dungeons WD3a): every living member bot of the party in the driver's instance gets its exit
+    // state, decided and walked on its own tick. Only a party of bots; members on the driver's map only (same map
+    // thread). Called after DisableDungeonClear, whose Reset would clear it. Defined with the leave action.
+    void BeginLeaving(Player* driver);
+
     // Tear the run down: clears every "dungeon clear *" value and announces the
     // reason. Mode goes disabled. Every run-end path funnels through here, so
     // this is also where the `.dc test` harness observes the run ending (see

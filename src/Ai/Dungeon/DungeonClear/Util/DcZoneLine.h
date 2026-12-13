@@ -107,6 +107,12 @@ namespace DcZoneLine
     // walked into. A map where no zone line passes that test gets all of them.
     // Empty on a map with no zone line. Copies held by value, like the index.
     std::vector<AreaTrigger> const& ExitsOf(uint32 mapId);
+
+    // --- The way back in (dungeons WD3b) ---------------------------------------
+    // The zone lines on other maps whose teleport leads onto `mapId`: the
+    // entrances a ghost walks to after a wipe. Empty when none leads there.
+    // Built once, copies held by value, like the index.
+    std::vector<AreaTrigger> const& EntrancesTo(uint32 mapId);
 }
 
 #endif  // _PLAYERBOT_DCZONELINE_H

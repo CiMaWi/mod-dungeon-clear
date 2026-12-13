@@ -24,6 +24,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRunProgress.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcThrottle.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
 
 // The authoritative, leader-owned state of one dungeon-clear RUN — the run's
 // identity/mode, its current manual-override objective, and the two cross-bot
@@ -251,6 +252,17 @@ struct DcRunState
     // member stands outside. Held by pointer so this header stays light; Reset() and
     // `dc on` clear it, and it is bound to the instance id it was set in.
     std::shared_ptr<DcExitWalk> exit;
+
+    // === a wipe (dungeons WD3b, Util/DcWipeRules.h) ================================
+    // `wipe`: this member's way back after its party died, on its own state (a ghost walks on another map's thread
+    // than the run's owner). Set by the first body that sees the wipe (DcWipe::NoteBody), read by the "find corpse"
+    // override (the walk to the entrance), the `dungeon clear wipe recovery` rung (risen inside) and DcStrategyGate's
+    // strip, which keeps the run of a member in recovery. `wipeHold`/`wipeCount`: the owner's hold until the retry and
+    // the run's wipes per place. All cleared by Reset() (`dc on`/`dc off`, the run's end); the end of a run at its
+    // second wipe sets the members' `wipe` again after that reset.
+    DcWipeRecovery wipe;
+    DcWipeHold wipeHold;
+    DcWipeRules::Count wipeCount;
 
     // === Blackwing Lair — Razorgore's orb and egg run (leader-owned) =============
     // The one encounter DC orchestrates from INSIDE a raid fight (see
