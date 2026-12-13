@@ -9,9 +9,9 @@
 #include <cstdint>
 
 // The game-free half of leaving the instance after a finished run (dungeons WD3a; the finder's way, WD6c): which
-// way a member leaves by, how long its walk out may take, what a walk past that time does and which `DungeonRun leave <way>` word the
-// member writes once it stands outside. DungeonClearLeaveInstanceAction gathers the facts (the stone, the route,
-// the clock); the choices are made here, pinned by tests/dc-exit-rules-selftest.cpp.
+// way a member leaves by, how long its walk out may take, what a walk past that time does and which
+// `DungeonRun leave <way>` word the member writes once it stands outside. DungeonClearLeaveInstanceAction gathers the
+// facts (the stone, the route, the clock); the choices are made here, pinned by tests/dc-exit-rules-selftest.cpp.
 namespace DcExitRules
 {
     enum class Way : uint8_t
