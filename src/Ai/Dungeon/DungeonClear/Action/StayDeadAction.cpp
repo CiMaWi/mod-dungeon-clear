@@ -101,6 +101,11 @@ bool DungeonClearStayDeadAction::isUseful()
     if (!bot->isDead() || bot->HasPlayerFlag(PLAYER_FLAGS_GHOST))
         return AutoReleaseSpiritAction::isUseful();
 
+    // A body in a wipe's recovery (NoteBody marked it) runs back with the others: a raiser that rises inside waits for
+    // the party there and raises nobody, so a hold for it would last to the bound (dungeons WDL2)
+    if (botAI && DcRun::Of(botAI).wipe.active)
+        return AutoReleaseSpiritAction::isUseful();
+
     // The body's clock: the first call that sees it dead stands for the death
     uint32 const now = getMSTime();
     if (!bodySeen || getMSTimeDiff(lastCallMs, now) > NEW_DEATH_GAP_MS)
