@@ -1152,16 +1152,38 @@ DcMovementAction::GlideOutcome DcMovementAction::DriveGlideToEnd(
                          std::fabs(bot->GetPositionZ() - curPt->z) > DC_CORRIDOR_Z_BAND;
     if (deviation > DungeonPathFollower::OFF_PATH_THRESHOLD || vertOff)
     {
-        DcMoveTo(mapId, hop.point.x, hop.point.y, hop.point.z,
-                 /*idle*/ false, /*react*/ false, /*normal_only*/ false,
-                 /*exact_waypoint*/ false, MovementPriority::MOVEMENT_NORMAL);
+        // A rejoin that comes no nearer to its route point is lost, like a failed
+        // Resnap: the caller rebuilds the route from where the bot stands (the
+        // leave) or parks and reports (the door walk-in). Re-issuing it held two
+        // walk-outs 7-10yd off one point for the whole walk (dungeons WD3 review).
+        constexpr float kRejoinMinClose = 0.5f;
+        constexpr uint32 kRejoinStallMs = 6000;
+        float const gap = bot->GetExactDist(hop.point.x, hop.point.y, hop.point.z);
+        uint32 const rejoinKey = (follower.segmentIdx << 16) | follower.pointIdx;
+        if (!wedgeWatch.TickRejoin(rejoinKey, gap, kRejoinMinClose, getMSTime(), kRejoinStallMs))
+        {
+            LOG_INFO("playerbots.dungeonclear",
+                     "[DC:{}] {} off-line {:.1f}yd: no nearer to route point ({:.1f},{:.1f},{:.1f}) "
+                     "(seg {} pt {}) for {}s from ({:.1f},{:.1f},{:.1f}) -> route lost",
+                     bot->GetName(), tag, deviation, hop.point.x, hop.point.y, hop.point.z, follower.segmentIdx,
+                     follower.pointIdx, kRejoinStallMs / IN_MILLISECONDS, bot->GetPositionX(), bot->GetPositionY(),
+                     bot->GetPositionZ());
+            wedgeWatch.EndRejoin();
+            DcMovement::ResolveEscortConflict(bot);
+            appr.longPathExpiresMs = 0;
+            follower = DungeonFollowerState{};
+            return GlideOutcome::OffPathLost;
+        }
+        bool const rejoining = DcMoveTo(mapId, hop.point.x, hop.point.y, hop.point.z,
+                                        /*idle*/ false, /*react*/ false, /*normal_only*/ false,
+                                        /*exact_waypoint*/ false, MovementPriority::MOVEMENT_NORMAL);
         LOG_DEBUG("playerbots.dungeonclear",
                   "[DC:{}] {} off-line {:.1f}yd (vertOff={}) -> rejoining route via "
-                  "generated path (seg {} pt {})",
-                  bot->GetName(), tag, deviation, vertOff,
-                  follower.segmentIdx, follower.pointIdx);
+                  "generated path (seg {} pt {}, {:.1f}yd to it, moved={})",
+                  bot->GetName(), tag, deviation, vertOff, follower.segmentIdx, follower.pointIdx, gap, rejoining);
         return GlideOutcome::Moved;
     }
+    wedgeWatch.EndRejoin();
 
     // Continuous escort spline along the upcoming polyline run — linear, wall-safe,
     // no per-point stops. SplinePath owns the stand-up / cast-interrupt /

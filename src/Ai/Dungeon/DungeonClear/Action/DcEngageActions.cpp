@@ -3080,12 +3080,22 @@ bool DungeonClearLeaveInstanceAction::Walk(DcRunState& rs, DcExitWalk& exit, uin
             DriveGlideToEnd(exit.path, exit.follower, exit.appr, exit.wedgeWatch, exit.map, "leave");
         if (outcome == GlideOutcome::Moved || outcome == GlideOutcome::Riding || outcome == GlideOutcome::Blocked)
             return true;
-        if (outcome == GlideOutcome::OffPathLost && exit.routeBuilds < DcExitRules::kMaxRouteBuilds)
+        if (outcome == GlideOutcome::OffPathLost)
         {
-            LOG_INFO("playerbots.dungeonclear", "[DC:{}] leaving the instance: route lost -> rebuilding",
-                     bot->GetName());
-            BuildRoute(exit);
-            return true;
+            // Lost once: a new route from where the member stands. Lost again: no
+            // more glide on it (a reset cursor would only lose it once more), the
+            // member steps for the trigger until the walk's deadline.
+            if (exit.routeBuilds < DcExitRules::kMaxRouteBuilds)
+            {
+                LOG_INFO("playerbots.dungeonclear", "[DC:{}] leaving the instance: route lost -> rebuilding",
+                         bot->GetName());
+                BuildRoute(exit);
+                return true;
+            }
+            LOG_INFO("playerbots.dungeonclear",
+                     "[DC:{}] leaving the instance: route lost again -> stepping for exit trigger {}", bot->GetName(),
+                     exit.triggerId);
+            exit.path = ChunkedPathfinder::Result{};
         }
     }
     // The route's end (as close as the navmesh goes) or no route: step for the trigger itself.

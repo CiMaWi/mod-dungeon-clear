@@ -5,7 +5,8 @@
 
 // Standalone check of the rules for leaving the instance after a finished run
 // (src/Ai/Dungeon/DungeonClear/Util/DcExitRules.h, dungeons WD3a): the way a member leaves by, the walk's deadline,
-// what an overdue walk and a failed hearth do next, and the leave row's word. Run by the hub's
+// what an overdue walk and a failed hearth do next, the leave row's word, and the glide's rejoin watch
+// (Util/DcProgressWatchdog.h, the WD3 review fix). Run by the hub's
 // `node tools/selftests.js --repo <mod-dungeon-clear>` (tests/selftests.json).
 #include <cstdint>
 #include <cstring>
@@ -13,6 +14,7 @@
 #include <string>
 
 #include "Ai/Dungeon/DungeonClear/Util/DcExitRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcProgressWatchdog.h"
 
 namespace
 {
@@ -69,6 +71,25 @@ int main()
     Check(DcExitRules::OnHearthFailed(false, 1, false, false) == Next::GiveUp, "stone cooling, no route: give up");
     Check(DcExitRules::OnHearthFailed(false, 1, true, true) == Next::GiveUp,
           "the hearth was an overdue walk's fallback: give up");
+
+    // The glide's rejoin watch: a walk back to the route that comes no nearer to its point for the window is lost.
+    {
+        DcProgressWatchdog w;
+        Check(w.TickRejoin(166, 10.0f, 0.5f, 1000, 6000), "first rejoin tick arms the watch");
+        Check(w.TickRejoin(166, 9.8f, 0.5f, 6900, 6000), "inside the window without progress: still rejoining");
+        Check(!w.TickRejoin(166, 9.8f, 0.5f, 7000, 6000), "no nearer for the window: lost");
+        Check(!w.TickRejoin(166, 9.6f, 0.5f, 9000, 6000), "less than minClose nearer is no progress");
+        Check(w.TickRejoin(166, 9.0f, 0.5f, 9100, 6000), "nearer by minClose: progress");
+        Check(w.TickRejoin(166, 9.0f, 0.5f, 15000, 6000), "the window counts from the last progress");
+        Check(!w.TickRejoin(166, 9.0f, 0.5f, 15100, 6000), "and ends 6 s after it");
+        Check(w.TickRejoin(167, 12.0f, 0.5f, 15200, 6000), "a new route point starts a new watch");
+        w.EndRejoin();
+        Check(w.TickRejoin(167, 12.0f, 0.5f, 30000, 6000), "back on the line: the next rejoin starts fresh");
+        DcProgressWatchdog x;
+        x.TickRejoin(5, 8.0f, 0.5f, 0xFFFFF000u, 6000);
+        Check(x.TickRejoin(5, 8.0f, 0.5f, 0x00000100u, 6000), "across the clock's wrap: inside the window");
+        Check(!x.TickRejoin(5, 8.0f, 0.5f, 0x00001800u, 6000), "across the clock's wrap: lost after the window");
+    }
 
     // The leave row's word.
     Check(Same(DcExitRules::LeaveWord(Way::Walk), "leave walk"), "walk word");
