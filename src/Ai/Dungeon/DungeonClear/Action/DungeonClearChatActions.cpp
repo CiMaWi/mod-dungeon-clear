@@ -65,7 +65,8 @@ namespace
     bool IsAuthorized(Player* bot, Event const& event)
     {
         Player* owner = const_cast<Event&>(event).getOwner();
-        // The console start (`.dc start`): no owner, accepted only for a party of bots alone.
+        // A start from outside the party (the console's `.dc start`, a dungeon purpose's automatic start, WD6b): no
+        // owner, accepted only for a party of bots alone.
         if (!owner)
             return const_cast<Event&>(event).GetSource() == DcActionShared::kConsoleStartSource &&
                    DcActionShared::IsAllBotParty(bot);

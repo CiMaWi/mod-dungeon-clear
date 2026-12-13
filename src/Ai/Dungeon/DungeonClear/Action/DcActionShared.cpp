@@ -53,6 +53,7 @@
 #include "Ai/Dungeon/DungeonClear/Data/DungeonWingRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
+#include "DcStrategyGate.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearApproach.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcEngageGeometry.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearMath.h"
@@ -282,6 +283,44 @@ namespace DcActionShared
                 return false;
         }
         return true;
+    }
+
+    PartyStart StartPartyRun(Player* bot, std::string const& wing)
+    {
+        if (!bot || !bot->GetGroup())
+            return {false, "refused: not in a party"};
+        if (!IsAllBotParty(bot))
+            return {false, "refused: the party holds a player or an offline member"};
+        Player* const leader = DcLeaderSignal::FindLeaderTank(bot);
+        PlayerbotAI* const leaderAI = leader ? GET_PLAYERBOT_AI(leader) : nullptr;
+        if (!leaderAI)
+            return {false, "refused: no living tank bot of the party on its map"};
+        if (!leader->GetMap() || !leader->GetMap()->IsDungeon())
+            return {false, "refused: the leader " + leader->GetName() + " is not in a dungeon"};
+
+        // Members in the leader's instance: a member that entered on its own
+        // gets an instance copy of its own and never joins the run.
+        uint32 members = 0;
+        uint32 together = 0;
+        for (GroupReference* ref = bot->GetGroup()->GetFirstMember(); ref; ref = ref->next())
+            if (Player* const member = ref->GetSource())
+            {
+                ++members;
+                if (member->GetMap() == leader->GetMap())
+                    ++together;
+            }
+        std::string const where = " leader=" + leader->GetName() + " map=" + std::to_string(leader->GetMapId()) +
+                                  " instance=" + std::to_string(leader->GetInstanceId()) +
+                                  " together=" + std::to_string(together) + "/" + std::to_string(members);
+        // A second `dc on` would reset the running run's state.
+        if (DcRun::Of(leaderAI).enabled)
+            return {true, "ok, already running," + where};
+
+        DcStrategyGate::Reconcile(leader);
+        leaderAI->DoSpecificAction("dc on", Event(kConsoleStartSource, wing, nullptr), true);
+        if (!DcRun::Of(leaderAI).enabled)
+            return {false, "refused: dc on did not start the run (its reason is in DungeonClear.log)," + where};
+        return {true, "ok," + where};
     }
 
     namespace
