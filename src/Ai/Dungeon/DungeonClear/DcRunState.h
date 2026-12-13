@@ -84,6 +84,12 @@ struct DcRunState
     // one honest fact of the run session, cleared with it by Reset().
     bool        raidRun = false;
 
+    // The run's start stamp (getMSTime, never 0 once started) and its map, for the DungeonRun end row's minutes
+    // and map (dungeons WD1b): DisableDungeonClear reads them before Reset(), and a strip on leaving the dungeon
+    // runs after the map changed. A run that moves to another tank carries both (DcOnAction).
+    uint32      startMs = 0;
+    uint32      runMap  = 0;
+
     // Short human phrase describing WHY the run is paused, for the status panel to
     // tell a manual `dc pause` apart from a door auto-pause. Set at each pause site
     // the moment `paused` flips true; read only while paused. Empty falls back to a

@@ -6,6 +6,7 @@
 #include "DungeonClearChatActions.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <sstream>
@@ -14,12 +15,14 @@
 #include <vector>
 
 #include "Creature.h"
+#include "EventLog.h"
 #include "Group.h"
 #include "Map.h"
 #include "MotionMaster.h"
 #include "ObjectGuid.h"
 #include "Player.h"
 #include "InstanceScript.h"
+#include "Timer.h"
 #include "Ai/Dungeon/DungeonClear/Action/DcActionShared.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonEventRegistry.h"
@@ -62,8 +65,10 @@ namespace
     bool IsAuthorized(Player* bot, Event const& event)
     {
         Player* owner = const_cast<Event&>(event).getOwner();
+        // The console start (`.dc start`): no owner, accepted only for a party of bots alone.
         if (!owner)
-            return false;
+            return const_cast<Event&>(event).GetSource() == DcActionShared::kConsoleStartSource &&
+                   DcActionShared::IsAllBotParty(bot);
         // Reject true bots, but allow self-bot players (a real player whose
         // own PlayerbotAI has master == bot). Without this exception the
         // moment a player enables bot self mode they would be silently
@@ -348,6 +353,10 @@ bool DcOnAction::Execute(Event event)
     // owner FindRunOwner returned), so the latch moves over with the run. Reset
     // keeps the wing, so it is cleared on the old owner by hand: a stale copy
     // there would come back if that tank leads a later run in this instance.
+    //
+    // The moved run carries its start too (dungeons WD1b): it writes no end row
+    // there and no second start row here, and its minutes count from the start.
+    uint32 movedStartMs = 0;
     if (Group* group = bot->GetGroup())
     {
         for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
@@ -359,8 +368,30 @@ bool DcOnAction::Execute(Event event)
             if (!memberAI || !DcRun::Of(memberAI).enabled)
                 continue;
             DcRun::Of(context).runWing = DcRun::Of(memberAI).runWing;
-            DcActionShared::DisableDungeonClear(memberAI, "Dungeon clear moved to " + bot->GetName() + ".");
+            if (DcRun::Of(memberAI).startMs)
+                movedStartMs = DcRun::Of(memberAI).startMs;
+            DcActionShared::DisableDungeonClear(memberAI, "Dungeon clear moved to " + bot->GetName() + ".",
+                                                DcRunRowRules::End::None);
             DcRun::Of(memberAI).runWing = DcRunWing::Latch{};
+        }
+    }
+
+    // The DungeonRun start row (dungeons WD1b), once per run: not for a `dc on`
+    // on a run already going, nor for a run that moved here from another tank.
+    // index = the run wing's place in its layout (0: none), value = the roster.
+    bool const wasEnabled = DcRun::Of(context).enabled;
+    if (!wasEnabled)
+    {
+        DcRun::Of(context).runMap = bot->GetMapId();
+        DcRun::Of(context).startMs = movedStartMs ? movedStartMs : std::max<uint32>(getMSTime(), 1u);
+        if (!movedStartMs)
+        {
+            uint32 wingIndex = 0;
+            if (DungeonWingLayout const* layout = runWing ? ExplicitWingLayout(bot) : nullptr)
+                for (size_t i = 0; i < layout->wings.size(); ++i)
+                    if (layout->wings[i].token == runWing->token)
+                        wingIndex = static_cast<uint32>(i + 1);
+            EventLog::DungeonRun(bot, bot->GetMapId(), "start", wingIndex, static_cast<uint32>(bosses.size()));
         }
     }
 

@@ -22,9 +22,11 @@
 
 #include "Creature.h"
 #include "DBCStores.h"
+#include "EventLog.h"
 #include "DisableMgr.h"
 #include "GameObject.h"
 #include "Group.h"
+#include "InstanceScript.h"
 #include "Log.h"
 #include "Map.h"
 #include "ModelIgnoreFlags.h"
@@ -43,9 +45,12 @@
 #include "SpellAuras.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
+#include "Timer.h"
 #include "Ai/Dungeon/DungeonClear/DcApproachState.h"
 #include "Ai/Dungeon/DungeonClear/Data/DcEventDoorRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
+#include "Ai/Dungeon/DungeonClear/Data/DungeonWingRegistry.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearApproach.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcEngageGeometry.h"
@@ -264,17 +269,66 @@ namespace DcActionShared
         return ResolveRangedWeaponPull(botAI, bot);
     }
 
+    bool IsAllBotParty(Player* bot)
+    {
+        Group* const group = bot ? bot->GetGroup() : nullptr;
+        if (!group)
+            return false;
+        for (Group::MemberSlot const& slot : group->GetMemberSlots())
+        {
+            Player* const member = ObjectAccessor::FindConnectedPlayer(slot.guid);
+            if (!member || !GET_PLAYERBOT_AI(member) || DcPlayerbotCompat::IsSelfBot(member))
+                return false;
+        }
+        return true;
+    }
 
-    void DisableDungeonClear(PlayerbotAI* botAI, std::string const& reason)
+    void WriteBossRow(Map* map, uint32 completedMask)
+    {
+        if (!map || !map->IsDungeon())
+            return;
+        Map::PlayerList const& players = map->GetPlayers();
+        for (Map::PlayerList::const_iterator itr = players.begin(); itr != players.end(); ++itr)
+        {
+            Player* const member = itr->GetSource();
+            PlayerbotAI* const memberAI = member ? GET_PLAYERBOT_AI(member) : nullptr;
+            if (!memberAI || !DcRun::Of(memberAI).enabled)
+                continue;
+            DcRunState const& run = DcRun::Of(memberAI);
+            // The run wing's encounter bits (Blackrock Spire and the like), so the other wing's kills do not count.
+            uint32 wingMask = 0;
+            if (DcRunWing::Holds(run.runWing, map->GetInstanceId()))
+                if (DungeonWingLayout const* layout = DungeonWingRegistry::Get(map->GetId()))
+                    for (DungeonWing const& wing : layout->wings)
+                        if (wing.token == run.runWing.token)
+                            wingMask = wing.encounterMask;
+            uint32 const roster = static_cast<uint32>(memberAI->GetAiObjectContext()
+                                                          ->GetValue<std::vector<DungeonBossInfo>>(DcKey::DungeonBosses)
+                                                          ->Get()
+                                                          .size());
+            EventLog::DungeonRun(member, run.runMap ? run.runMap : map->GetId(), "boss",
+                                 DcRunRowRules::BossIndex(completedMask, wingMask, roster), roster);
+        }
+    }
+
+    void DisableDungeonClear(PlayerbotAI* botAI, std::string const& reason, DcRunRowRules::End end)
     {
         AiObjectContext* ctx = botAI->GetAiObjectContext();
         Player* bot = botAI->GetBot();
+        // The DungeonRun end row's facts, read before the reset below clears them (dungeons WD1b).
+        bool const wasEnabled = DcRun::Of(ctx).enabled;
+        uint32 const startMs = DcRun::Of(ctx).startMs;
+        uint32 const runMap = DcRun::Of(ctx).runMap;
         // One reset clears the whole run-level state — enabled flag, the pause
         // cluster (paused / reason / auto-paused door), the selected-boss override,
         // and the two leader-fight latches (leader-combat-since / party-engaged) —
         // in lockstep. See DcRunState. The pull preference/bool + daze revoke below
         // are deliberately separate (their pre-run lifetime differs).
         DcRun::Of(ctx).Reset();
+        if (bot && wasEnabled)
+            if (char const* word = DcRunRowRules::EndWord(end))
+                EventLog::DungeonRun(bot, runMap ? runMap : bot->GetMapId(), word, 0,
+                                     DcRunRowRules::Minutes(startMs, getMSTime()));
         if (bot)
         {
             DcStatusPublisher::UnmarkActiveTank(bot->GetGUID());

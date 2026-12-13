@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "Creature.h"
+#include "EventLog.h"
 #include "CreatureAI.h"
 #include "DBCStores.h"
 #include "GameObject.h"
@@ -2787,6 +2788,14 @@ bool DungeonClearDisableOnDeathAction::Execute(Event /*event*/)
                                          : DcRezRecovery::Plan{};
     std::string const& deadName = plan.deadName;
 
+    // The DungeonRun wipe row (dungeons WD1b), on the run owner, whether the run
+    // regroups or ends below; point index 0 until checkpoints exist.
+    PlayerbotAI* const ownerAI = RunOwnerAI(bot, botAI);
+    if (Player* const owner = ownerAI ? ownerAI->GetBot() : nullptr)
+        if (DcRun::Of(ownerAI).enabled)
+            EventLog::DungeonRun(owner, DcRun::Of(ownerAI).runMap ? DcRun::Of(ownerAI).runMap : owner->GetMapId(),
+                                 DcRunRowRules::WipeWord(plan.verdict.reason));
+
     // RAID WIPE -> entrance regroup, not a disable: revive the raid at the
     // instance entrance and keep the run going. Falls through to the classic
     // disable only when no entrance is known for the map.
@@ -2815,13 +2824,13 @@ bool DungeonClearDisableOnDeathAction::Execute(Event /*event*/)
             break;
     }
 
-    DisableDungeonClear(RunOwnerAI(bot, botAI), reason);
+    DisableDungeonClear(ownerAI, reason, DcRunRowRules::EndOfDeath(plan.verdict.reason));
     return true;
 }
 
 bool DungeonClearDisableOnClearedAction::Execute(Event /*event*/)
 {
-    DisableDungeonClear(RunOwnerAI(bot, botAI), DcActionShared::kReasonAllCleared);
+    DisableDungeonClear(RunOwnerAI(bot, botAI), DcActionShared::kReasonAllCleared, DcRunRowRules::End::Done);
     return true;
 }
 

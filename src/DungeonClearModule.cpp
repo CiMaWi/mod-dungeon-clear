@@ -65,6 +65,9 @@
 #include "ObjectAccessor.h"
 #include "Player.h"
 #include "PlayerScript.h"
+#include "GlobalScript.h"
+#include "InstanceScript.h"
+#include "Map.h"
 #include "UnitScript.h"
 
 #include "Playerbots.h"
@@ -91,6 +94,7 @@
 #include "Util/DcProvisionBudget.h"
 #include "Util/DcSpectator.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
+#include "Ai/Dungeon/DungeonClear/Action/DcActionShared.h"
 #include "Ai/Dungeon/DungeonClear/DungeonClearActionContext.h"
 #include "Ai/Dungeon/DungeonClear/DungeonClearStrategyContext.h"
 #include "Ai/Dungeon/DungeonClear/DungeonClearTriggerContext.h"
@@ -899,6 +903,30 @@ public:
     }
 };
 
+// The DungeonRun `boss` row (dungeons WD1b): the core credits an encounter on
+// the map's thread; when the credit changed the instance's completed mask, the
+// run in that map (if any) writes its row. Event-driven, nothing per tick.
+class DungeonClearRunRowScript : public GlobalScript
+{
+public:
+    DungeonClearRunRowScript()
+        : GlobalScript("DungeonClearRunRowScript", {
+            GLOBALHOOK_ON_AFTER_UPDATE_ENCOUNTER_STATE
+        }) {}
+
+    void OnAfterUpdateEncounterState(Map* map, EncounterCreditType /*type*/, uint32 /*creditEntry*/,
+                                     Unit* /*source*/, Difficulty /*difficulty_fixed*/,
+                                     std::list<DungeonEncounter const*> const* /*encounters*/, uint32 /*dungeonCompleted*/,
+                                     bool updated) override
+    {
+        if (!updated || !map || !DcModule::IsEnabled())
+            return;
+        InstanceMap* const instance = map->ToInstanceMap();
+        InstanceScript* const script = instance ? instance->GetInstanceScript() : nullptr;
+        DcActionShared::WriteBossRow(map, script ? script->GetCompletedEncounterMask() : 0u);
+    }
+};
+
 void AddSC_dungeon_clear_module()
 {
     new DungeonClearRegistrarWorldScript();
@@ -917,6 +945,7 @@ void AddSC_dungeon_clear_module()
     new DungeonClearStratFallenCritterScript();
     new DungeonClearIronHallGuardianScript();
     new DungeonClearEranikusCombatReleaseScript();
+    new DungeonClearRunRowScript();
 
     // `.dc test` harness: receive each changed STATUS frame for the monitored
     // tank (addon messages only reach real players in the bot's group, and the

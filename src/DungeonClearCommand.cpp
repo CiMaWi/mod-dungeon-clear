@@ -34,6 +34,7 @@
 #include "PlayerbotAIConfig.h"
 
 #include "DcModuleEnable.h"
+#include "DcStrategyGate.h"
 #include "DungeonClearDispatch.h"
 #include "BgQueueFill/DcBgQueueFillManager.h"
 #include "DungeonQueueFill/DcDungeonQueueFillManager.h"
@@ -50,6 +51,10 @@
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettingsRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearUtil.h"
+#include "Ai/Dungeon/DungeonClear/Action/DcActionShared.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 
 using namespace Acore::ChatCommands;
 
@@ -367,6 +372,7 @@ public:
             { "wing",   HandleWing,   SEC_PLAYER, Console::No },
             { "config", HandleConfig, SEC_PLAYER, Console::No },
             { "spectate", HandleSpectate, SEC_PLAYER, Console::No },
+            { "start",  HandleStart,  SEC_GAMEMASTER, Console::Yes },
             { "test",   dcTestTable },
             { "lab",    dcLabTable },
             { "dungeonqueuefill", dcQueueFillTable },
@@ -388,6 +394,62 @@ public:
     static bool HandleBosses(ChatHandler* handler, Optional<std::string> param) { return RunDcCommand(handler, "dc bosses", param ? *param : ""); }
     static bool HandleGo(ChatHandler* handler, Tail targetBoss) { return RunDcCommand(handler, "dc go", std::string(targetBoss)); }
     static bool HandleWing(ChatHandler* handler, Optional<std::string> wing) { return RunDcCommand(handler, "dc wing", wing ? *wing : ""); }
+
+    // `.dc start <bot> [wing]` (console or GM, dungeons WD1b): starts the run of
+    // an existing party of bots, as a member's `dc on` would, from outside the
+    // instance or inside. The `dc on` goes to the party's leading tank with the
+    // console source and no owner, which IsAuthorized accepts only for a party of
+    // bots alone. One reply line, `DCSTART <bot>: ok ...` or `... refused: why`.
+    static bool HandleStart(ChatHandler* handler, std::string botName, Optional<std::string> wing)
+    {
+        auto reply = [handler, &botName](std::string const& text)
+        {
+            handler->SendSysMessage("DCSTART " + botName + ": " + text);
+            return true;
+        };
+        if (!DcModule::IsEnabled())
+            return reply("refused: DungeonClear.Enable is off");
+        Player* const bot = ObjectAccessor::FindPlayerByName(botName, false);
+        if (!bot || !bot->IsInWorld())
+            return reply("refused: not online");
+        if (!GET_PLAYERBOT_AI(bot) || DcPlayerbotCompat::IsSelfBot(bot))
+            return reply("refused: not a bot");
+        if (!bot->GetGroup())
+            return reply("refused: not in a party");
+        if (!DcActionShared::IsAllBotParty(bot))
+            return reply("refused: the party holds a player or an offline member");
+        Player* const leader = DcLeaderSignal::FindLeaderTank(bot);
+        PlayerbotAI* const leaderAI = leader ? GET_PLAYERBOT_AI(leader) : nullptr;
+        if (!leaderAI)
+            return reply("refused: no living tank bot of the party on its map");
+        if (!leader->GetMap() || !leader->GetMap()->IsDungeon())
+            return reply("refused: the leader " + leader->GetName() + " is not in a dungeon");
+
+        // Members in the leader's instance: a member that entered on its own
+        // gets an instance copy of its own and never joins the run.
+        uint32 members = 0;
+        uint32 together = 0;
+        for (GroupReference* ref = bot->GetGroup()->GetFirstMember(); ref; ref = ref->next())
+            if (Player* const member = ref->GetSource())
+            {
+                ++members;
+                if (member->GetMap() == leader->GetMap())
+                    ++together;
+            }
+        std::string const where = " leader=" + leader->GetName() + " map=" + std::to_string(leader->GetMapId()) +
+                                  " instance=" + std::to_string(leader->GetInstanceId()) +
+                                  " together=" + std::to_string(together) + "/" + std::to_string(members);
+        // A second `dc on` would reset the running run's state.
+        if (DcRun::Of(leaderAI).enabled)
+            return reply("ok, already running," + where);
+
+        DcStrategyGate::Reconcile(leader);
+        leaderAI->DoSpecificAction("dc on", Event(DcActionShared::kConsoleStartSource, wing ? *wing : "", nullptr),
+                                   true);
+        if (!DcRun::Of(leaderAI).enabled)
+            return reply("refused: dc on did not start the run (its reason is in DungeonClear.log)," + where);
+        return reply("ok," + where);
+    }
 
     // --- `.dc test` — the automated test-run harness ------------------------
     // These act on DcTestRunManager directly (never DispatchToTankBots: the

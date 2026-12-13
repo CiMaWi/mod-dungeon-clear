@@ -1,0 +1,11 @@
+{
+    "tests": [
+        {
+            "file": "dc-run-rows-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-run-rows: \\d+ passed, 0 failed"
+        }
+    ]
+}
