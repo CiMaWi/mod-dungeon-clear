@@ -117,6 +117,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcFirstContact.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPullBrake.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunStop.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcSectionStart.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearUtil.h"
 #include "TestRun/DcTestDriver.h"
 #include "TestRun/DcTestDungeonRegistry.h"
@@ -732,6 +733,8 @@ public:
         // The fight rows of running runs (dungeons WD9d): global tick, as the status pusher, so fights are seen
         // while the bots' non-combat engines are dormant.
         DcRunStop::NoteFights();
+        // The section fixture's pending starts (dungeons WD30, test only): a no-op while none is pending.
+        DcSectionStart::Tick(diff);
 
         // Unreachable-holder combat purge: break a run out of a fight that can
         // never end — a registered mob stranded off the navmesh holding the party

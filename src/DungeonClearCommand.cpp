@@ -58,15 +58,11 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
-#include "Ai/Dungeon/DungeonClear/Data/BossSpawnIndex.h"
 #include "Ai/Dungeon/DungeonClear/Data/CreatureSpawnEntry.h"
-#include "Ai/Dungeon/DungeonClear/Data/DungeonClearRouteRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonEventRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonWingRegistry.h"
-#include "Ai/Dungeon/DungeonClear/Overrides/BossRosterRegistry.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcSectionPoints.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSectionRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcSectionStart.h"
 #include "DungeonCatalog.h"
 
 using namespace Acore::ChatCommands;
@@ -387,6 +383,7 @@ public:
             { "spectate", HandleSpectate, SEC_PLAYER, Console::No },
             { "start",  HandleStart,  SEC_GAMEMASTER, Console::Yes },
             { "cleared", HandleCleared, SEC_GAMEMASTER, Console::Yes },
+            { "section", HandleSection, SEC_GAMEMASTER, Console::Yes },
             { "sections", HandleSections, SEC_GAMEMASTER, Console::Yes },
             { "test",   dcTestTable },
             { "lab",    dcLabTable },
@@ -477,6 +474,31 @@ public:
         }
         return reply("ok, " + std::to_string(marked) + " roster entries marked cleared, owner=" + owner->GetName() +
                      " map=" + std::to_string(owner->GetMapId()));
+    }
+
+    // `.dc section <bot> <k> [wing]` (console or GM, test only, dungeons WD30): starts the bot's party of bots at
+    // section k of its instance (as `dc sections` numbers them; wing: an isolated wing's token), with sections 1..k-1
+    // left as a party that cleared them would leave them, then the run (Util/DcSectionStart.h). Every member must
+    // stand in the instance and no run may be going. One reply line, `DCSECTIONSTART <bot>: ok, section k/n: b
+    // bosses credited, m steps completed, c creatures removed; doors=D events=<ids> map=M instance=I` or `...
+    // refused: why`; the party starts after the settle (DcSectionStartRules.h), DungeonClear.log names it.
+    static bool HandleSection(ChatHandler* handler, std::string botName, uint32 section, Optional<std::string> wing)
+    {
+        auto reply = [handler, &botName](std::string const& text)
+        {
+            handler->SendSysMessage("DCSECTIONSTART " + botName + ": " + text);
+            return true;
+        };
+        if (!DcModule::IsEnabled())
+            return reply("refused: DungeonClear.Enable is off");
+        Player* const bot = ObjectAccessor::FindPlayerByName(botName, false);
+        if (!bot || !bot->IsInWorld())
+            return reply("refused: not online");
+        if (!GET_PLAYERBOT_AI(bot) || DcPlayerbotCompat::IsSelfBot(bot))
+            return reply("refused: not a bot");
+        if (!bot->GetGroup() || !DcActionShared::IsAllBotParty(bot))
+            return reply("refused: not in a party of bots alone");
+        return reply(DcSectionStart::Begin(bot, section, wing ? *wing : ""));
     }
 
     // `.dc sections <map|all> [wing]` (console or GM, dungeons WD29): a run's sections (Util/DcSectionRules.h),
@@ -592,33 +614,15 @@ public:
         {
             uint32 const mapId = request.mapId;
             std::string const wingLabel = request.wing.empty() ? "-" : request.wing;
-            std::vector<DungeonBossInfo> roster = BossRosterRegistry::Apply(
-                mapId, DcDiffKey::Dungeon(0), BossSpawnIndex::Get(mapId, DUNGEON_DIFFICULTY_NORMAL));
-            DungeonWingLayout const* const layout = DungeonWingRegistry::Get(mapId);
-            if (!request.wing.empty() && layout && layout->isolated)
+            std::string refusal;
+            DcSectionRules::Model const model =
+                DcSectionStart::BotlessModel(mapId, request.wing, request.haveArrival, request.arrival, refusal);
+            if (!refusal.empty())
             {
-                DungeonWing const* const wing = DungeonWingRegistry::FindWing(*layout, request.wing);
-                if (!wing)
-                {
-                    handler->SendSysMessage("DCSECTIONS " + std::to_string(mapId) + " " + wingLabel +
-                                            ": refused: no such wing");
-                    continue;
-                }
-                roster = DcRunWing::FilterToWing(roster, *wing);
+                handler->SendSysMessage("DCSECTIONS " + std::to_string(mapId) + " " + wingLabel + ": refused: " +
+                                        refusal);
+                continue;
             }
-
-            // The kill bits a credit can set on this map decide which bosses end a section with a `boss` row.
-            std::vector<DcSectionRules::Point> const points = DcSectionPoints::Points(
-                roster, sObjectMgr->GetDungeonEncounterList(mapId, DUNGEON_DIFFICULTY_NORMAL));
-            std::vector<DcSectionRules::Hint> const hints =
-                DcSectionPoints::Hints(mapId, DUNGEON_DIFFICULTY_NORMAL, roster);
-
-            DcSectionRules::Pos arrival = request.arrival;
-            if (!request.haveArrival)
-                if (AreaTriggerTeleport const* const entrance = sObjectMgr->GetMapEntranceTrigger(mapId))
-                    arrival = {entrance->target_X, entrance->target_Y, entrance->target_Z};
-
-            DcSectionRules::Model const model = DcSectionRules::Build(points, arrival, hints);
             std::vector<uint32> creatures(model.sections.size() + 1, 0);
             std::vector<DcSectionRules::Pos> const& mapSpawns = spawns[mapId];
             for (DcSectionRules::Pos const& at : mapSpawns)

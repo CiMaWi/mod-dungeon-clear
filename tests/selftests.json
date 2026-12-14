@@ -34,6 +34,13 @@
                 "src"
             ],
             "success": "dc-section-rules: \\d+ passed, 0 failed"
+        },
+        {
+            "file": "dc-section-start-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-section-start-rules: \\d+ passed, 0 failed"
         }
     ]
 }
