@@ -65,6 +65,7 @@
 #include "Ai/Dungeon/DungeonClear/Data/DungeonWingRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Overrides/BossRosterRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcSectionPoints.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSectionRules.h"
 #include "DungeonCatalog.h"
 
@@ -606,36 +607,11 @@ public:
                 roster = DcRunWing::FilterToWing(roster, *wing);
             }
 
-            // The kill bits a credit can set on this map (the encounter hook's `boss` row).
-            std::unordered_set<uint32> bits;
-            if (DungeonEncounterList const* list =
-                    sObjectMgr->GetDungeonEncounterList(mapId, DUNGEON_DIFFICULTY_NORMAL))
-                for (DungeonEncounter const* encounter : *list)
-                    if (encounter && encounter->dbcEntry)
-                        bits.insert(encounter->dbcEntry->encounterIndex);
-
-            std::vector<DcSectionRules::Point> points;
-            std::vector<DcSectionRules::Hint> hints;
-            for (DungeonBossInfo const& info : roster)
-            {
-                DcSectionRules::Point point;
-                point.entry = info.entry;
-                point.encounterIndex = info.encounterIndex;
-                point.orderKey = BossOrderKey(info);
-                point.boss = info.kind == DungeonAnchorKind::Boss;
-                point.credited = point.boss && info.doneBossStateIndex < 0 && info.doneInstanceDataId < 0 &&
-                                 bits.count(info.encounterIndex);
-                point.skip = info.skipByDesign;
-                point.eventId = info.eventId;
-                point.x = info.x;
-                point.y = info.y;
-                point.z = info.z;
-                points.push_back(point);
-                if (std::vector<WaypointHint> const* const route =
-                        DungeonClearRouteRegistry::Get(mapId, DUNGEON_DIFFICULTY_NORMAL, info.entry))
-                    for (WaypointHint const& hint : *route)
-                        hints.push_back({info.entry, hint.x, hint.y, hint.z});
-            }
+            // The kill bits a credit can set on this map decide which bosses end a section with a `boss` row.
+            std::vector<DcSectionRules::Point> const points = DcSectionPoints::Points(
+                roster, sObjectMgr->GetDungeonEncounterList(mapId, DUNGEON_DIFFICULTY_NORMAL));
+            std::vector<DcSectionRules::Hint> const hints =
+                DcSectionPoints::Hints(mapId, DUNGEON_DIFFICULTY_NORMAL, roster);
 
             DcSectionRules::Pos arrival = request.arrival;
             if (!request.haveArrival)

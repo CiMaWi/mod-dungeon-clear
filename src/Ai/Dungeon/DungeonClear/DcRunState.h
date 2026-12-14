@@ -24,6 +24,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRunProgress.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcSectionRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcThrottle.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
 
@@ -166,6 +167,11 @@ struct DcRunState
     // boss|pull` row written when no member on the run's map is in combat any more, or by the run's end
     // (DisableDungeonClear) when it ends the run.
     DcRunRowRules::Fight fight;
+
+    // The `section` row's watch (dungeons WD29): armed on the map's thread by a boss credit (WriteBossRow, the
+    // section that credit ended), written and cleared by DcRunStop::NoteFights on the world tick at the party's next
+    // fight start. Moves with the run to another tank; a server stop between the kill and the next pull loses it.
+    DcSectionRules::Watch section;
 
     // === Smart Rest hysteresis latch (leader-owned, read cross-bot) ================
     // Maintained by DcSmartRest::UpdateLatch from the leader's between-pulls gate;

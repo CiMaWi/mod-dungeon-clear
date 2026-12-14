@@ -69,6 +69,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPathWorker.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcSectionPoints.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSocialQuarantine.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTickMemo.h"
@@ -343,7 +344,8 @@ namespace DcActionShared
         }
     }
 
-    void WriteBossRow(Map* map, uint32 completedMask)
+    void WriteBossRow(Map* map, uint32 completedMask, std::list<DungeonEncounter const*> const* encounters,
+                      uint32 creditedBits)
     {
         if (!map || !map->IsDungeon())
             return;
@@ -354,10 +356,22 @@ namespace DcActionShared
             PlayerbotAI* const memberAI = member ? GET_PLAYERBOT_AI(member) : nullptr;
             if (!memberAI || !DcRun::Of(memberAI).enabled)
                 continue;
-            DcRunState const& run = DcRun::Of(memberAI);
+            DcRunState& run = DcRun::Of(memberAI);
             uint32 roster = 0;
             uint32 const index = BossIndexOf(memberAI, map, completedMask, roster);
             EventLog::DungeonRun(member, run.runMap ? run.runMap : map->GetId(), "boss", index, roster);
+
+            // The section this credit ended, on the run's own roster (already wing filtered): the latest one when
+            // the credit matched several entries.
+            std::vector<DungeonBossInfo> const bosses =
+                memberAI->GetAiObjectContext()->GetValue<std::vector<DungeonBossInfo>>(DcKey::DungeonBosses)->Get();
+            DcSectionRules::Model const model =
+                DcSectionRules::Build(DcSectionPoints::Points(bosses, encounters), DcSectionRules::Pos{}, {});
+            uint32 passed = 0;
+            for (uint32 bit = 0; bit < 32; ++bit)
+                if (creditedBits & (1u << bit))
+                    passed = std::max(passed, model.SectionOfBoss(bit));
+            DcSectionRules::OnBossDown(run.section, passed, static_cast<uint32>(model.sections.size()));
         }
     }
 
