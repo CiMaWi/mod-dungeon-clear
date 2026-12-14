@@ -69,7 +69,8 @@ namespace
         // A start from outside the party (the console's `.dc start`, a dungeon purpose's automatic start, WD6b): no
         // owner, accepted only for a party of bots alone.
         if (!owner)
-            return const_cast<Event&>(event).GetSource() == DcActionShared::kConsoleStartSource &&
+            return (const_cast<Event&>(event).GetSource() == DcActionShared::kConsoleStartSource ||
+                    const_cast<Event&>(event).GetSource() == DcActionShared::kResumeStartSource) &&
                    DcActionShared::IsAllBotParty(bot);
         // Reject true bots, but allow self-bot players (a real player whose
         // own PlayerbotAI has master == bot). Without this exception the
@@ -388,7 +389,8 @@ bool DcOnAction::Execute(Event event)
     {
         DcRun::Of(context).runMap = bot->GetMapId();
         DcRun::Of(context).startMs = movedStartMs ? movedStartMs : std::max<uint32>(getMSTime(), 1u);
-        if (!movedStartMs)
+        // A run resumed across a server stop has its start row already; the resume sets its start stamp (WD9d)
+        if (!movedStartMs && event.GetSource() != DcActionShared::kResumeStartSource)
         {
             uint32 wingIndex = 0;
             if (DungeonWingLayout const* layout = runWing ? ExplicitWingLayout(bot) : nullptr)

@@ -120,6 +120,13 @@ int main()
     DcStopRules::DropRedo(notPassed, {2});
     Check(notPassed.passed == std::vector<uint32_t>({1}), "redo: a flagged step not yet passed changes nothing");
 
+    // The resumed start stamp: the elapsed seconds before now, wrapping like getMSTimeDiff, never 0.
+    Check(DcStopRules::StartStamp(900000, 600) == 300000, "600 s before 900 s");
+    Check(DcStopRules::StartStamp(60000, 0) == 60000, "nothing elapsed: now");
+    Check(DcStopRules::StartStamp(5000, 5) == 1, "a start at 0 ms stamps 1");
+    uint32_t const wrapped = DcStopRules::StartStamp(30000, 1500);
+    Check(static_cast<uint32_t>(30000u - wrapped) == 1500000u, "a run older than the server's clock wraps");
+
     std::cout << "dc-stop-rules: " << passed << " passed, " << failed << " failed\n";
     return failed ? 1 : 0;
 }

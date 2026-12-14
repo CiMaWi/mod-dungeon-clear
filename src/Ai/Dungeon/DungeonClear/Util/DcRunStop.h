@@ -35,6 +35,11 @@ namespace DcRunStop
     // event's objective entry from `context`'s roster, a conditional event's synthetic key.
     std::vector<uint32> RedoKeys(AiObjectContext* context, uint32 mapId);
 
+    // World thread, every world tick: each running run's party fight (DcRunState::fight), and its `fight boss|pull`
+    // row on the run's owner when no member on the run's map is in combat any more (dungeons WD9d, plan section
+    // 3.8.2 choice 1: the stop limit is read from these lengths). A handful of compares per running run.
+    void NoteFights();
+
     // At startup (world thread, before the first world update): the hooks go to DungeonRunMgr. Idempotent.
     void Register();
 }  // namespace DcRunStop

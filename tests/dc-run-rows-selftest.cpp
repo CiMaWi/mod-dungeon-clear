@@ -103,6 +103,37 @@ int main()
     Check(DcRunRowRules::BossIndex(0xFF, 0, 5) == 5, "an unlisted encounter's bit: at most the roster");
     Check(DcRunRowRules::BossIndex(0xFF, 0, 0) == 8, "unknown roster: every bit");
 
+    // Fight rows: a pull names its first creature, a boss seen later names the fight, a quiet look ends it.
+    {
+        DcRunRowRules::Fight fight;
+        DcRunRowRules::FightRow row;
+        Check(!DcRunRowRules::ObserveFight(fight, 1000, false, 0, false, row), "no fight, no row");
+        Check(!DcRunRowRules::ObserveFight(fight, 1000, true, 0, false, row) && fight.sinceMs == 1000,
+              "first look in combat stamps the fight");
+        DcRunRowRules::ObserveFight(fight, 1500, true, 4001, false, row);
+        DcRunRowRules::ObserveFight(fight, 2000, true, 4002, false, row);
+        Check(fight.entry == 4001 && !fight.boss, "the first creature seen names a pull");
+        Check(DcRunRowRules::ObserveFight(fight, 1000 + 42999, false, 0, false, row), "quiet look ends the fight");
+        Check(Same(row.word, "fight pull") && row.entry == 4001 && row.seconds == 42, "pull row, whole seconds");
+        Check(fight.sinceMs == 0 && fight.entry == 0, "the ended fight is cleared");
+
+        DcRunRowRules::ObserveFight(fight, 5000, true, 4001, false, row);
+        DcRunRowRules::ObserveFight(fight, 6000, true, 3654, true, row);
+        DcRunRowRules::ObserveFight(fight, 7000, true, 4002, false, row);
+        DcRunRowRules::ObserveFight(fight, 8000, true, 3655, true, row);
+        Check(fight.entry == 3654 && fight.boss, "the first boss seen names the fight for good");
+        Check(DcRunRowRules::ObserveFight(fight, 95000, false, 0, false, row) && Same(row.word, "fight boss") &&
+                  row.entry == 3654 && row.seconds == 90,
+              "boss row");
+
+        DcRunRowRules::ObserveFight(fight, 0, true, 0, false, row);
+        Check(fight.sinceMs == 1, "a start at 0 ms stamps 1");
+        fight = DcRunRowRules::Fight{};
+        DcRunRowRules::ObserveFight(fight, 0xFFFFFFFFu - 9999u, true, 0, false, row);
+        Check(DcRunRowRules::ObserveFight(fight, 5000, false, 0, false, row) && row.seconds == 15 && row.entry == 0,
+              "wraps like getMSTimeDiff; a fight with no creature seen is a pull of 0");
+    }
+
     std::cout << "dc-run-rows: " << passed << " passed, " << failed << " failed\n";
     return failed ? 1 : 0;
 }

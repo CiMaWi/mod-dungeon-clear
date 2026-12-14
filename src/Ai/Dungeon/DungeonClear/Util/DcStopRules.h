@@ -185,6 +185,17 @@ namespace DcStopRules
         drop(progress.passed);
         drop(progress.skipped);
     }
+
+    // The resumed run's start stamp: `elapsedSeconds` before `nowMs`, so the end row's minutes go on counting
+    // (DcRunRowRules::Minutes). The difference wraps like getMSTimeDiff (a restarted server's clock is small); never
+    // 0, which reads as an unknown start.
+    inline uint32_t StartStamp(uint32_t nowMs, uint32_t elapsedSeconds)
+    {
+        uint32_t const elapsedMs =
+            elapsedSeconds > UINT32_MAX / 1000u ? UINT32_MAX : static_cast<uint32_t>(elapsedSeconds * 1000u);
+        uint32_t const start = nowMs - elapsedMs;
+        return start ? start : 1u;
+    }
 }  // namespace DcStopRules
 
 #endif  // _PLAYERBOT_DCSTOPRULES_H

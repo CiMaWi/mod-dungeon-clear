@@ -22,6 +22,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcChessConductor.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcProgressWatchdog.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunProgress.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcThrottle.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
@@ -160,6 +161,11 @@ struct DcRunState
     // gap so the party doesn't snap out of "assist" mode mid-fight). 0 = never seen
     // engaged. Was g_partyEngagedLatch.
     uint32 partyEngagedLatchMs = 0;
+
+    // The party's current fight (dungeons WD9d): looked at on the world tick by DcRunStop::NoteFights, its `fight
+    // boss|pull` row written when no member on the run's map is in combat any more, or by the run's end
+    // (DisableDungeonClear) when it ends the run.
+    DcRunRowRules::Fight fight;
 
     // === Smart Rest hysteresis latch (leader-owned, read cross-bot) ================
     // Maintained by DcSmartRest::UpdateLatch from the leader's between-pulls gate;

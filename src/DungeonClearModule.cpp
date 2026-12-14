@@ -728,6 +728,9 @@ public:
         // the global tick (not a per-bot one) so it keeps firing through boss
         // fights, when the bot's non-combat strategy engine is dormant.
         DcStatusPublisher::TickStatusPushes(diff);
+        // The fight rows of running runs (dungeons WD9d): global tick, as the status pusher, so fights are seen
+        // while the bots' non-combat engines are dormant.
+        DcRunStop::NoteFights();
 
         // Unreachable-holder combat purge: break a run out of a fight that can
         // never end — a registered mob stranded off the navmesh holding the party

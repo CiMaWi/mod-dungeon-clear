@@ -8,12 +8,17 @@
 #include <optional>
 #include <unordered_set>
 
+#include "Creature.h"
+#include "DcStrategyGate.h"
+#include "DungeonCatalog.h"
 #include "DungeonRunMgr.h"
+#include "EventLog.h"
 #include "Group.h"
 #include "GroupMgr.h"
 #include "GroupPurposeMgr.h"
 #include "Log.h"
 #include "Map.h"
+#include "ObjectAccessor.h"
 #include "Player.h"
 #include "PlayerbotAI.h"
 #include "Playerbots.h"
@@ -25,6 +30,8 @@
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcStatusPublisher.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStopRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
 
@@ -131,9 +138,82 @@ namespace
         return DcStopRules::Export(progress);
     }
 
-    // WD9d-ii: the start as StartPartyRun does it, the carried progress, the redo drop. Until then every restored run
-    // is refused, and the coordinator ends it `version` and walks its members out.
-    bool Resume(uint32 /*asker*/, DungeonRunRules::Record const& /*record*/) { return false; }
+    std::unordered_set<uint32>& SetOf(AiObjectContext* context, std::string const& key)
+    {
+        return context->GetValue<std::unordered_set<uint32>&>(key)->Get();
+    }
+
+    // The run goes on from its record: the start as the party's own start does it (StartPartyRun, the wing of the
+    // purpose's catalogue target), with no second `start` row; then the carried progress over the sets that start
+    // cleared, less the marks of steps flagged to redo after a reload. False, before any start, when the progress
+    // cannot be read or no member stands in the record's instance: the coordinator then ends the run `version` and
+    // walks its members out. The coordinator's checks passed: every member online, alive and in the instance.
+    bool Resume(uint32 asker, DungeonRunRules::Record const& record)
+    {
+        DcStopRules::Progress progress;
+        if (!DcStopRules::Parse(record.progress, record.version, progress))
+        {
+            LOG_WARN("playerbots.dungeonclear",
+                     "Dungeon run of asker {}: its saved progress (version {}) cannot be read", asker, record.version);
+            return false;
+        }
+        Group* const group = GroupOf(asker);
+        Player* member = nullptr;
+        if (group)
+            for (GroupReference* ref = group->GetFirstMember(); ref && !member; ref = ref->next())
+                if (Player* const candidate = ref->GetSource(); candidate && candidate->IsInWorld() &&
+                                                                candidate->GetMapId() == record.map &&
+                                                                candidate->GetInstanceId() == record.instance)
+                    member = candidate;
+        if (!member)
+        {
+            LOG_WARN("playerbots.dungeonclear", "Dungeon run of asker {}: no member stands in instance {} of map {}",
+                     asker, record.instance, record.map);
+            return false;
+        }
+
+        // A member that logged in inside gets the run's strategies now, not at the next sweep
+        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+            if (Player* const each = ref->GetSource(); each && each->IsInWorld())
+                DcStrategyGate::Reconcile(each);
+
+        GroupPurposeRules::Purpose const* const purpose = GroupPurposeMgr::Instance().ByAsker(asker);
+        std::shared_ptr<DungeonCatalog::Catalogue const> const catalogue = DungeonCatalog::Current();
+        DungeonCatalog::Entry const* const entry =
+            catalogue && purpose && purpose->target ? catalogue->Find(purpose->target) : nullptr;
+        DcActionShared::PartyStart const start = DcActionShared::StartPartyRun(
+            member, entry ? entry->row.wing : std::string(), DcActionShared::kResumeStartSource);
+        Player* const owner = start.started ? OwnerOf(asker) : nullptr;
+        if (!owner)
+        {
+            LOG_WARN("playerbots.dungeonclear", "Dungeon run of asker {}: the resume's start {}", asker, start.text);
+            return false;
+        }
+
+        PlayerbotAI* const ownerAI = GET_PLAYERBOT_AI(owner);
+        AiObjectContext* const context = ownerAI->GetAiObjectContext();
+        DcStopRules::DropRedo(progress, DcRunStop::RedoKeys(context, record.map));
+        SetOf(context, DcKey::ClearedAnchors) =
+            std::unordered_set<uint32>(progress.passed.begin(), progress.passed.end());
+        SetOf(context, DcKey::Skipped) = std::unordered_set<uint32>(progress.skipped.begin(), progress.skipped.end());
+        SetOf(context, DcKey::SeenBosses) =
+            std::unordered_set<uint32>(progress.seenBosses.begin(), progress.seenBosses.end());
+        SetOf(context, DcKey::SeenDueEvents) =
+            std::unordered_set<uint32>(progress.seenDueEvents.begin(), progress.seenDueEvents.end());
+        context->GetValue<uint32>(DcKey::StickyBoss)->Set(progress.stickyBoss);
+        // The start's own look at the next boss saw the cleared sets: look again with the carried ones
+        context->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Reset();
+        DcRunState& run = DcRun::Of(ownerAI);
+        run.wipeCount.point = progress.wipePoint;
+        run.wipeCount.wipes = progress.wipes;
+        run.startMs = DcStopRules::StartStamp(getMSTime(), progress.elapsedSeconds);
+        LOG_INFO("playerbots.dungeonclear",
+                 "[DC:{}] the run of asker {} goes on after the stop: {} passed, {} skipped, {} bosses seen, {} s run, "
+                 "{} wipes ({})",
+                 owner->GetName(), asker, progress.passed.size(), progress.skipped.size(), progress.seenBosses.size(),
+                 progress.elapsedSeconds, progress.wipes, start.text);
+        return true;
+    }
 
     // The members inside walk out, as a run's end hands them the way (DcActionShared::BeginLeaving, once per instance
     // a member stands in). Called for `end abandoned <reason>` and for a stored `leaving` row, with no run going.
@@ -146,10 +226,12 @@ namespace
         {
             Player* const member = ref->GetSource();
             PlayerbotAI* const memberAI = member ? GET_PLAYERBOT_AI(member) : nullptr;
-            if (!memberAI || !member->IsInWorld() || !member->GetMap() || !member->GetMap()->IsDungeon() ||
-                DcRun::Of(memberAI).exit)
+            if (!memberAI || !member->IsInWorld() || !member->GetMap() || !member->GetMap()->IsDungeon())
                 continue;
-            DcActionShared::BeginLeaving(member);
+            // The leave trigger lives in the run's strategies: a member that logged in inside may not have them yet
+            DcStrategyGate::Reconcile(member);
+            if (!DcRun::Of(memberAI).exit)
+                DcActionShared::BeginLeaving(member);
         }
     }
 }  // namespace
@@ -211,6 +293,47 @@ std::vector<uint32> DcRunStop::RedoKeys(AiObjectContext* context, uint32 mapId)
         if (ev->redoAfterReload)
             keys.push_back(DungeonEventExecutor::ConditionalLatchKey(ev->id));
     return keys;
+}
+
+void DcRunStop::NoteFights()
+{
+    uint32 const now = getMSTime();
+    for (ObjectGuid const& guid : DcStatusPublisher::ActiveTanks())
+    {
+        Player* const owner = ObjectAccessor::FindConnectedPlayer(guid);
+        PlayerbotAI* const ownerAI = owner ? GET_PLAYERBOT_AI(owner) : nullptr;
+        if (!ownerAI)
+            continue;
+        DcRunState& run = DcRun::Of(ownerAI);
+        if (!run.enabled)
+            continue;
+        uint32 const runMap = run.runMap ? run.runMap : owner->GetMapId();
+
+        // The party on the run's map: in combat, and the creature it fights (a boss first)
+        bool inCombat = false;
+        uint32 victimEntry = 0;
+        bool victimBoss = false;
+        Group* const group = owner->GetGroup();
+        for (GroupReference* ref = group ? group->GetFirstMember() : nullptr; ref; ref = ref->next())
+        {
+            Player* const member = ref->GetSource();
+            if (!member || !member->IsInWorld() || member->GetMapId() != runMap || !member->IsInCombat())
+                continue;
+            inCombat = true;
+            Creature* const victim = member->GetVictim() ? member->GetVictim()->ToCreature() : nullptr;
+            if (victim && !victimBoss && (victim->IsDungeonBoss() || !victimEntry))
+            {
+                victimEntry = victim->GetEntry();
+                victimBoss = victim->IsDungeonBoss();
+            }
+        }
+        if (!group && owner->IsInCombat())
+            inCombat = true;
+
+        DcRunRowRules::FightRow row;
+        if (DcRunRowRules::ObserveFight(run.fight, now, inCombat, victimEntry, victimBoss, row))
+            EventLog::DungeonRun(owner, runMap, row.word, row.entry, row.seconds);
+    }
 }
 
 void DcRunStop::Register()
