@@ -7,6 +7,8 @@
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonRosterBuilders.h"
 
 #include "Creature.h"
+#include "InstanceScript.h"
+#include "Map.h"
 #include "Player.h"
 #include "Playerbots.h"
 
@@ -92,6 +94,9 @@ namespace
     // (Mirrors enums ZFPyramidData::DATA_PYRAMID / ZFPyramidPhases in zulfarrak.h.)
     constexpr uint32 ZF_DATA_PYRAMID = 0;
     constexpr uint32 ZF_PHASE_WAVE_3 = 7;
+    // The stop's boundary (WD9d): from the cages' opening up to, not including, the pyramid's end.
+    constexpr uint32 ZF_PHASE_CAGES_OPEN = 1;
+    constexpr uint32 ZF_PHASE_DONE = 12;
     // Lead time between gossiping Weegli (door) and Bly (fight) — enough that
     // Bly's faction-flip of the crew can't catch Weegli mid-walk (live-verified).
     constexpr uint32 ZF_WEEGLI_LEAD_MS = 10000;  // 10 s
@@ -316,4 +321,17 @@ void RegisterZulFarrakRoster(std::vector<BossRosterPatch>& t)
         };
         t.push_back(std::move(p));
     }
+}
+
+// The stop's boundary (dungeons WD9d): between the cages' opening and the pyramid's end the temple runs its own
+// scripted phases (the crew's walk, the waves, the descent), which a reload does not continue; the driver's temple
+// objective releases at wave 3, so its own sequence state does not cover the rest.
+bool ZulFarrakStopBoundaryHolds(Map* map)
+{
+    InstanceMap* const instance = map ? map->ToInstanceMap() : nullptr;
+    InstanceScript* const script = instance ? instance->GetInstanceScript() : nullptr;
+    if (!script)
+        return true;
+    uint32 const phase = script->GetData(ZF_DATA_PYRAMID);
+    return phase < ZF_PHASE_CAGES_OPEN || phase >= ZF_PHASE_DONE;
 }

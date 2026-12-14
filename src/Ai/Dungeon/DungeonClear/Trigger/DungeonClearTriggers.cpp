@@ -44,6 +44,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRegroupDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRaidMuster.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRunStop.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcBreathProvision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStrandedRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSmartRest.h"
@@ -1079,6 +1080,16 @@ bool DungeonClearDoorBlockedTrigger::IsActive()
     // value itself, so this trigger is cheap.
     ObjectGuid const door = AI_VALUE(ObjectGuid, DcKey::BlockingDoor);
     return !door.IsEmpty();
+}
+
+bool DungeonClearDrainTrigger::IsActive()
+{
+    DcRunState const& run = DcRun::Of(context);
+    if (!run.drain || !run.enabled || run.paused || !bot)
+        return false;
+    if (!DcLeaderSignal::IsDungeonClearLeader(bot))
+        return false;
+    return DcRunStop::SequenceOf(bot, botAI, false).empty();
 }
 
 bool DungeonClearDoorReopenedTrigger::IsActive()

@@ -18,6 +18,7 @@
 
 class Player;
 class AiObjectContext;
+class Map;
 
 // A Conditional event's activation predicate: a pure-ish read-only test over the
 // live world, evaluated each tick. When it returns true (and the event is not yet
@@ -657,6 +658,13 @@ struct DungeonEvent
     // stairs to the bosses) while the event drives, instead of being held at it.
     bool persistent{false};
 
+    // A server stop (dungeons WD9d): the step runs again after the instance reloads. The resume carries every passed
+    // mark of the run but drops this event's (its objective's entry, or its conditional latch key), because what it
+    // changed in the world is not saved with the instance (a door the reload closes again). Set where the stop's
+    // audit found one (NOTES Facts, WD9a); chosen over reading the event's last WaitForGOState at the resume, whose
+    // object may stand in a grid not loaded then.
+    bool redoAfterReload{false};
+
     // Event-level completion gate: when completeGoEntry is set, the event is
     // Completed the moment the nearest such GO (within completeGoRadius) reads
     // completeGoState — whatever step it is on. For a chain whose phases the
@@ -790,6 +798,8 @@ public:
     EventBuilder& Optional();
     EventBuilder& Repeatable();
     EventBuilder& Persistent();
+    // Run again after a server stop's reload (see DungeonEvent::redoAfterReload).
+    EventBuilder& RedoAfterReload();
     // Complete the whole event as soon as `goEntry` reads `wantState` (see
     // DungeonEvent::completeGoEntry).
     EventBuilder& CompleteWhenGOState(uint32 goEntry, uint32 wantState,
@@ -1109,6 +1119,11 @@ public:
     // standalone room-clear trigger (relevance 26) stands down for such maps so
     // the conditional-event path (relevance 31) is the single room-clear driver.
     static bool HasRoomAggroEvent(uint32 mapId);
+
+    // A server stop (dungeons WD9d): false while `map`'s instance stands inside a scripted phase that a reload cannot
+    // continue and the driver's own sequence state does not cover; a run there is not settled. Read from the
+    // instance's data by the dungeon's own check (DungeonEventTables.h); true on a map without one. World thread.
+    static bool StopBoundaryHolds(Map* map);
 };
 
 #endif

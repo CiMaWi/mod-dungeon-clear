@@ -73,6 +73,8 @@ void RegisterDireMaulEvents(std::vector<DungeonEvent>& out)
                                       /*timeout*/ 90000, /*searchRadius*/ 250.0f)
                       .Persistent()
                       .Optional()
+                      // The door it opens reloads closed after a server stop: the resume runs it again (WD9d).
+                      .RedoAfterReload()
                       .Build());
 
     // --- Dire Maul North (map 429) — Gordok Courtyard & Inner Doors --------

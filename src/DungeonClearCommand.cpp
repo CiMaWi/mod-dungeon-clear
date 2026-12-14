@@ -426,8 +426,11 @@ public:
     // (ClearedAnchors), so the run's own end follows: the all-cleared trigger, the
     // `end done` row, the members' way out. The completed-encounter mask the
     // driver reads cannot be set from outside. A party of bots only. One reply
-    // line, `DCCLEARED <bot>: ok ...` or `... refused: why`.
-    static bool HandleCleared(ChatHandler* handler, std::string botName)
+    // line, `DCCLEARED <bot>: ok ...` or `... refused: why`. With `<before>`
+    // (dungeons WD9d) only the entries of a lower encounter index, bosses and
+    // objectives alike: a test starts the run at a later point, which the
+    // driver's own steps then pass.
+    static bool HandleCleared(ChatHandler* handler, std::string botName, Optional<uint32> before)
     {
         auto reply = [handler, &botName](std::string const& text)
         {
@@ -453,10 +456,16 @@ public:
         if (roster.empty())
             return reply("refused: the run has no roster yet");
         std::unordered_set<uint32>& cleared = ctx->GetValue<std::unordered_set<uint32>&>(DcKey::ClearedAnchors)->Get();
+        size_t marked = 0;
         for (DungeonBossInfo const& entry : roster)
+        {
+            if (before && entry.encounterIndex >= *before)
+                continue;
             cleared.insert(entry.entry);
-        return reply("ok, " + std::to_string(roster.size()) + " roster entries marked cleared, owner=" +
-                     owner->GetName() + " map=" + std::to_string(owner->GetMapId()));
+            ++marked;
+        }
+        return reply("ok, " + std::to_string(marked) + " roster entries marked cleared, owner=" + owner->GetName() +
+                     " map=" + std::to_string(owner->GetMapId()));
     }
 
     // --- `.dc test` — the automated test-run harness ------------------------

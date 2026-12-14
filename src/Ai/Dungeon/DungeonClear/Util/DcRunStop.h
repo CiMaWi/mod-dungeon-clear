@@ -1,0 +1,47 @@
+/*
+ * Copyright (C) 2016+ AzerothCore <www.azerothcore.org>, released under GNU AGPL v3 license, you may redistribute it
+ * and/or modify it under version 3 of the License, or (at your option), any later version.
+ */
+
+#ifndef _PLAYERBOT_DCRUNSTOP_H
+#define _PLAYERBOT_DCRUNSTOP_H
+
+#include <string>
+#include <vector>
+
+#include "Define.h"
+
+class AiObjectContext;
+class Player;
+class PlayerbotAI;
+
+// The driver at a server stop (dungeons WD9d, plan section 3.8.3): the hooks mod-playerbots' DungeonRunMgr calls on
+// the world thread (facts, hold, unhold, export, resume, release), and the drain's reading of "a sequence in
+// progress". The progress text and its rules are Util/DcStopRules.h; the drain's pause is the "dungeon clear drain"
+// trigger and action. A hook finds its run through the asker's dungeon purpose: the member bot whose run is enabled
+// owns it.
+namespace DcRunStop
+{
+    // The pause reason of a run the drain holds (the status panel's text, and how unhold tells its pause from another)
+    inline constexpr char const* DRAIN_REASON = "the server is stopping";
+
+    // The sequence a stop waits for on the run `owner` drives, as a short name ("event <id>", "conditional <id>",
+    // "wipe", "rez"); empty when none is in progress: a started persistent anchored event, a conditional event past
+    // its first step whose condition still holds, a wipe's recovery, a resurrection the run holds for.
+    // `withMembers` also reads the members' own wipe recovery (world thread only: they may stand on other maps).
+    std::string SequenceOf(Player* owner, PlayerbotAI* ownerAI, bool withMembers);
+
+    // The latch keys of `mapId`'s steps flagged to redo after a reload (DungeonEvent::redoAfterReload): an anchored
+    // event's objective entry from `context`'s roster, a conditional event's synthetic key.
+    std::vector<uint32> RedoKeys(AiObjectContext* context, uint32 mapId);
+
+    // World thread, every world tick: each running run's party fight (DcRunState::fight), and its `fight boss|pull`
+    // row on the run's owner when no member on the run's map is in combat any more (dungeons WD9d, plan section
+    // 3.8.2 choice 1: the stop limit is read from these lengths). A handful of compares per running run.
+    void NoteFights();
+
+    // At startup (world thread, before the first world update): the hooks go to DungeonRunMgr. Idempotent.
+    void Register();
+}  // namespace DcRunStop
+
+#endif  // _PLAYERBOT_DCRUNSTOP_H

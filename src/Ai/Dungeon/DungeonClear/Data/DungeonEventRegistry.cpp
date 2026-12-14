@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
+#include "Map.h"
 
 // --- EventBuilder ---------------------------------------------------------
 
@@ -55,6 +56,12 @@ EventBuilder& EventBuilder::Repeatable()
 EventBuilder& EventBuilder::Persistent()
 {
     _ev.persistent = true;
+    return *this;
+}
+
+EventBuilder& EventBuilder::RedoAfterReload()
+{
+    _ev.redoAfterReload = true;
     return *this;
 }
 
@@ -678,4 +685,20 @@ bool DungeonEventRegistry::HasRoomAggroEvent(uint32 mapId)
         if (e.mapId == mapId && IsRoomAggroPreClear(e))
             return true;
     return false;
+}
+
+bool DungeonEventRegistry::StopBoundaryHolds(Map* map)
+{
+    if (!map)
+        return true;
+    // The dungeons whose scripted phase a reload cannot continue (the stop's audit, NOTES Facts WD9a); one row each.
+    switch (map->GetId())
+    {
+        case 48:  // Blackfathom Deeps
+            return BlackfathomDeepsStopBoundaryHolds(map);
+        case 209:  // Zul'Farrak
+            return ZulFarrakStopBoundaryHolds(map);
+        default:
+            return true;
+    }
 }

@@ -57,6 +57,11 @@ namespace DcRel
     // so the recovery wins the tick it arms; its narrow trigger keeps it inert
     // otherwise. Below AllCleared (a finished run should congratulate + disable,
     // not teleport). See Util/DcStrandedRecovery.
+    // A server stop (dungeons WD9d): the owner of a draining run pauses before it
+    // begins a pull, an event or the next point. Above the whole driving ladder
+    // and StrandedRecovery (a frozen run's rescue can wait for the reload), below
+    // the wipe recovery and the way out, which a stop lets run to their end.
+    inline constexpr float Drain            = 43.0f; // leader: hold for the server stop
     inline constexpr float StrandedRecovery = 42.0f; // leader: rescue a stuck member
     inline constexpr float HealReposition  = 41.0f;  // healer-only; both engines (see note below)
 

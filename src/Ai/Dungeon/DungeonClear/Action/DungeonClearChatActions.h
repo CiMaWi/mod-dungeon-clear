@@ -54,6 +54,16 @@ public:
     bool Execute(Event event) override;
 };
 
+// The server is stopping (dungeons WD9d), fired by DungeonClearDrainTrigger: the run pauses as `dc pause` does, with
+// the reason DcRunStop::DRAIN_REASON, which the stop's unhold lifts. Progress is kept; combat that comes to the
+// paused party is fought as at any pause. Not a chat keyword.
+class DcDrainPauseAction : public Action
+{
+public:
+    DcDrainPauseAction(PlayerbotAI* botAI) : Action(botAI, "dungeon clear drain") {}
+    bool Execute(Event event) override;
+};
+
 // Toggles advanced-pull (LOS pull-to-camp) mode for the run. `dc pull on` /
 // `dc pull off` set it explicitly; a bare `dc pull` flips it. Leader-owned, like
 // pause; turning it off mid-pull also aborts the in-flight maneuver (releasing

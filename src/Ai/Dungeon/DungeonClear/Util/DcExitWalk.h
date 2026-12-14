@@ -30,7 +30,8 @@ struct DcExitWalk
     uint32 triggerSentMs = 0;  // getMSTime() of the last trigger report (0: none)
     bool walkOverdue = false;
     uint32 hearthTries = 0;
-    uint32 hearthCastMs = 0;  // getMSTime() of the cast in flight (0: none)
+    uint32 hearthCastMs = 0;       // getMSTime() of the cast in flight (0: none)
+    uint32 hearthBusySinceMs = 0;  // getMSTime() the stone was first found busy (0: not waiting)
     uint32 routeBuilds = 0;
     uint32 finderTries = 0;
     uint32 finderSentMs = 0;  // getMSTime() of the finder port asked for (0: none)

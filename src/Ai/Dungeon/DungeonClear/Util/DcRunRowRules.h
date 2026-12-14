@@ -159,6 +159,51 @@ namespace DcRunRowRules
             ++down;
         return (rosterSize && down > rosterSize) ? rosterSize : down;
     }
+
+    // A fight of the run's party (dungeons WD9d, plan section 3.8.2 choice 1: a stop's limit is read from the fight
+    // lengths): from the first look that finds a member in combat to the first that finds none, a wipe included. It
+    // names the dungeon boss a member fought, else the first creature one fought (0: none seen). Kept on the run
+    // owner's DcRunState, cleared with the run.
+    struct Fight
+    {
+        uint32_t sinceMs = 0;  // getMSTime() of the first look in combat; 0: no fight
+        uint32_t entry = 0;
+        bool boss = false;
+    };
+
+    // The row of a fight that ended: `fight boss` or `fight pull`, the creature's entry, the whole seconds
+    struct FightRow
+    {
+        char const* word = nullptr;
+        uint32_t entry = 0;
+        uint32_t seconds = 0;
+    };
+
+    // One look at the party: `inCombat` a member on the run's map is in combat, `victimEntry` a creature one of them
+    // fights (0: none), `victimBoss` it is a dungeon boss. True when this look ends the fight; `row` then holds its
+    // row and the fight is cleared. Seconds wrap like getMSTimeDiff.
+    inline bool ObserveFight(Fight& fight, uint32_t nowMs, bool inCombat, uint32_t victimEntry, bool victimBoss,
+                             FightRow& row)
+    {
+        if (inCombat)
+        {
+            if (!fight.sinceMs)
+                fight = Fight{nowMs ? nowMs : 1u, 0, false};
+            // A boss names the fight for good; before one, the first creature seen does
+            if (victimEntry && !fight.boss && (victimBoss || !fight.entry))
+            {
+                fight.entry = victimEntry;
+                fight.boss = victimBoss;
+            }
+            return false;
+        }
+        if (!fight.sinceMs)
+            return false;
+
+        row = FightRow{fight.boss ? "fight boss" : "fight pull", fight.entry, (nowMs - fight.sinceMs) / 1000u};
+        fight = Fight{};
+        return true;
+    }
 }
 
 #endif

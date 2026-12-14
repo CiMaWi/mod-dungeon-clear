@@ -242,6 +242,16 @@ public:
     bool IsActive() override;
 };
 
+// The server is stopping (dungeons WD9d): the run's owner has the drain flag, is not paused, and no sequence is in
+// progress (DcRunStop::SequenceOf), so the driver would begin a pull, an event or the next point: the run pauses
+// itself instead. Out of combat only (the non-combat ladder); one flag read while no stop is prepared.
+class DungeonClearDrainTrigger : public Trigger
+{
+public:
+    DungeonClearDrainTrigger(PlayerbotAI* botAI) : Trigger(botAI, "dungeon clear drain", 1) {}
+    bool IsActive() override;
+};
+
 // Rest-target triggers. Fire on every bot in an active DC run (tank AND
 // followers) while out of combat and below the run's chosen rest target
 // (DungeonClear.RestManaPct / RestHealthPct). They drive the stock playerbots

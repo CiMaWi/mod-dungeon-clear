@@ -22,6 +22,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcChessConductor.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcProgressWatchdog.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunProgress.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcThrottle.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
@@ -79,6 +80,12 @@ struct DcRunState
     // === run session — cleared by Reset() (dc on / dc off / death / all-cleared) ===
     bool        enabled = false;   // the run's master switch (leader-owned)
     bool        paused  = false;   // soft-stop layered on `enabled`; see OnResume
+
+    // The server is stopping (dungeons WD9d): set on the run's owner by the stop's `hold` hook at the console's
+    // `prepare` (world thread), lifted by `unhold`. Read where the driver begins a pull, an event or the next point
+    // (the "dungeon clear drain" trigger): with no sequence in progress the run pauses itself. Read apart from
+    // `paused`, which a wipe's retry or a manual resume lifts; then the trigger pauses the run again.
+    bool        drain   = false;
 
     // This run is on a RAID map — stamped by `dc on` from Map::IsRaid(), read
     // via DcRun::IsRaid. Raid runs change the non-interference contract: DC
@@ -154,6 +161,11 @@ struct DcRunState
     // gap so the party doesn't snap out of "assist" mode mid-fight). 0 = never seen
     // engaged. Was g_partyEngagedLatch.
     uint32 partyEngagedLatchMs = 0;
+
+    // The party's current fight (dungeons WD9d): looked at on the world tick by DcRunStop::NoteFights, its `fight
+    // boss|pull` row written when no member on the run's map is in combat any more, or by the run's end
+    // (DisableDungeonClear) when it ends the run.
+    DcRunRowRules::Fight fight;
 
     // === Smart Rest hysteresis latch (leader-owned, read cross-bot) ================
     // Maintained by DcSmartRest::UpdateLatch from the leader's between-pulls gate;

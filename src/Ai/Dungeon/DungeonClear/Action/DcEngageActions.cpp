@@ -26,6 +26,7 @@
 #include "GameObject.h"
 #include "Group.h"
 #include "InstanceScript.h"
+#include "ItemUse.h"
 #include "Log.h"
 #include "LootMgr.h"
 #include "Map.h"
@@ -3064,6 +3065,23 @@ bool DungeonClearLeaveInstanceAction::Hearth(DcRunState& rs, DcExitWalk& exit, u
     }
     if (StoneReady() && exit.hearthTries < DcExitRules::kMaxHearthTries)
     {
+        // What the use path says of the stone now (it writes no row): busy passes in a moment, so the member waits
+        // for it instead of spending a try; any other cause names the refusal.
+        Item* const stone = bot->GetItemByEntry(kHearthstoneItem);
+        ItemUse::Cause const cause =
+            stone ? ItemUse::Check(bot, ItemUse::OnSelf(stone, ItemUse::Caller::Errand)) : ItemUse::Cause::NoItem;
+        uint32 const busyForMs = exit.hearthBusySinceMs ? getMSTimeDiff(exit.hearthBusySinceMs, now) : 0;
+        if (DcExitRules::WaitsForStone(cause == ItemUse::Cause::Busy, busyForMs))
+        {
+            if (!exit.hearthBusySinceMs)
+            {
+                exit.hearthBusySinceMs = now;
+                LOG_INFO("playerbots.dungeonclear", "[DC:{}] leaving the instance: the stone waits, the bot is busy",
+                         bot->GetName());
+            }
+            return true;
+        }
+        exit.hearthBusySinceMs = 0;
         ++exit.hearthTries;
         if (botAI->DoSpecificAction("hearthstone", Event(), true))
         {
@@ -3072,8 +3090,8 @@ bool DungeonClearLeaveInstanceAction::Hearth(DcRunState& rs, DcExitWalk& exit, u
                      exit.hearthTries);
             return true;
         }
-        LOG_INFO("playerbots.dungeonclear", "[DC:{}] leaving the instance: the hearthstone was refused (try {})",
-                 bot->GetName(), exit.hearthTries);
+        LOG_INFO("playerbots.dungeonclear", "[DC:{}] leaving the instance: the hearthstone was refused (try {}, {}{})",
+                 bot->GetName(), exit.hearthTries, ItemUse::CauseWord(cause), bot->isMoving() ? ", moving" : "");
     }
     bool const haveRoute = exit.triggerId && exit.path.reachable;
     switch (DcExitRules::OnHearthFailed(StoneReady(), exit.hearthTries, haveRoute, exit.walkOverdue))

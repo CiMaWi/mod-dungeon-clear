@@ -73,6 +73,11 @@ void RegisterUldamanEvents(std::vector<DungeonEvent>& out);
 void RegisterScholomanceEvents(std::vector<DungeonEvent>& out);
 void RegisterDireMaulEvents(std::vector<DungeonEvent>& out);
 void RegisterBlackfathomDeepsEvents(std::vector<DungeonEvent>& out);
+
+// The stop's boundary checks (dungeons WD9d, DungeonEventRegistry::StopBoundaryHolds): false while the instance
+// stands inside a scripted phase a reload cannot continue. Each reads its instance's data; world thread.
+bool ZulFarrakStopBoundaryHolds(Map* map);
+bool BlackfathomDeepsStopBoundaryHolds(Map* map);
 // Blackfathom Deeps (map 48) — the Forgotten Pool exit, shared with the gtests
 // (t/TestBlackfathomDeeps). The reasoning is in BlackfathomDeepsEvents.cpp.
 namespace DcBlackfathomDeeps

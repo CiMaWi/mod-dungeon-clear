@@ -285,7 +285,7 @@ namespace DcActionShared
         return true;
     }
 
-    PartyStart StartPartyRun(Player* bot, std::string const& wing)
+    PartyStart StartPartyRun(Player* bot, std::string const& wing, char const* source)
     {
         if (!bot || !bot->GetGroup())
             return {false, "refused: not in a party"};
@@ -317,7 +317,7 @@ namespace DcActionShared
             return {true, "ok, already running," + where};
 
         DcStrategyGate::Reconcile(leader);
-        leaderAI->DoSpecificAction("dc on", Event(kConsoleStartSource, wing, nullptr), true);
+        leaderAI->DoSpecificAction("dc on", Event(source, wing, nullptr), true);
         if (!DcRun::Of(leaderAI).enabled)
             return {false, "refused: dc on did not start the run (its reason is in DungeonClear.log)," + where};
         return {true, "ok," + where};
@@ -379,6 +379,7 @@ namespace DcActionShared
         bool const wasEnabled = DcRun::Of(ctx).enabled;
         uint32 const startMs = DcRun::Of(ctx).startMs;
         uint32 const runMap = DcRun::Of(ctx).runMap;
+        DcRunRowRules::Fight fight = DcRun::Of(ctx).fight;
         // One reset clears the whole run-level state — enabled flag, the pause
         // cluster (paused / reason / auto-paused door), the selected-boss override,
         // and the two leader-fight latches (leader-combat-since / party-engaged) —
@@ -388,8 +389,14 @@ namespace DcActionShared
         if (bot && wasEnabled)
         {
             if (char const* word = DcRunRowRules::EndWord(end))
+            {
+                // A fight the end cut short (a second wipe, a failed end) gets its row first (dungeons WD9d)
+                DcRunRowRules::FightRow row;
+                if (DcRunRowRules::ObserveFight(fight, getMSTime(), false, 0, false, row))
+                    EventLog::DungeonRun(bot, runMap ? runMap : bot->GetMapId(), row.word, row.entry, row.seconds);
                 EventLog::DungeonRun(bot, runMap ? runMap : bot->GetMapId(), word, 0,
                                      DcRunRowRules::Minutes(startMs, getMSTime()));
+            }
             // The party's dungeon purpose hears how its run ended (dungeons WD5c); a group without one ignores it.
             // The bot's own group, read on its thread; the call only queues, the world thread ends the purpose once
             // the members are out.

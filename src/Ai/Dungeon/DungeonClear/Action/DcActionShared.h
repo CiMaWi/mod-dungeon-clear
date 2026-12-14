@@ -160,6 +160,10 @@ namespace DcActionShared
     // IsAuthorized accepts it only for a party whose members are all bots (IsAllBotParty), so a party with a real
     // player is never started from outside.
     inline constexpr char kConsoleStartSource[] = "dc console";
+    // The same start for a run that goes on across a server stop (dungeons WD9d, DcRunStop's `resume`): accepted alike,
+    // it writes no second `start` row (the coordinator writes `resumed`), and the resume then sets the carried
+    // progress and the run's start stamp.
+    inline constexpr char kResumeStartSource[] = "dc resume";
 
     // True when `bot` is in a group and every member of it is an online bot that is not a player's self-bot. An
     // offline member counts as a player: nothing proves it is a bot.
@@ -177,7 +181,8 @@ namespace DcActionShared
     // World thread: starts the run of `bot`'s all-bot party as a member's `dc on` would, from outside the instance or
     // inside; the `dc on` (kConsoleStartSource, wing token `wing`, empty for the module's pick) goes to the party's
     // leading tank, which must stand in a dungeon. A running run is left alone: a second `dc on` would reset it.
-    PartyStart StartPartyRun(Player* bot, std::string const& wing);
+    // `source`: kConsoleStartSource, or kResumeStartSource for a resume across a server stop.
+    PartyStart StartPartyRun(Player* bot, std::string const& wing, char const* source = kConsoleStartSource);
 
     // The DungeonRun `boss` row of the run in `map` (dungeons WD1b), after the instance credited an encounter that
     // changed its completed mask: written on the run owner, index = the bosses of the run down, value = the run's
