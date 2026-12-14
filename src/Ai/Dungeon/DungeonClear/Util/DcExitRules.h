@@ -47,6 +47,17 @@ namespace DcExitRules
     inline constexpr uint32_t kHearthWaitMs = 20000;
     inline constexpr uint32_t kMaxHearthTries = 2;
 
+    // A stone the use path refuses as busy (a cast, a queued spell, the global cooldown, a timed use until its row)
+    // is pressed again once the member is free, as a player would: the wait spends no try (dungeons WDL7: a refusal
+    // at the run's end spent both tries on two updates in a row). Busy past this long counts as a refused try, so a
+    // member that never comes free still reaches the walk.
+    inline constexpr uint32_t kHearthBusyWaitMs = 10000;
+
+    inline bool WaitsForStone(bool busy, uint32_t busyForMs)
+    {
+        return busy && busyForMs < kHearthBusyWaitMs;
+    }
+
     // Route builds a member may make: the first at its leave, one more after the walk lost its route.
     inline constexpr uint32_t kMaxRouteBuilds = 2;
 

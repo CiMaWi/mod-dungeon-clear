@@ -80,6 +80,12 @@ int main()
     Check(DcExitRules::OnHearthFailed(false, 1, true, true) == Next::GiveUp,
           "the hearth was an overdue walk's fallback: give up");
 
+    // A busy member (a cast, the global cooldown) waits for the stone without spending a try, for a bounded time.
+    Check(DcExitRules::WaitsForStone(true, 0), "busy, just found: wait");
+    Check(DcExitRules::WaitsForStone(true, DcExitRules::kHearthBusyWaitMs - 1), "busy inside the bound: wait");
+    Check(!DcExitRules::WaitsForStone(true, DcExitRules::kHearthBusyWaitMs), "busy past the bound: a counted try");
+    Check(!DcExitRules::WaitsForStone(false, 0), "not busy: the try is made");
+
     // The glide's rejoin watch: a walk back to the route that comes no nearer to its point for the window is lost.
     {
         DcProgressWatchdog w;
