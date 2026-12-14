@@ -89,17 +89,28 @@ DcSectionRules::Model Line()
     return DcSectionRules::Build(points, Pos{0.0f, 0.0f, 0.0f}, {});
 }
 
+Event Ev(uint32_t id, bool conditional, uint32_t bossEntry, bool hasEnd, Pos end)
+{
+    Event e;
+    e.id = id;
+    e.conditional = conditional;
+    e.bossEntry = bossEntry;
+    e.hasEnd = hasEnd;
+    e.end = end;
+    return e;
+}
+
 std::vector<Event> Events()
 {
     // 11 ends near boss 100 (section 1), 12 near 300 (section 3), 13 has no place, 7 is the anchor's (anchored);
     // 14 ends near boss 300 (section 3) but follows boss 100 (section 1): the boss decides; 15 follows an entry of no
     // section and ends near boss 100: its place decides.
-    Event a{11, true, 0, true, {95.0f, 0.0f, 0.0f}};
-    Event b{12, true, 0, true, {305.0f, 0.0f, 0.0f}};
-    Event c{13, true, 0, false, {}};
-    Event d{7, false, 0, true, {150.0f, 0.0f, 0.0f}};
-    Event e{14, true, 100, true, {300.0f, 0.0f, 0.0f}};
-    Event f{15, true, 999, true, {100.0f, 0.0f, 0.0f}};
+    Event a = Ev(11, true, 0, true, Pos{95.0f, 0.0f, 0.0f});
+    Event b = Ev(12, true, 0, true, Pos{305.0f, 0.0f, 0.0f});
+    Event c = Ev(13, true, 0, false, Pos{});
+    Event d = Ev(7, false, 0, true, Pos{150.0f, 0.0f, 0.0f});
+    Event e = Ev(14, true, 100, true, Pos{300.0f, 0.0f, 0.0f});
+    Event f = Ev(15, true, 999, true, Pos{100.0f, 0.0f, 0.0f});
     return {a, b, c, d, e, f};
 }
 }
@@ -185,6 +196,63 @@ int main()
     Plan const none = DcSectionStartRules::PlanFor(DcSectionRules::Model{}, 1, events);
     Check(!none.refusal.empty() && Empty(none), "a map without sections is refused with nothing done");
     Check(!DcSectionStartRules::Before(DcSectionRules::Model{}, 3, Pos{}), "no sections: no spawn lies before");
+
+    // Scripted steps: an event is done by its end state where the fixture can set it, else the start is refused.
+    using DcSectionStartRules::Step;
+    using DcSectionStartRules::StepKind;
+    auto const with = [&events](Event changed)
+    {
+        std::vector<Event> list;
+        for (Event const& e : events)
+            if (e.id != changed.id)
+                list.push_back(e);
+        list.push_back(changed);
+        return list;
+    };
+    Event anchored = events[3];  // event 7, the anchor of section 2
+    anchored.name = "anchored";
+    anchored.steps = {{StepKind::Travel, 0}, {StepKind::Talk, 0}, {StepKind::Kill, 555}};
+    Plan const talk3 = DcSectionStartRules::PlanFor(model, 3, with(anchored));
+    Check(!talk3.refusal.empty() && talk3.refusal.find("event 7") != std::string::npos && Empty(talk3) &&
+              talk3.killEntries.empty() && talk3.useEvents.empty(),
+          "an earlier event ending after a talk is refused, naming it, with nothing done");
+    Check(DcSectionStartRules::PlanFor(model, 2, with(anchored)).refusal.empty(),
+          "the same event in the section's own part refuses nothing");
+    anchored.steps = {{StepKind::Use, 77}, {StepKind::Talk, 0}, {StepKind::Door, 88}, {StepKind::Travel, 0}};
+    Plan const door3 = DcSectionStartRules::PlanFor(model, 3, with(anchored));
+    Check(door3.refusal.empty() && Has(door3.useEvents, 7), "an event ending in a door wait is done by its door");
+    anchored.steps = {{StepKind::Use, 77}, {StepKind::Kill, 555}, {StepKind::Kill, 0}};
+    Plan const kill3 = DcSectionStartRules::PlanFor(model, 3, with(anchored));
+    Check(kill3.refusal.empty() && kill3.killEntries == std::vector<uint32_t>{555} && Has(kill3.useEvents, 7),
+          "uses and kills complete an event; the kill step's creature is killed whatever its flags");
+    anchored.steps = {{StepKind::Travel, 0}, {StepKind::Escort, 200}};
+    Check(DcSectionStartRules::PlanFor(model, 3, with(anchored)).refusal.empty(),
+          "an escort ended by an earlier boss is done");
+    anchored.steps = {{StepKind::Travel, 0}, {StepKind::Escort, 400}};
+    Check(!DcSectionStartRules::PlanFor(model, 3, with(anchored)).refusal.empty(),
+          "an escort ended by a later boss is refused");
+    for (StepKind kind : {StepKind::Cast, StepKind::Spawn, StepKind::Hook, StepKind::Hold})
+    {
+        anchored.steps = {{kind, 0}, {StepKind::Kill, 0}};
+        Check(!DcSectionStartRules::PlanFor(model, 3, with(anchored)).refusal.empty(),
+              "a cast, a summon wait, a hook or a sequence hold before the end is refused");
+    }
+
+    Event leads = Ev(16, true, 300, true, Pos{290.0f, 0.0f, 0.0f});  // opens the way to boss 300 (section 3)
+    leads.gatesBoss = true;
+    leads.steps = {{StepKind::Kill, 0}, {StepKind::Hook, 0}};
+    Plan const leads4 = DcSectionStartRules::PlanFor(model, 4, with(leads));
+    Check(leads4.refusal.empty() && Has(leads4.conditionalDone, 16),
+          "a conditional event opening the way to an earlier boss is done by that boss's death");
+    Check(DcSectionStartRules::PlanFor(model, 3, with(leads)).refusal.empty(),
+          "the event leading to the section's own boss is left to the run");
+    leads.gatesBoss = false;  // follows boss 300 instead
+    Check(!DcSectionStartRules::PlanFor(model, 4, with(leads)).refusal.empty(),
+          "a conditional event following an earlier boss and ending in a hook is refused");
+    leads.repeatable = true;
+    Plan const again4 = DcSectionStartRules::PlanFor(model, 4, with(leads));
+    Check(again4.refusal.empty() && !Has(again4.events, 16),
+          "a repeatable conditional event is never done for good and is left out");
 
     // The settle.
     Check(DcSectionStartRules::Settled(one, 0, 0), "k = 1 starts at once");

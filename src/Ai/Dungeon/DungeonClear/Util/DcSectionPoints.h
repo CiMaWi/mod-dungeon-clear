@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "ObjectMgr.h"
+#include "Ai/Dungeon/DungeonClear/Data/DcFactionObjectiveRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonClearRouteRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSectionRules.h"
@@ -20,10 +21,11 @@
 // map's thread). Reads only the roster and the server's read-only encounter and route tables.
 namespace DcSectionPoints
 {
-    // The roster's points. `encounters` is the map's encounter list a credit reads; a boss is `credited` when its kill
-    // sets one of its kill bits and nothing else (no script boss state or instance data) completes it. nullptr: no
-    // boss is credited.
-    inline std::vector<DcSectionRules::Point> Points(std::vector<DungeonBossInfo> const& roster,
+    // The roster's points on `mapId`. `encounters` is the map's encounter list a credit reads; a boss is `credited`
+    // when its kill sets one of its kill bits and nothing else (no script boss state or instance data) completes it.
+    // nullptr: no boss is credited. A boss one team passes as an objective (DcFactionObjectiveRegistry.h) stays a
+    // boss here, so a run's roster cuts the dungeon's sections whatever its team (dungeons WD30).
+    inline std::vector<DcSectionRules::Point> Points(uint32 mapId, std::vector<DungeonBossInfo> const& roster,
                                                      DungeonEncounterList const* encounters)
     {
         std::unordered_set<uint32> bits;
@@ -40,7 +42,8 @@ namespace DcSectionPoints
             point.entry = info.entry;
             point.encounterIndex = info.encounterIndex;
             point.orderKey = BossOrderKey(info);
-            point.boss = info.kind == DungeonAnchorKind::Boss;
+            point.boss = info.kind == DungeonAnchorKind::Boss ||
+                         (info.kind == DungeonAnchorKind::Objective && DcFactionObjective::Any(mapId, info.entry));
             point.credited = point.boss && info.doneBossStateIndex < 0 && info.doneInstanceDataId < 0 &&
                              bits.count(info.encounterIndex);
             point.skip = info.skipByDesign;

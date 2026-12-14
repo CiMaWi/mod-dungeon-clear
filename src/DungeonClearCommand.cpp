@@ -510,6 +510,8 @@ public:
     // Lines (machine-readable; a list is `-` when empty):
     //   DCSECTION <map> <wing|-> <k>/<n> boss=<entry>[+<entry>..] row=boss|none start=x,y,z anchors=<entries>
     //     bosses=<entries before> latches=<anchors before> events=<event ids before> creatures=<N>
+    //     fixture=ok|refused: <why>  (last: whether `dc section` can start there, DcSectionStartRules; the game-side
+    //     refusal of a summoned boss on a boss-state map needs an instance and is not shown)
     //   DCSECTIONS <map> <wing|->: <n> sections, <m> spawns, conditional=<event ids> skipped=<entries>
     // row=none: the section's end sets no kill bit, so no `boss` row and no `section` row can mark it passed.
     // conditional: the map's conditional scripted events, which have no place in the order.
@@ -629,8 +631,10 @@ public:
                 ++creatures[model.SectionOfSpawn(at.x, at.y, at.z)];
 
             size_t const count = model.sections.size();
+            std::vector<DcSectionStartRules::Event> const events = DcSectionStart::Events(mapId, model);
             for (DcSectionRules::Section const& section : model.sections)
             {
+                std::string const fixture = DcSectionStartRules::PlanFor(model, section.number, events).refusal;
                 std::string bosses;
                 for (DcSectionRules::Point const& boss : section.bosses)
                     bosses += (bosses.empty() ? "" : "+") + std::to_string(boss.entry);
@@ -639,10 +643,11 @@ public:
                     anchors.push_back(anchor.entry);
                 handler->SendSysMessage(Acore::StringFormat(
                     "DCSECTION {} {} {}/{} boss={} row={} start={:.1f},{:.1f},{:.1f} anchors={} bosses={} "
-                    "latches={} events={} creatures={}",
+                    "latches={} events={} creatures={} fixture={}",
                     mapId, wingLabel, section.number, count, bosses, section.credited ? "boss" : "none",
                     section.start.x, section.start.y, section.start.z, join(anchors), join(section.bossesBefore),
-                    join(section.latchesBefore), join(section.eventsBefore), creatures[section.number]));
+                    join(section.latchesBefore), join(section.eventsBefore), creatures[section.number],
+                    fixture.empty() ? "ok" : "refused: " + fixture));
             }
 
             std::vector<uint32> conditional;

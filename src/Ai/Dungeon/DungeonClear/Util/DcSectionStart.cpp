@@ -104,7 +104,8 @@ namespace
             Creature* const creature = entry.second;
             if (!creature || !creature->IsInWorld() || !creature->IsAlive())
                 continue;
-            if (!Holds(plan.bossEntries, creature->GetEntry()) && !Killable(creature, party))
+            if (!Holds(plan.bossEntries, creature->GetEntry()) && !Holds(plan.killEntries, creature->GetEntry()) &&
+                !Killable(creature, party))
                 continue;
             if (DcSectionStartRules::Before(model, plan.section, PlaceOf(creature)))
                 victims.push_back(creature);
@@ -163,6 +164,51 @@ namespace
                     ++set;
                 }
         return set;
+    }
+
+    // The earlier anchored events' object uses, made by `bot` as the event's UseGameObject step makes them: the
+    // object nearest the step's place (else the last place before it), only while it is ready and the step's skip
+    // data is unmet. The grids holding the objects are loaded first.
+    uint32 UseObjects(Map* map, Player* bot, DcSectionStartRules::Plan const& plan)
+    {
+        InstanceScript const* const script = map->ToInstanceMap() ? map->ToInstanceMap()->GetInstanceScript() : nullptr;
+        uint32 used = 0;
+        for (uint32 const id : plan.useEvents)
+        {
+            DungeonEvent const* const event = DungeonEventRegistry::Find(map->GetId(), id);
+            if (!event)
+                continue;
+            Position at;
+            bool placed = false;
+            for (EventStep const& step : event->steps)
+            {
+                bool const stepPlaced = step.x != 0.0f || step.y != 0.0f || step.z != 0.0f;
+                if (stepPlaced)
+                {
+                    at.Relocate(step.x, step.y, step.z);
+                    placed = true;
+                }
+                if (step.kind != EventStepKind::UseGameObject || !step.goEntry)
+                    continue;
+                if (step.skipIfDataId >= 0 && script &&
+                    script->GetData(static_cast<uint32>(step.skipIfDataId)) == step.skipIfDataValue)
+                    continue;
+                for (auto const& kv : sObjectMgr->GetAllGOData())
+                    if (kv.second.mapid == map->GetId() && kv.second.id == step.goEntry)
+                        map->LoadGrid(kv.second.posX, kv.second.posY);
+                GameObject* nearest = nullptr;
+                for (auto const& kv : map->GetGameObjectBySpawnIdStore())
+                    if (GameObject* const go = kv.second; go && go->GetEntry() == step.goEntry)
+                        if (!nearest || (placed && go->GetExactDist(&at) < nearest->GetExactDist(&at)))
+                            nearest = go;
+                if (nearest && nearest->GetGoState() == GO_STATE_READY)
+                {
+                    nearest->Use(bot);
+                    ++used;
+                }
+            }
+        }
+        return used;
     }
 
     // The grids of the map's spawns that lie before the section, so their creatures exist to die.
@@ -282,7 +328,7 @@ namespace DcSectionStart
         }
         // The kill bits a credit can set on this map decide which bosses end a section with a `boss` row.
         std::vector<DcSectionRules::Point> const points = DcSectionPoints::Points(
-            roster, sObjectMgr->GetDungeonEncounterList(mapId, DUNGEON_DIFFICULTY_NORMAL));
+            mapId, roster, sObjectMgr->GetDungeonEncounterList(mapId, DUNGEON_DIFFICULTY_NORMAL));
         std::vector<DcSectionRules::Hint> const hints =
             DcSectionPoints::Hints(mapId, DUNGEON_DIFFICULTY_NORMAL, roster);
         DcSectionRules::Pos from = arrival;
@@ -290,6 +336,83 @@ namespace DcSectionStart
             if (AreaTriggerTeleport const* const entrance = sObjectMgr->GetMapEntranceTrigger(mapId))
                 from = {entrance->target_X, entrance->target_Y, entrance->target_Z};
         return DcSectionRules::Build(points, from, hints);
+    }
+
+    std::vector<DcSectionStartRules::Event> Events(uint32 mapId, DcSectionRules::Model const& model)
+    {
+        using DcSectionStartRules::StepKind;
+        auto const read = [](DungeonEvent const& event, bool conditional)
+        {
+            DcSectionStartRules::Event info;
+            info.id = event.id;
+            info.name = event.name;
+            info.conditional = conditional;
+            info.repeatable = event.repeatable;
+            info.bossEntry = event.panelSortAfterBossEntry ? event.panelSortAfterBossEntry : event.panelGatesBossEntry;
+            info.gatesBoss = !event.panelSortAfterBossEntry && event.panelGatesBossEntry;
+            for (EventStep const& step : event.steps)
+            {
+                if (step.x != 0.0f || step.y != 0.0f || step.z != 0.0f)
+                {
+                    info.hasEnd = true;
+                    info.end = {step.x, step.y, step.z};
+                }
+                DcSectionStartRules::Step kind;
+                switch (step.kind)
+                {
+                    case EventStepKind::MoveTo:
+                        // A garrison move holds until a scripted value, boss state or spawn: a sequence.
+                        if (step.instanceDataId >= 0 || step.persistentDataId >= 0 || step.bossStateId >= 0 ||
+                            step.creatureEntry)
+                            kind.kind = StepKind::Hold;
+                        break;
+                    case EventStepKind::KillCreature:
+                        kind = {StepKind::Kill, step.creatureEntry};
+                        break;
+                    case EventStepKind::ClearRadius:
+                        kind.kind = StepKind::Kill;
+                        break;
+                    case EventStepKind::WaitForGameObjectState:
+                        kind = {StepKind::Door, step.goEntry};
+                        break;
+                    case EventStepKind::UseGameObject:
+                        kind = {StepKind::Use, step.goEntry};
+                        break;
+                    case EventStepKind::Gossip:
+                        kind.kind = StepKind::Talk;
+                        break;
+                    case EventStepKind::CastSpell:
+                    case EventStepKind::UseItem:
+                    case EventStepKind::UseItemOnGO:
+                    case EventStepKind::UseItemAt:
+                        kind.kind = StepKind::Cast;
+                        break;
+                    case EventStepKind::EscortCreature:
+                        kind = {StepKind::Escort, step.escortDoneEntry};
+                        break;
+                    case EventStepKind::WaitForSpawn:
+                        kind.kind = StepKind::Spawn;
+                        break;
+                    case EventStepKind::Custom:
+                        kind.kind = StepKind::Hook;
+                        break;
+                    default:  // jumps, drops, raw paths, teleports, waits, water breathing
+                        break;
+                }
+                info.steps.push_back(kind);
+            }
+            return info;
+        };
+        std::vector<DcSectionStartRules::Event> events;
+        for (DungeonEvent const* event : DungeonEventRegistry::Conditional(mapId, DcDiffKey::Dungeon(0)))
+            if (event)
+                events.push_back(read(*event, true));
+        for (DcSectionRules::Section const& s : model.sections)
+            for (DcSectionRules::Point const& anchor : s.anchors)
+                if (anchor.eventId)
+                    if (DungeonEvent const* const event = DungeonEventRegistry::Find(mapId, anchor.eventId))
+                        events.push_back(read(*event, false));
+        return events;
     }
 
     std::string Begin(Player* bot, uint32 section, std::string const& wing)
@@ -329,33 +452,35 @@ namespace DcSectionStart
         if (!refusal.empty())
             return "refused: " + refusal;
 
-        std::vector<DcSectionStartRules::Event> events;
-        for (DungeonEvent const* event : DungeonEventRegistry::Conditional(map->GetId(), DcDiffKey::Dungeon(0)))
-        {
-            if (!event)
-                continue;
-            DcSectionStartRules::Event info;
-            info.id = event->id;
-            info.conditional = true;
-            info.bossEntry = event->panelSortAfterBossEntry ? event->panelSortAfterBossEntry
-                                                            : event->panelGatesBossEntry;
-            for (EventStep const& step : event->steps)
-                if (step.x != 0.0f || step.y != 0.0f || step.z != 0.0f)
-                {
-                    info.hasEnd = true;
-                    info.end = {step.x, step.y, step.z};
-                }
-            events.push_back(info);
-        }
+        std::vector<DcSectionStartRules::Event> const events = Events(map->GetId(), model);
         DcSectionStartRules::Plan plan = DcSectionStartRules::PlanFor(model, section, events);
         if (!plan.refusal.empty())
             return "refused: " + plan.refusal;
         InstanceScript* const script = instance->GetInstanceScript();
         if (plan.creditMask && !script)
             return "refused: the instance has no script to hold its kill bits";
+        if (script && script->GetEncounterCount())
+            for (uint32 const entry : plan.bossEntries)
+            {
+                bool spawned = false;
+                for (auto const& kv : sObjectMgr->GetAllCreatureData())
+                    if (kv.second.mapid == map->GetId() &&
+                        (kv.second.id == entry || kv.second.id2 == entry || kv.second.id3 == entry))
+                    {
+                        spawned = true;
+                        break;
+                    }
+                if (!spawned)
+                    return "refused: boss " + std::to_string(entry) +
+                           " before the section has no spawn (a script summons it) and the map's script keeps boss "
+                           "states the fixture cannot set";
+            }
 
         LoadEarlierGrids(map, model, section);
-        uint32 const removed = Sweep(map, bot, model, plan);
+        uint32 removed = Sweep(map, bot, model, plan);
+        uint32 const uses = UseObjects(map, bot, plan);
+        if (uses)
+            removed += Sweep(map, bot, model, plan);
         if (plan.creditMask)
             script->SetCompletedEncountersMask(script->GetCompletedEncounterMask() | plan.creditMask, true);
         uint32 const doors = SetDoors(map, plan);
@@ -378,6 +503,7 @@ namespace DcSectionStart
                                  std::to_string(DcSectionStartRules::Bits(plan.creditMask)) + " bosses credited, " +
                                  std::to_string(plan.events.size()) + " steps completed, " +
                                  std::to_string(removed) + " creatures removed; doors=" + std::to_string(doors) +
+                                 " uses=" + std::to_string(uses) +
                                  " events=" + (eventList.empty() ? "-" : eventList) + " map=" +
                                  std::to_string(map->GetId()) + " instance=" + std::to_string(map->GetInstanceId());
         LOG_INFO("playerbots.dungeonclear", "DCSECTIONSTART {}: {}", bot->GetName(), text);

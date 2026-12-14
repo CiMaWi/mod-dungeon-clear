@@ -362,11 +362,13 @@ namespace DcActionShared
             EventLog::DungeonRun(member, run.runMap ? run.runMap : map->GetId(), "boss", index, roster);
 
             // The section this credit ended, on the run's own roster (already wing filtered): the latest one when
-            // the credit matched several entries.
+            // the credit matched several entries. A boss the run's team passes as an objective still cuts its
+            // section (DcSectionPoints::Points), so the number is the one `dc sections` lists.
             std::vector<DungeonBossInfo> const bosses =
                 memberAI->GetAiObjectContext()->GetValue<std::vector<DungeonBossInfo>>(DcKey::DungeonBosses)->Get();
-            DcSectionRules::Model const model =
-                DcSectionRules::Build(DcSectionPoints::Points(bosses, encounters), DcSectionRules::Pos{}, {});
+            DcSectionRules::Model const model = DcSectionRules::Build(
+                DcSectionPoints::Points(run.runMap ? run.runMap : map->GetId(), bosses, encounters),
+                DcSectionRules::Pos{}, {});
             uint32 passed = 0;
             for (uint32 bit = 0; bit < 32; ++bit)
                 if (creditedBits & (1u << bit))
