@@ -121,7 +121,7 @@ namespace
     {
         Player* const owner = OwnerOf(asker);
         if (!owner)
-            return std::string();  // unreadable: the resume refuses it and the run ends `version`
+            return std::string();  // unreadable: the resume refuses it and the run ends `refused`
         PlayerbotAI* const ownerAI = GET_PLAYERBOT_AI(owner);
         AiObjectContext* const context = ownerAI->GetAiObjectContext();
         DcRunState const& run = DcRun::Of(ownerAI);
@@ -146,8 +146,9 @@ namespace
     // The run goes on from its record: the start as the party's own start does it (StartPartyRun, the wing of the
     // purpose's catalogue target), with no second `start` row; then the carried progress over the sets that start
     // cleared, less the marks of steps flagged to redo after a reload. False, before any start, when the progress
-    // cannot be read or no member stands in the record's instance: the coordinator then ends the run `version` and
-    // walks its members out. The coordinator's checks passed: every member online, alive and in the instance.
+    // cannot be read, no member stands in the record's instance or the start is refused: the coordinator then ends
+    // the run `refused` and walks its members out. The coordinator's checks passed: every member online, alive and
+    // in the instance.
     bool Resume(uint32 asker, DungeonRunRules::Record const& record)
     {
         DcStopRules::Progress progress;
