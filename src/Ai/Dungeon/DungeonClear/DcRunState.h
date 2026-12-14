@@ -80,6 +80,12 @@ struct DcRunState
     bool        enabled = false;   // the run's master switch (leader-owned)
     bool        paused  = false;   // soft-stop layered on `enabled`; see OnResume
 
+    // The server is stopping (dungeons WD9d): set on the run's owner by the stop's `hold` hook at the console's
+    // `prepare` (world thread), lifted by `unhold`. Read where the driver begins a pull, an event or the next point
+    // (the "dungeon clear drain" trigger): with no sequence in progress the run pauses itself. Read apart from
+    // `paused`, which a wipe's retry or a manual resume lifts; then the trigger pauses the run again.
+    bool        drain   = false;
+
     // This run is on a RAID map — stamped by `dc on` from Map::IsRaid(), read
     // via DcRun::IsRaid. Raid runs change the non-interference contract: DC
     // owns everything BETWEEN fights and stands down completely during a boss

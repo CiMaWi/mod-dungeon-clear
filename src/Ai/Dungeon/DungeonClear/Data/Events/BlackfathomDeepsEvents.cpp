@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "GameObject.h"
+#include "InstanceScript.h"
 #include "Log.h"
 #include "Map.h"
 #include "MotionMaster.h"
@@ -117,6 +118,7 @@ namespace
     constexpr uint32 BFD_TYPE_FIRE2 = 2;
     constexpr uint32 BFD_TYPE_FIRE3 = 3;
     constexpr uint32 BFD_TYPE_FIRE4 = 4;
+    constexpr uint32 BFD_TYPE_AKU_MAI_EVENT = 5;  // the portal: DONE once the four fires' waves are dead
     constexpr uint32 BFD_STATE_DONE = 3;  // EncounterState::DONE
 
     constexpr uint32 BFD_GO_FIRE_1 = 21118;   // -> 4x Aku'mai Snapjaw 4825
@@ -468,4 +470,19 @@ void RegisterBlackfathomDeepsRoster(std::vector<BossRosterPatch>& t)
                       /*gateEntry*/ 0, /*hook*/ 0, /*eventId*/ 5),
     };
     t.push_back(std::move(p));
+}
+
+// The stop's boundary (dungeons WD9d): all four fires lit and the portal not yet open is the wave phase, whose kills
+// the instance counts in memory only; a reload would leave the portal shut for good. Instance data, read through the
+// script's GetData (the core's override, added for this check).
+bool BlackfathomDeepsStopBoundaryHolds(Map* map)
+{
+    InstanceMap* const instance = map ? map->ToInstanceMap() : nullptr;
+    InstanceScript* const script = instance ? instance->GetInstanceScript() : nullptr;
+    if (!script)
+        return true;
+    for (uint32 const fire : {BFD_TYPE_FIRE1, BFD_TYPE_FIRE2, BFD_TYPE_FIRE3, BFD_TYPE_FIRE4})
+        if (script->GetData(fire) != BFD_STATE_DONE)
+            return true;
+    return script->GetData(BFD_TYPE_AKU_MAI_EVENT) == BFD_STATE_DONE;
 }

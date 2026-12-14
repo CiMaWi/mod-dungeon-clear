@@ -39,6 +39,13 @@ void DungeonClearStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
         "dungeon clear leave instance",
         { NextAction("dungeon clear leave instance", DcRel::LeaveInstance) }));
 
+    // A server stop (dungeons WD9d): the owner of a run the stop holds pauses
+    // where it would begin a pull, an event or the next point; a sequence in
+    // progress runs to its end first. Inert unless a stop is prepared (one flag).
+    triggers.push_back(new TriggerNode(
+        "dungeon clear drain",
+        { NextAction("dungeon clear drain", DcRel::Drain) }));
+
     // Stranded-member recovery failsafe (single-owner, non-combat). When the run
     // has frozen for the configured window with a bot member stuck out of range
     // (fell under the world / wedged), teleport the strays to the tank — or, when

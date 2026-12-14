@@ -77,6 +77,7 @@
 #include "DcModuleEnable.h"
 #include "DcStrategyGate.h"
 #include "DungeonCatalog.h"
+#include "DungeonRunMgr.h"
 #include "GroupMgr.h"
 #include "GroupPurposeMgr.h"
 
@@ -114,6 +115,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcStratTrapAlley.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFirstContact.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPullBrake.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRunStop.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearUtil.h"
 #include "TestRun/DcTestDriver.h"
 #include "TestRun/DcTestDungeonRegistry.h"
@@ -296,6 +298,16 @@ public:
     void OnShutdown() override
     {
         DcPathWorker::Instance().Stop();
+    }
+
+    // The driver's hooks for a run across a server stop (dungeons WD9d): at startup, before the first world update
+    // (DungeonRunMgr's restore starts at a later pass). A disabled module registers none, and DungeonRunMgr then ends
+    // every restored run `version`.
+    void OnStartup() override
+    {
+        DcModule::LatchFromConf();
+        if (DcModule::IsEnabled())
+            DcRunStop::Register();
     }
 
     // DcSettings caches each tunable's conf-resolved value per thread so the
@@ -607,6 +619,10 @@ namespace
             refused.clear();
             return;
         }
+        // A server stop is prepared or saved (dungeons WD9d): no run starts; the party starts at the next pass after
+        // the stop is called off, or its purpose is restored with the next start.
+        if (!DungeonRunMgr::Instance().MayStartRuns())
+            return;
 
         std::shared_ptr<DungeonCatalog::Catalogue const> const catalogue = DungeonCatalog::Current();
         std::unordered_set<uint32> waiting;

@@ -31,6 +31,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRunStop.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearUtil.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
@@ -358,6 +359,7 @@ bool DcOnAction::Execute(Event event)
     // The moved run carries its start too (dungeons WD1b): it writes no end row
     // there and no second start row here, and its minutes count from the start.
     uint32 movedStartMs = 0;
+    bool movedDrain = false;  // a stop's hold moves with the run (dungeons WD9d)
     if (Group* group = bot->GetGroup())
     {
         for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
@@ -371,6 +373,7 @@ bool DcOnAction::Execute(Event event)
             DcRun::Of(context).runWing = DcRun::Of(memberAI).runWing;
             if (DcRun::Of(memberAI).startMs)
                 movedStartMs = DcRun::Of(memberAI).startMs;
+            movedDrain = movedDrain || DcRun::Of(memberAI).drain;
             DcActionShared::DisableDungeonClear(memberAI, "Dungeon clear moved to " + bot->GetName() + ".",
                                                 DcRunRowRules::End::None);
             DcRun::Of(memberAI).runWing = DcRunWing::Latch{};
@@ -400,6 +403,8 @@ bool DcOnAction::Execute(Event event)
     // (dungeons WD3a) does not survive a new run.
     DcRun::Of(context).exit.reset();
     DcRun::Of(context).enabled = true;
+    if (movedDrain)
+        DcRun::Of(context).drain = true;
     // Raid runs flip the non-interference contract (boss stand-down; see
     // DcRunState). Map::IsDungeon() was verified above, so this is the honest
     // map type, stamped once for the run session.
@@ -1365,6 +1370,23 @@ bool DcPauseAction::Execute(Event event)
     std::optional<DungeonBossInfo> next = AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);
     std::string const target = next.has_value() ? next->name : "the next boss";
     DcStatusPublisher::SendAddonMessage(botAI, "CHAT\tResumed. Heading to " + target + ".");
+    botAI->DoSpecificAction("dc status", event, true);
+    return true;
+}
+
+bool DcDrainPauseAction::Execute(Event event)
+{
+    DcRunState& run = DcRun::Of(context);
+    if (!run.drain || !run.enabled || run.paused)
+        return false;
+    run.paused = true;
+    run.pauseReason = DcRunStop::DRAIN_REASON;
+    run.pausedDoor = ObjectGuid::Empty;
+    ResetPullTransient(context);
+    if (!bot->IsInCombat())
+        HaltAllMovement(bot);
+    LOG_INFO("playerbots.dungeonclear", "[DC:{}] paused: the server is stopping", bot->GetName());
+    DcStatusPublisher::SendAddonMessage(botAI, "CHAT\tHolding here: the server is stopping.");
     botAI->DoSpecificAction("dc status", event, true);
     return true;
 }
