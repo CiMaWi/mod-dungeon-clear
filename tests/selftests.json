@@ -27,6 +27,13 @@
                 "src"
             ],
             "success": "dc-stop-rules: \\d+ passed, 0 failed"
+        },
+        {
+            "file": "dc-section-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-section-rules: \\d+ passed, 0 failed"
         }
     ]
 }
