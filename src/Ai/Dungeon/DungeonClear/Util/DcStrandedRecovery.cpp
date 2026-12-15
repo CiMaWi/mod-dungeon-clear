@@ -201,6 +201,7 @@ namespace DcStrandedRecovery
         if (run.paused)
         {
             DcRunProgress::Stamp(run.progress, now);
+            run.strandedSinceMs = 0;
             return false;
         }
 
@@ -212,6 +213,7 @@ namespace DcStrandedRecovery
         if (DcBossStandDown::IsActive(bot))
         {
             DcRunProgress::Stamp(run.progress, now);
+            run.strandedSinceMs = 0;
             return false;
         }
 
@@ -222,6 +224,7 @@ namespace DcStrandedRecovery
         if (DcKarazhan::ChessIsOn(bot))
         {
             DcRunProgress::Stamp(run.progress, now);
+            run.strandedSinceMs = 0;
             return false;
         }
 
@@ -249,6 +252,21 @@ namespace DcStrandedRecovery
         in.maxSpread = bounds.maxSpread;
         in.gateSpread = bounds.campSpread;
 
+        // The wait's own clock (DcStrandedDecision::kWaitBoundFactor): only the end of the wait or the anchor's
+        // own fight re-arms it, so the re-arms above can never hold a member out of range for good.
+        using DcStrandedDecision::Rearm;
+        bool const anchorEngaged = DcCombatFlag::IsEngaged(driver.anchor);
+        bool const anyStray = !DcStrandedDecision::Strays(in, members).empty();
+        run.strandedSinceMs = DcStrandedDecision::NextStrandedSince(run.strandedSinceMs, anyStray, anchorEngaged, now);
+        if (!anyStray)
+            run.strandedRearm = static_cast<uint8>(Rearm::None);
+        else if (progressed)
+            run.strandedRearm = static_cast<uint8>(!partyEngaged  ? Rearm::Progress
+                                                   : anchorEngaged ? Rearm::AnchorFight
+                                                                   : Rearm::MemberFight);
+        in.strandedSinceMs = run.strandedSinceMs;
+        in.anchorEngaged = anchorEngaged;
+
         return DcStrandedDecision::Decide(in, members).recover;
     }
 
@@ -268,6 +286,11 @@ namespace DcStrandedRecovery
         Group* group = leader->GetGroup();
         if (!group)
             return;
+
+        DcRunState& run = DcRun::Of(leaderAI);
+        uint32 const waitedS = run.strandedSinceMs ? getMSTimeDiff(run.strandedSinceMs, getMSTime()) / 1000 : 0;
+        char const* const rearmedBy =
+            DcStrandedDecision::RearmWord(static_cast<DcStrandedDecision::Rearm>(run.strandedRearm));
 
         RescueBounds const bounds = ResolveRescueBounds(bot);
         float const lx = leader->GetPositionX();
@@ -310,6 +333,14 @@ namespace DcStrandedRecovery
             float const tx = lx + std::cos(angle) * off;
             float const ty = ly + std::sin(angle) * off;
 
+            // The stray's own state before the teleport clears it: why it stopped closing (a frozen tick, a
+            // movement that never ends, water, a fall) is read from here.
+            uint32 const motion = static_cast<uint32>(member->GetMotionMaster()->GetCurrentMovementGeneratorType());
+            bool const moving = member->isMoving();
+            bool const inCombat = member->IsInCombat();
+            bool const inWater = member->IsInWater();
+            bool const falling = member->IsFalling();
+
             member->GetMotionMaster()->Clear();
             RecordGrant(member, DcRunRowRules::Grant::TpStranded,
                         static_cast<uint32>(member->GetExactDist(tx, ty, lz)));
@@ -318,15 +349,19 @@ namespace DcStrandedRecovery
             ++moved;
 
             LOG_INFO("playerbots.dungeonclear",
-                     "[DC:{}] stranded-recovery: no progress past the timeout with {} out of "
-                     "range ({:.0f}yd from the tank / {:.0f}; {:.0f}yd from the camp / {:.0f}) "
+                     "[DC:{}] stranded-recovery: no progress past the timeout or the wait's bound with {} out of "
+                     "range ({:.0f}yd from the tank / {:.0f}; {:.0f}yd from the camp / {:.0f}) for {}s, the "
+                     "run's clock last re-armed by {}; stray: motion {} moving {} combat {} water {} falling {} "
                      "-> teleported to the {}",
                      leader->GetName(), member->GetName(), strandedDist, bounds.maxSpread,
-                     campDist, bounds.campSpread,
+                     campDist, bounds.campSpread, waitedS, rearmedBy, motion, moving, inCombat, inWater, falling,
                      leader->isDead() ? "tank's corpse (driver " + bot->GetName() + ")"
                                       : "tank");
         }
 
+        // The wait ends here either way: a stretch that moved nobody starts afresh (one try per bound, no spam).
+        run.strandedSinceMs = 0;
+        run.strandedRearm = static_cast<uint8>(DcStrandedDecision::Rearm::None);
         if (moved == 0)
             return;
 
@@ -379,7 +414,6 @@ namespace DcStrandedRecovery
         // re-fire. Give the run a fresh window for follow-tank + advance to resume
         // real progress. Re-seed the closing-distance mark from the tank's current
         // spot too, so a re-measure isn't fooled by the old best.
-        DcRunState& run = DcRun::Of(leaderAI);
         DcRunProgress::Stamp(run.progress, getMSTime());
         run.progress.bestDist = -1.0f;
 

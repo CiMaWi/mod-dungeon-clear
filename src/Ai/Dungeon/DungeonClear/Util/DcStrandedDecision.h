@@ -100,13 +100,62 @@ namespace DcStrandedDecision
         bool          partyEngaged = false;      // a real fight (not the bare flag)
         float         maxSpread = 25.0f;          // out-of-range threshold; see RescueSpread
         float         gateSpread = 0.0f;          // camp-anchored gate's own spread; 0 = no camp test
+        std::uint32_t strandedSinceMs = 0;        // the wait's own clock (NextStrandedSince); 0 = no stray
+        bool          anchorEngaged = false;      // the anchor itself fights (not a member far off)
     };
 
     struct Result
     {
         bool             recover = false;   // teleport the strays this tick
         std::vector<int> strandedIdx;       // members to teleport (indices into the snapshot)
+        bool             byBound = false;   // the wait's bound fired, not the no-progress clock
     };
+
+    // EVERY WAIT ENDS (dungeons WDL3, a healer left behind in Deadmines). The no-progress clock above is re-armed
+    // by any sign of life: a fight anywhere in the party, a kill that clears an anchor, the tank closing on its
+    // point. Each re-arm is right on its own, but together they can keep the clock young for as long as the run
+    // lasts while the tank's advance gate waits on one member out of range: the tank held "waiting on <healer>
+    // (out of range)" for 17 minutes and the failsafe never fired. So the wait has a clock of its own that nothing
+    // but the wait's end re-arms: it starts on the first tick a member is stranded outside the anchor's own fight,
+    // and stops when no member is stranded or the anchor fights (the healer standing back in a fight is no stray).
+    // Past kWaitBoundFactor x the no-progress window the strays are recovered as the clock would have done.
+    constexpr std::uint32_t kWaitBoundFactor = 2;
+
+    // Why the no-progress clock was last re-armed while a member was stranded (the recovery's line names it).
+    enum class Rearm : std::uint8_t
+    {
+        None = 0,
+        AnchorFight = 1,
+        MemberFight = 2,
+        Progress = 3,
+    };
+
+    inline char const* RearmWord(Rearm why)
+    {
+        switch (why)
+        {
+            case Rearm::AnchorFight:
+                return "the tank's fight";
+            case Rearm::MemberFight:
+                return "a member's fight";
+            case Rearm::Progress:
+                return "progress";
+            default:
+                return "nothing";
+        }
+    }
+
+    // The wait's clock, one tick on: 0 while no member is stranded or the anchor fights, else the first tick of
+    // this stretch (kept), never 0 once armed.
+    inline std::uint32_t NextStrandedSince(std::uint32_t sinceMs, bool anyStray, bool anchorEngaged,
+                                           std::uint32_t nowMs)
+    {
+        if (!anyStray || anchorEngaged)
+            return 0;
+        if (sinceMs != 0)
+            return sinceMs;
+        return nowMs ? nowMs : 1;
+    }
 
     // One member's stranded test, shared by Decide and the glue's Recover so the
     // two can never disagree about who is stranded.
@@ -131,34 +180,42 @@ namespace DcStrandedDecision
         return gateSpread > 0.0f && distToGate >= 0.0f && distToGate > gateSpread;
     }
 
-    // The verdict. Returns recover=false (no strays) whenever the feature is off,
-    // the party is in combat, the clock is unarmed / disabled, or the no-progress
-    // window has not elapsed. See the header comment for the two guards.
-    inline Result Decide(Inputs const& in, std::vector<Member> const& members)
+    // The bot members stranded now (alive, on the map, not the anchor), whichever clock asks.
+    inline std::vector<int> Strays(Inputs const& in, std::vector<Member> const& members)
     {
-        Result r;
-
-        if (!in.enabled || in.partyEngaged)
-            return r;
-
-        // Clock must be armed (a run underway) and the timeout enabled.
-        if (in.lastProgressMs == 0 || in.noProgressTimeoutMs == 0)
-            return r;
-
-        // Wrap-safe elapsed compare (matches the getMSTimeDiff the glue passes in
-        // via nowMs - lastProgressMs on the same monotonic clock).
-        if (in.nowMs - in.lastProgressMs < in.noProgressTimeoutMs)
-            return r;
-
+        std::vector<int> idx;
         for (std::size_t i = 0; i < members.size(); ++i)
         {
             Member const& m = members[i];
             if (m.isTank || !m.isBot || !m.isAlive || !m.onMap)
                 continue;
             if (IsStranded(m.distToTank, m.distToGate, in.maxSpread, in.gateSpread))
-                r.strandedIdx.push_back(static_cast<int>(i));
+                idx.push_back(static_cast<int>(i));
         }
+        return idx;
+    }
+
+    // The verdict. Returns recover=false (no strays) whenever the feature is off or the timeout disabled, or
+    // neither clock has run out: the no-progress clock (armed, no fight in the party, past the window; see the
+    // header comment) and the wait's own (kWaitBoundFactor).
+    inline Result Decide(Inputs const& in, std::vector<Member> const& members)
+    {
+        Result r;
+
+        if (!in.enabled || in.noProgressTimeoutMs == 0)
+            return r;
+
+        // Wrap-safe elapsed compares (the glue passes getMSTime() stamps of one monotonic clock).
+        bool const stale = !in.partyEngaged && in.lastProgressMs != 0 &&
+                           in.nowMs - in.lastProgressMs >= in.noProgressTimeoutMs;
+        bool const waitedOut = !in.anchorEngaged && in.strandedSinceMs != 0 &&
+                               in.nowMs - in.strandedSinceMs >= in.noProgressTimeoutMs * kWaitBoundFactor;
+        if (!stale && !waitedOut)
+            return r;
+
+        r.strandedIdx = Strays(in, members);
         r.recover = !r.strandedIdx.empty();
+        r.byBound = r.recover && !stale;
         return r;
     }
 }

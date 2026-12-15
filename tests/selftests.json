@@ -83,6 +83,13 @@
                 "src"
             ],
             "success": "dc-room-clear-rules: \\d+ passed, 0 failed"
+        },
+        {
+            "file": "dc-stranded-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-stranded-rules: \\d+ passed, 0 failed"
         }
     ]
 }

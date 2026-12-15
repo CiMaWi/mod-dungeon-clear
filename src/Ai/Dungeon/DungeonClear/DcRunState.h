@@ -256,6 +256,11 @@ struct DcRunState
     // for. See Util/DcCombatPurge.h.
     DcRunProgress::Mark progress;
     DcRunProgress::Mark purgeProgress;
+    // The stranded wait's own clock (DcStrandedDecision::NextStrandedSince): getMSTime() of the first tick of this
+    // stretch with a member stranded outside the anchor's fight, 0 = none; and why `progress` last re-armed in it
+    // (DcStrandedDecision::Rearm), for the recovery's line.
+    uint32 strandedSinceMs = 0;
+    uint8 strandedRearm = 0;
 
     // === final-loot hold (leader-owned) ===========================================
     // getMSTime() the all-cleared trigger first held the run end for pending boss

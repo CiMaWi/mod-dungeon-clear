@@ -383,6 +383,9 @@ DungeonClear.StrandedRecovery = 1
 #        pulls rest, or a drawn-out fight — only a true freeze. The clock re-arms
 #        on any sign of life (a boss/objective completed, the tank closing on the
 #        next anchor, or any combat), so only a genuinely wedged run runs it out.
+#        The wait on a stranded member has its own bound beside it: twice this
+#        many seconds with the member out of range (outside the tank's own
+#        fights) recover it whatever re-armed the clock meanwhile.
 #
 #        Default: 60 (1 minute)
 #
