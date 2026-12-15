@@ -148,12 +148,45 @@ int main()
         Check(s.found && !s.complete && s.endToTarget == 3.9f,
               "route: a route stopping short gives way to the nearest");
         Route const c = RouteToward(none, Route{true, true, 1.5f});
-        Check(c.complete, "route: the nearest floor in contact reaches the creature (walk)");
+        Check(c.found && !c.complete && ReachOf(c.found, c.complete, c.endToTarget, true, true) == Reach::FromRouteEnd,
+              "route: a stand spot in contact is fought from, not walked past (the walk to the creature failed)");
         Check(!RouteToward(none, Route{true, false, 3.9f}).found,
               "route: an incomplete route to the nearest floor is no route");
         Check(!RouteToward(none, none).found, "route: no route anywhere is no route");
         Check(ReachOf(RouteToward(none, Route{true, true, 9.0f}).found, false, 9.0f, true, true) == Reach::None,
               "route: the nearest floor past the bound is out of reach");
+    }
+
+    // The stand spot (WD17-ii round 4): searched once per boss, read by every consumer for that boss only. DM east:
+    // every stock probe is NOPATH, the module's corridor ends 2.7 to 7 yd from the boss.
+    {
+        StandSpot spot;
+        uint64_t const boss = 447;
+        Check(StandSpotDue(spot, boss), "spot: a boss with no search yet is due");
+        Check(!StandSpotDue(spot, 0), "spot: no boss, no search");
+        spot.boss = boss;
+        Check(!StandSpotDue(spot, boss), "spot: a failed search stands for its boss (no search per tick)");
+        Check(!RouteToStandSpot(spot, boss, 2.7f).found, "spot: a failed search is no route");
+        spot.found = true;
+        Check(!StandSpotDue(spot, boss), "spot: a found spot stands for its boss");
+        Check(StandSpotDue(spot, 448), "spot: the next boss searches again");
+        Check(!RouteToStandSpot(spot, 448, 2.7f).found, "spot: another creature does not read this boss's spot");
+        Check(!RouteToStandSpot(spot, boss, -1.0f).found, "spot: an unknown distance is no route");
+        Route const none{false, false, -1.0f};
+        Route const r = RouteToward(none, RouteToStandSpot(spot, boss, 2.7f));
+        Check(r.found && !r.complete && r.endToTarget == 2.7f, "spot: no stock route -> the route to the stand spot");
+        Check(ReachOf(r.found, r.complete, r.endToTarget, true, true) == Reach::FromRouteEnd,
+              "spot: the boss fighting the party is fought from the stand spot");
+        Check(ReachOf(r.found, r.complete, r.endToTarget, false, true) == Reach::None,
+              "spot: a boss not fighting the party is not chosen from the stand spot");
+        Route const far = RouteToward(none, RouteToStandSpot(spot, boss, 7.1f));
+        Check(ReachOf(far.found, far.complete, far.endToTarget, true, true) == Reach::FromRouteEnd,
+              "spot: 7.1 yd is within the bound");
+        Route const past = RouteToward(none, RouteToStandSpot(spot, boss, kRouteEndReach + 1.0f));
+        Check(ReachOf(past.found, past.complete, past.endToTarget, true, true) == Reach::None,
+              "spot: a spot past the bound leaves the boss out of reach");
+        Check(RouteToward(Route{true, true, 0.5f}, RouteToStandSpot(spot, boss, 2.7f)).complete,
+              "spot: a stock route that reaches the boss wins over the spot");
     }
 
     std::cout << "dc-stuck-combat-rules: " << passed << " passed, " << failed << " failed\n";

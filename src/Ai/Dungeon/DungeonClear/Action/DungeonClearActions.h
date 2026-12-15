@@ -594,6 +594,16 @@ public:
     bool Execute(Event event) override;
 };
 
+// LEADER-only, COMBAT engine: the at-boss engage's combat side (dungeons WD17-ii round 4). The tank walks to the
+// party's stand spot toward a boss that stands beyond the route's end and fights the party (DungeonClearBossStandSpot
+// Trigger, DcStuckCombatRules::StandSpot); stock combat fights from there.
+class DcBossStandSpotAction : public DungeonClearEngageActionBase
+{
+public:
+    DcBossStandSpotAction(PlayerbotAI* botAI) : DungeonClearEngageActionBase(botAI, "dungeon clear boss stand spot") {}
+    bool Execute(Event event) override;
+};
+
 class DungeonClearDisableOnDeathAction : public Action
 {
 public:

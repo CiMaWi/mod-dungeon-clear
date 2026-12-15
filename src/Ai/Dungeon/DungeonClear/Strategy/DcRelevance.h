@@ -320,6 +320,10 @@ namespace DcRel
     // (62-64) which never contend (role/zone partitioned). Inert the instant the
     // target is detectable — stock combat then owns the kill.
     inline constexpr float ObjectiveEngageCombat  = 34.0f; // leader: break a stealthed sapper's combat
+    // The at-boss engage's combat side (dungeons WD17-ii round 4): the tank walks to the party's stand spot toward a
+    // boss beyond the route's end. Above MoveChase (~30), whose chase finds no route there; leader-only like the row
+    // above, with which it never contends (a boss fight, not a sapper's).
+    inline constexpr float BossStandSpotCombat    = 34.0f; // leader: fight a boss off the floor from the stand spot
     // Contribution-gated combat regroup (Option B). Fires ONLY when the pure kernel
     // says a follower can't contribute from where it stands (see DcRegroupDecision),
     // so it no longer needs to out-shout the stock movers — it sits BELOW them

@@ -549,6 +549,16 @@ public:
     bool IsActive() override;
 };
 
+// LEADER-only, COMBAT engine (dungeons WD17-ii round 4): in combat, the next boss alive, the party's stand spot found
+// for it, the tank more than kAtStandSpot off the spot, and the reach rule fights the boss from the route's end.
+// Drives DcBossStandSpotAction.
+class DungeonClearBossStandSpotTrigger : public Trigger
+{
+public:
+    DungeonClearBossStandSpotTrigger(PlayerbotAI* botAI) : Trigger(botAI, "dungeon clear boss stand spot", 1) {}
+    bool IsActive() override;
+};
+
 // Follower-only, COMBAT engine. A CONTRIBUTION-GATED reconnector (Option B): it no
 // longer tethers on distance. It fires only when a follower in combat has no useful
 // work it can do from where it stands — a DPS with an empty LOS attacker list, or a

@@ -1166,10 +1166,10 @@ bool DungeonClearEngageBossAction::Execute(Event event)
     // route's walkable end and engages from there; the ranged reach it, melee where the step allows.
     {
         Position standAt;
-        if (DcEngageGeometry::ReachForFight(bot, boss, &standAt) == DcStuckCombatRules::Reach::FromRouteEnd)
+        if (DcEngageGeometry::ReachForFight(bot, boss, &standAt, nullptr, /*searchSpot*/ true) ==
+            DcStuckCombatRules::Reach::FromRouteEnd)
         {
-            constexpr float kAtRouteEnd = 1.5f;
-            if (bot->GetExactDist(standAt) > kAtRouteEnd)
+            if (bot->GetExactDist(standAt) > DcStuckCombatRules::kAtStandSpot)
             {
                 bool const moved = DcMoveTo(bot->GetMapId(), standAt.GetPositionX(), standAt.GetPositionY(),
                                             standAt.GetPositionZ(), /*idle*/ false, /*react*/ false,
@@ -2616,6 +2616,26 @@ bool DcObjectiveEngageCombatAction::Execute(Event /*event*/)
     // the target slipped out of reach between trigger and action; stock combat then
     // owns the tick.
     return DriveObjectiveEngage();
+}
+
+bool DcBossStandSpotAction::Execute(Event /*event*/)
+{
+    // The trigger has established it: the tank fights the next boss, which stands beyond the route's end and fights
+    // the party, and the tank stands off the party's stand spot toward it (dungeons WD17-ii round 4,
+    // DcStuckCombatRules::StandSpot). Stock combat's chase finds no route to the boss and leaves the tank where the
+    // fight found it, out of the boss's reach, so the boss's no-path evade timer runs; walk to the spot. Stock combat
+    // fights from there.
+    DcStuckCombatRules::StandSpot const& spot = DcRun::Of(context).standSpot;
+    if (!spot.found)
+        return false;
+    bool const moved = DcMoveTo(bot->GetMapId(), spot.x, spot.y, spot.z, /*idle*/ false, /*react*/ false,
+                                /*normal_only*/ false, /*exact_waypoint*/ true, MovementPriority::MOVEMENT_COMBAT);
+    if (moved)
+        LOG_INFO("playerbots.dungeonclear",
+                 "[DC:{}] boss stand spot: in combat {:.1f}yd off the stand spot ({:.1f},{:.1f},{:.1f}) -> walking "
+                 "there",
+                 bot->GetName(), bot->GetExactDist(spot.x, spot.y, spot.z), spot.x, spot.y, spot.z);
+    return moved || bot->isMoving() || DcMoveDeferred(MovementPriority::MOVEMENT_COMBAT);
 }
 
 bool DcRunEventAction::Execute(Event /*event*/)

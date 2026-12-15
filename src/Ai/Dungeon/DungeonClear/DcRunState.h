@@ -269,6 +269,9 @@ struct DcRunState
     // (0 = none), so its INFO line is written once per boss.
     DcStuckCombatRules::ForceClears forceClears;
     uint32 bossFightTakenEntry = 0;
+    // The party's stand spot toward the boss the tank's at-boss engage last searched it for (WD17-ii round 4,
+    // DcStuckCombatRules::StandSpot): once per boss, read by the hatch, the assist and the engage's combat side.
+    DcStuckCombatRules::StandSpot standSpot;
 
     // === final-loot hold (leader-owned) ===========================================
     // getMSTime() the all-cleared trigger first held the run end for pending boss

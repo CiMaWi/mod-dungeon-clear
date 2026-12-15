@@ -29,9 +29,9 @@
 //   party and holds its spot (does not close to melee), the party fights it from the route's end: the tank stands
 //   there and engages (the at-boss path), its combat is a fight and not a phantom flag (the force-clear), and a
 //   member closes on the route's end, not on a spot it has no route to (the members' assist). Anything else is out
-//   of reach, as before. RouteToward says which route that is: a creature standing a step off the floor's edge has
-//   no floor within the pathfinder's search at its own spot, so the direct route is not found at all; the route to
-//   the walkable point nearest it is then the route toward it (DM east, WD17-ii fix round 3).
+//   of reach, as before. RouteToward says which route that is: a creature standing on a surface the party's floor
+//   does not join has no route at all from the stock pathfinder; the route to the party's stand spot toward it is
+//   then the route toward it (StandSpot: the end of the module's own corridor search, searched once per boss).
 namespace DcStuckCombatRules
 {
     // How far beyond the walkable end of the route a creature may stand and still be fought from there: melee reach
@@ -51,16 +51,48 @@ namespace DcStuckCombatRules
     };
 
     // The route toward a creature, ReachOf's first three inputs. The direct route counts when it reaches the creature.
-    // When it does not, the complete route to the walkable point nearest the creature (`toNearest`, searched within
-    // kRouteEndReach of it) is the route toward it: found, ending at that point, complete only when that point is in
-    // contact. Without one the direct answer stands.
+    // When it does not, the complete route to the party's walkable point nearest the creature (`toNearest`, the stand
+    // spot) is the route toward it: found, ending at that point, never complete, since the walk to the creature's own
+    // spot is the route that failed (a stand spot in contact is fought from, not walked past). Without one the direct
+    // answer stands.
     inline Route RouteToward(Route direct, Route toNearest)
     {
         if (direct.found && direct.complete)
             return direct;
         if (toNearest.found && toNearest.complete && toNearest.endToTarget >= 0.0f)
-            return Route{true, toNearest.endToTarget <= kContact, toNearest.endToTarget};
+            return Route{true, false, toNearest.endToTarget};
         return direct;
+    }
+
+    // The party's stand spot toward one boss (WD17-ii round 4): the walkable point nearest the boss that the module's
+    // own corridor search reaches from the tank (Detour's partial corridor and the polygons linked to its end within
+    // kRouteEndReach). DM east: every stock probe to the boss is NOPATH, the boss's surface does not join the party's
+    // floor, while the corridor's end lies 3 to 7 yd from it. Searched once per boss by the tank's at-boss engage and
+    // kept on the run's owner; the at-boss engage, its combat side, the stuck-combat hatch and the members' assist read
+    // it, none searches per tick.
+    struct StandSpot
+    {
+        uint64_t boss = 0;    // the creature the search was for (its guid's raw value; 0 = none yet)
+        bool found = false;   // the search found a corridor
+        float x = 0.0f;
+        float y = 0.0f;
+        float z = 0.0f;
+    };
+
+    // Within this of the stand spot the tank stands at it.
+    constexpr float kAtStandSpot = 1.5f;
+
+    // Is the stand spot toward `boss` still to be searched? Once per boss: a found or a failed search stands for that
+    // boss, a new boss searches again.
+    inline bool StandSpotDue(StandSpot const& s, uint64_t boss) { return boss != 0 && s.boss != boss; }
+
+    // The stand spot as the route toward `creature` (RouteToward's `toNearest`): a found spot of that very creature is
+    // a complete route to the spot, ending `spotToCreature` yards from it; anything else is no route.
+    inline Route RouteToStandSpot(StandSpot const& s, uint64_t creature, float spotToCreature)
+    {
+        if (creature == 0 || s.boss != creature || !s.found || spotToCreature < 0.0f)
+            return Route{};
+        return Route{true, true, spotToCreature};
     }
 
     enum class Reach : uint8_t
