@@ -192,6 +192,32 @@ int main()
               "a step past its gap is over (the gate measures again)");
     }
 
+    // What the resume ends on an idle member outside the gate (StaleOf).
+    {
+        using DcLeftBehindRules::Member;
+        auto stale = [](bool inCombat, bool combatEngine, bool hasVictim, bool recall)
+        {
+            Member m;
+            m.inCombat = inCombat;
+            m.combatEngine = combatEngine;
+            m.hasVictim = hasVictim;
+            m.recallStoodDown = recall;
+            return DcLeftBehindRules::StaleOf(m);
+        };
+        // WD20-ii run 1: combat engine, a victim 83-90 yd off, out of combat.
+        Check(stale(false, true, true, false).attack && !stale(false, true, true, false).recall,
+              "a stale attack (combat engine, victim) is ended");
+        Check(stale(false, false, true, false).attack, "a victim alone is a stale attack");
+        Check(stale(false, true, false, false).attack, "the combat engine alone is a stale attack");
+        // WD20-ii run 4 (ws-47-2-r2): non-combat engine, no target, the camp recall stood down as a runaway.
+        Check(stale(false, false, false, true).recall && !stale(false, false, false, true).attack,
+              "a camp recall stood down is re-armed");
+        Check(stale(false, true, true, true).attack && stale(false, true, true, true).recall,
+              "both at once: both ended in one resume");
+        Check(!stale(true, true, true, true).Any(), "a member in combat keeps its fight and its latch");
+        Check(!stale(false, false, false, false).Any(), "an idle member with nothing stale: nothing to end");
+    }
+
     std::cout << "dc-left-behind-rules: " << passed << " passed, " << failed << " failed\n";
     return failed ? 1 : 0;
 }

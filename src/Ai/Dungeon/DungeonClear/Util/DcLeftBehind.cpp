@@ -6,6 +6,7 @@
 #include "DcLeftBehind.h"
 
 #include "Ai/Dungeon/DungeonClear/Action/DcActionShared.h"
+#include "Ai/Dungeon/DungeonClear/DcPullContext.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcCombatFlag.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
@@ -108,13 +109,17 @@ namespace
         Position camp;
         bool passive = false;
         bool const campHold = DcLeaderSignal::GetLeaderCampHold(member, camp, passive);
+        DcPullContext const& pull = ctx->GetValue<DcPullContext&>(DcKey::PullContext)->Get();
         return Acore::StringFormat(
-            "engine {} target {} victim {} last tried '{}' motion {} sit {} casting {} dc {} party tank {} camp hold "
-            "{} party engaged {}",
+            "engine {} target {} victim {} last tried '{}' motion {} sit {} casting {} dc {} party tank {} ({:.0f}yd, "
+            "followed {}) camp hold {} ({:.0f}yd, recall closest {:.1f}, stood down {}) party engaged {}",
             engine, unitWord(target), unitWord(member->GetVictim()), current ? current->GetLastTried() : "",
             static_cast<uint32>(member->GetMotionMaster()->GetCurrentMovementGeneratorType()), member->IsSitState(),
             member->IsNonMeleeSpellCast(false), ai->HasStrategy("dungeon clear", BOT_STATE_NON_COMBAT),
-            tank ? tank->GetName() : "none", campHold, DcCombatFlag::AnyPartyEngagement(member));
+            tank ? tank->GetName() : "none", tank ? member->GetDistance(tank) : 0.0f,
+            !ctx->GetValue<ObjectGuid>(DcKey::FollowedTank)->Get().IsEmpty(), campHold,
+            campHold ? member->GetDistance(camp) : 0.0f, pull.campHoldClosest, pull.campHoldRunaway,
+            DcCombatFlag::AnyPartyEngagement(member));
     }
 
     // Where the leader's step back ends: `yards` along the generated path towards the member (WD20-ii run 1: a point
@@ -150,14 +155,27 @@ namespace
                         leader->GetPositionZ() + (member->GetPositionZ() - leader->GetPositionZ()) * t);
     }
 
-    // The resume (WD20-ii run 1, every silent stray read): an idle member out of combat whose AI still attacks a
-    // creature nobody fights (combat engine, a victim 83 yd off, an auto shot that never fires) while the party does
-    // not fight. Its DC follow lives in the non-combat engine, so it never walked again. The stale attack is ended the
-    // way the stock `drop target` ends one (attack stopped, target cleared, the non-combat engine), and its follow runs
-    // on its next tick. A member eating or drinking is left alone: it rises and follows by itself.
-    bool StaleAttack(Player* member, PlayerbotAI* ai)
+    // The resume (DcLeftBehindRules::StaleOf): what keeps an idle member's own walk from running. A stale attack is
+    // ended the way the stock `drop target` ends one (attack stopped, target cleared, the non-combat engine); a camp
+    // recall stood down as a runaway is re-armed as a new recall is. Its own walk runs on its next tick. A member
+    // eating or drinking is left alone: it rises and follows by itself.
+    DcLeftBehindRules::Stale StaleOf(Player* member, PlayerbotAI* ai)
     {
-        return !member->IsInCombat() && (ai->GetState() == BOT_STATE_COMBAT || member->GetVictim());
+        DcLeftBehindRules::Member m;
+        m.inCombat = member->IsInCombat();
+        m.combatEngine = ai->GetState() == BOT_STATE_COMBAT;
+        m.hasVictim = member->GetVictim() != nullptr;
+        m.recallStoodDown =
+            ai->GetAiObjectContext()->GetValue<DcPullContext&>(DcKey::PullContext)->Get().campHoldRunaway;
+        return DcLeftBehindRules::StaleOf(m);
+    }
+
+    void RearmCampRecall(PlayerbotAI* ai)
+    {
+        DcPullContext& pull = ai->GetAiObjectContext()->GetValue<DcPullContext&>(DcKey::PullContext)->Get();
+        pull.campHoldRunaway = false;
+        pull.campHoldClosest = 0.0f;
+        pull.campHoldBest = 0.0f;
     }
 
     void EndStaleAttack(Player* member, PlayerbotAI* ai)
@@ -236,6 +254,18 @@ namespace DcLeftBehind
         s.walkBacks = gate.anchor ? DcLeftBehindRules::kMaxWalkBacks : st.walkBacks;
         s.sinceWalkBackMs = st.stepMs ? getMSTimeDiff(st.stepMs, now) : UINT32_MAX;
 
+        // The wait's trace while its idle clock runs (one line per tick of a stretch the bound ends at the latest).
+        if (st.idleSinceMs)
+        {
+            Position const from = gate.anchor ? *gate.anchor : leader->GetPosition();
+            LOG_INFO("playerbots.dungeonclear",
+                     "[DC:{}] left-behind: waiting on {} ({:.0f}yd from the {} at ({:.1f},{:.1f},{:.1f}) / gate "
+                     "{:.0f}, {:.0f}yd from the leader, idle {}s, resumed {}; {})",
+                     leader->GetName(), stray->GetName(), strayDist, gate.anchor ? "camp" : "leader",
+                     from.GetPositionX(), from.GetPositionY(), from.GetPositionZ(), gate.maxSpread,
+                     leader->GetDistance(stray), s.idleMs / IN_MILLISECONDS, st.resumed, StateOf(stray));
+        }
+
         switch (DcLeftBehindRules::Decide(s, anchorEngaged))
         {
             case DcLeftBehindRules::Act::ResumeFollow:
@@ -255,14 +285,17 @@ namespace DcLeftBehind
                             gate.anchor ? member->GetDistance(*gate.anchor) : leader->GetDistance(member);
                         if (dist <= gate.maxSpread)
                             continue;
-                        bool const stale = StaleAttack(member, ai);
+                        DcLeftBehindRules::Stale const stale = StaleOf(member, ai);
                         LOG_INFO("playerbots.dungeonclear",
-                                 "[DC:{}] left-behind: resume {} ({:.0f}yd / gate {:.0f}, idle {}s; {}){}",
+                                 "[DC:{}] left-behind: resume {} ({:.0f}yd / gate {:.0f}, idle {}s; {}){}{}",
                                  leader->GetName(), member->GetName(), dist, gate.maxSpread,
                                  s.idleMs / IN_MILLISECONDS, StateOf(member),
-                                 stale ? " -> stale attack ended" : "");
-                        if (stale)
+                                 stale.attack ? " -> stale attack ended" : "",
+                                 stale.recall ? " -> stood-down camp recall re-armed" : "");
+                        if (stale.attack)
                             EndStaleAttack(member, ai);
+                        if (stale.recall)
+                            RearmCampRecall(ai);
                     }
                 }
                 return Move::None;

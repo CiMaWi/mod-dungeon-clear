@@ -85,6 +85,42 @@ namespace DcLeftBehindRules
         return Act::None;
     }
 
+    // WHAT KEEPS AN IDLE MEMBER'S OWN WALK FROM RUNNING, ended by the resume. Each stale state is a latch that only the
+    // member's own progress would clear, and the member makes none:
+    // - an attack on a creature nobody fights (WD20-ii run 1): its combat engine holds a target out of combat, and DC's
+    //   follow lives in the non-combat engine;
+    // - a camp recall stood down as a runaway (WD20-ii run 4, ws-47-2-r2): a chase carried the member more than
+    //   DC_CAMP_RECALL_RUNAWAY past the closest point of its walk to the camp slot, the latch held it where it stood,
+    //   and the camp hold keeps the tank follow off; it stood 26 yd from the camp (gate 25) until the bound. The latch
+    //   clears only when the member parks or the camp moves.
+    // The resume ends each as the member's own code would on a fresh start: the attack as stock `drop target` does, the
+    // latch as a new recall does (its distances measured again). A member in combat keeps both: its fight is not stale.
+    struct Member
+    {
+        bool inCombat = false;
+        bool combatEngine = false;     // its AI runs the combat engine
+        bool hasVictim = false;        // it still attacks a unit
+        bool recallStoodDown = false;  // its camp recall's runaway latch (DcPullContext::campHoldRunaway)
+    };
+
+    struct Stale
+    {
+        bool attack = false;
+        bool recall = false;
+
+        bool Any() const { return attack || recall; }
+    };
+
+    inline Stale StaleOf(Member const& m)
+    {
+        Stale s;
+        if (m.inCombat)
+            return s;
+        s.attack = m.combatEngine || m.hasVictim;
+        s.recall = m.recallStoodDown;
+        return s;
+    }
+
     // How far the leader walks towards the member: to kGateMarginYd inside the gate, at most kWalkBackStepYd.
     inline float WalkBackYards(float distToTank, float gateSpread)
     {
