@@ -112,6 +112,11 @@ namespace DcRel
     inline constexpr float AtBoss           = 30.0f; // engage the next boss
     inline constexpr float AtObjective      = 30.0f; // arrive at a travel objective (anchor-kind peer)
     inline constexpr float AssistCamp       = 29.0f; // follower: pile into the leader's fight
+    // Hand-in (dungeons WD28): any member, out of combat, walks to an ender within the bound of the driver's point.
+    // Above hold-at-camp (28: in pull mode it holds the party between pulls too; the trigger stands down in the
+    // pull's passive phases), follow-tank (25), rest (26.5) and the leader's trash rungs; below every fight (29+)
+    // and AtBoss/Pull, which the readiness gate holds while a member hands in (DcPartyState::IsBetweenPullsReady).
+    inline constexpr float HandIn           = 28.5f; // any member: hand in a quest at an ender inside
     inline constexpr float HoldAtCamp       = 28.0f; // follower: hold passive at camp mid-pull
     inline constexpr float NeedsRest        = 26.5f; // rest to target HP/mana (tie-broken above RoomTrash)
     inline constexpr float RoomTrash        = 26.0f; // room-aggro boss pre-clear

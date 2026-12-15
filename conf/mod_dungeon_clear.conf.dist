@@ -340,6 +340,22 @@ DungeonClear.PostCombatRezTimeoutSecs = 90
 DungeonClear.WipeRetrySeconds = 30
 
 #
+#    DungeonClear.HandInBoundYards
+#    DungeonClear.HandInWaitSeconds
+#        Quests handed in during a run: a member holding a quest complete whose
+#        ender stands inside the dungeon walks over and hands it in when the
+#        ender is within HandInBoundYards of where the party stands as the run
+#        begins its next boss or objective; an ender farther off is left (the
+#        quest stays held). The party waits for it, at most HandInWaitSeconds
+#        from its first hand-in at that point. Honoured live on `.reload config`.
+#
+#        Default: 40, 30
+#
+
+DungeonClear.HandInBoundYards = 40
+DungeonClear.HandInWaitSeconds = 30
+
+#
 #    DungeonClear.StrandedRecovery
 #        Stranded-member recovery failsafe. The dominant way a run stalls now is
 #        a party member falling THROUGH the world geometry (or wedging where the

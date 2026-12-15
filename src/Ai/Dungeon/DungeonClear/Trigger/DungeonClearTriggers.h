@@ -219,6 +219,16 @@ public:
     bool IsActive() override;
 };
 
+// Any member of a running clear, out of a fight and outside the pull's passive phases (dungeons WD28): it has a quest
+// to hand in at an ender within the bound of the driver's point (DcHandIn::Refresh makes the member's list once per
+// point; the check itself reads it)
+class DungeonClearHandInTrigger : public Trigger
+{
+public:
+    DungeonClearHandInTrigger(PlayerbotAI* botAI) : Trigger(botAI, "dungeon clear hand in", 1) {}
+    bool IsActive() override;
+};
+
 // Fires when the cached long-path corridor crosses a closed
 // `GAMEOBJECT_TYPE_DOOR`. The bot stops advancing and stalls with a
 // specific reason in party chat so the human player can open the door.

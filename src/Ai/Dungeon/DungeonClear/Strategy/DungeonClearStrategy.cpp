@@ -210,6 +210,13 @@ void DungeonClearStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
         "dungeon clear follow tank",
         { NextAction("dungeon clear follow tank", DcRel::FollowTank) }));
 
+    // Any member with a quest complete whose ender stands within the bound of the
+    // driver's point walks over and hands it in (dungeons WD28); the leader's
+    // advance waits for it as it waits for loot, at most HandInWaitSeconds.
+    triggers.push_back(new TriggerNode(
+        "dungeon clear hand in",
+        { NextAction("dungeon clear hand in", DcRel::HandIn) }));
+
     // While the leader is mid-pull, non-leader followers hold passive at the camp
     // instead of trailing the tank into the pull. Relevance above follow-tank (25)
     // so it preempts the trail for the duration of the maneuver; inert otherwise.

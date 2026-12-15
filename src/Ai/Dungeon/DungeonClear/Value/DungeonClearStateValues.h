@@ -18,6 +18,7 @@
 #include "Ai/Dungeon/DungeonClear/DcApproachState.h"
 #include "Ai/Dungeon/DungeonClear/DcPullContext.h"
 #include "Ai/Dungeon/DungeonClear/DcRunState.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcHandInRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPartyWideChain.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTickMemo.h"
@@ -593,6 +594,22 @@ public:
 
 private:
     DcApproachState data;
+};
+
+// A member's quests handed in during a run (dungeons WD28, Util/DcHandIn.h): its plan, and on the run's owner the
+// point the driver stamped. Its own value, not the approach state's: a pull interrupt resets that one mid-walk
+class DungeonClearHandInStateValue : public ManualSetValue<DcHandInRules::State&>
+{
+public:
+    DungeonClearHandInStateValue(PlayerbotAI* botAI)
+        : ManualSetValue<DcHandInRules::State&>(botAI, data, DcKey::HandIn)
+    {
+    }
+
+    void Reset() override { data = DcHandInRules::State{}; }
+
+private:
+    DcHandInRules::State data;
 };
 
 // Within-tick predicate memo (DcTickMemo). Pure performance scratch: it dedups

@@ -177,6 +177,15 @@ inline constexpr DcSettingDef kDcSettings[] =
     // seconds after the last one stands inside (a second wipe there ends the run).
     // See Util/DcWipeRules.h.
     { "WipeRetrySeconds",         DcType::UInt,  30,  0, 600,  false },
+    // Quests handed in during a run (dungeons WD28, Util/DcHandInRules.h): a
+    // member hands in at an ender within this many yards of where the party
+    // stands as the driver begins its next point (40: about a room, the detour a
+    // player takes to an ender beside the way; farther ones stay held), and the
+    // party waits for it at most this many seconds from its first pick there (30:
+    // the walk there and back at run speed with time to spare, below the
+    // stranded-member failsafe's 60s of no progress).
+    { "HandInBoundYards",         DcType::Float, 40,  0, 200,  false },
+    { "HandInWaitSeconds",        DcType::UInt,  30,  0, 600,  false },
 
     // Stranded-member recovery failsafe. The dominant way a run stalls now is a
     // party member falling THROUGH the world geometry (or wedging where the

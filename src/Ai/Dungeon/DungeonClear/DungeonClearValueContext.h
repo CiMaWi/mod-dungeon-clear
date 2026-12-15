@@ -84,6 +84,7 @@ public:
         creators[DcKey::PullSetting] = &DungeonClearValueContext::dungeon_clear_pull_setting;
         creators[DcKey::PullContext] = &DungeonClearValueContext::dungeon_clear_pull_context;
         creators[DcKey::ApproachState] = &DungeonClearValueContext::dungeon_clear_approach_state;
+        creators[DcKey::HandIn] = &DungeonClearValueContext::dungeon_clear_hand_in_state;
         creators[DcKey::TickMemo] = &DungeonClearValueContext::dungeon_clear_tick_memo;
         creators[DcKey::EventProgress] = &DungeonClearValueContext::dungeon_clear_event_progress;
         creators[DcKey::ConditionalEventProgress] = &DungeonClearValueContext::dungeon_clear_conditional_event_progress;
@@ -134,6 +135,7 @@ private:
     static UntypedValue* dungeon_clear_pull_setting(PlayerbotAI* ai) { return new DungeonClearPullSettingValue(ai); }
     static UntypedValue* dungeon_clear_pull_context(PlayerbotAI* ai) { return new DungeonClearPullContextValue(ai); }
     static UntypedValue* dungeon_clear_approach_state(PlayerbotAI* ai) { return new DungeonClearApproachStateValue(ai); }
+    static UntypedValue* dungeon_clear_hand_in_state(PlayerbotAI* ai) { return new DungeonClearHandInStateValue(ai); }
     static UntypedValue* dungeon_clear_tick_memo(PlayerbotAI* ai) { return new DungeonClearTickMemoValue(ai); }
     static UntypedValue* dungeon_clear_event_progress(PlayerbotAI* ai) { return new DungeonEventProgressValue(ai); }
     static UntypedValue* dungeon_clear_conditional_event_progress(PlayerbotAI* ai) { return new DungeonConditionalEventProgressValue(ai); }

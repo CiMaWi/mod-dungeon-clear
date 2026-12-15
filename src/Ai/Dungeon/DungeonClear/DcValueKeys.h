@@ -90,6 +90,7 @@ namespace DcKey
     inline constexpr char const* PullSetting             = "dungeon clear pull setting";
     inline constexpr char const* PullContext             = "dungeon clear pull context";
     inline constexpr char const* ApproachState           = "dungeon clear approach state";
+    inline constexpr char const* HandIn                  = "dungeon clear hand in state";
     inline constexpr char const* TickMemo                = "dungeon clear tick memo";
     inline constexpr char const* EventProgress           = "dungeon clear event progress";
     inline constexpr char const* ConditionalEventProgress = "dungeon clear conditional event progress";

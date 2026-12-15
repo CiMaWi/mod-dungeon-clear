@@ -60,6 +60,7 @@
 #include "Ai/Dungeon/DungeonClear/DcPullContext.h"
 #include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcCombatFlag.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcHandIn.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
@@ -398,6 +399,10 @@ bool DcPartyState::IsBetweenPullsReady(Player* bot, AiObjectContext* context, bo
     // elected rezzer works. See DcRezRecovery.
     if (DcRezRecovery::IsPending(bot))
         return false;
+    // A member handing in a quest at an ender inside (dungeons WD28): no pull
+    // until it is back or its wait ran out.
+    if (IsAnyPartyMemberHandingIn(bot))
+        return false;
     if (DcSmartRest::Enabled(bot))
     {
         // Update the latch BEFORE the loot early-out, so it stays live (and
@@ -545,6 +550,22 @@ bool DcPartyState::IsAnyPartyMemberLooting(Player* bot)
     }
     return false;
 }
+bool DcPartyState::IsAnyPartyMemberHandingIn(Player* bot)
+{
+    if (!bot)
+        return false;
+    Group* group = bot->GetGroup();
+    if (!group)
+        return DcHandIn::Waiting(bot);
+    for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+    {
+        Player* member = ref->GetSource();
+        if (member && member->IsAlive() && member->GetMapId() == bot->GetMapId() && DcHandIn::Waiting(member))
+            return true;
+    }
+    return false;
+}
+
 std::string DcPartyState::DescribePartyNotReady(Player* bot,
                                                     float minHpPct, float minMpPct,
                                                     float maxSpread,

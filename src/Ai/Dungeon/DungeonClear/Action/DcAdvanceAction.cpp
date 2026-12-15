@@ -48,6 +48,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
 #include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcDoorPolicy.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcHandIn.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPathWorker.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSocialQuarantine.h"
@@ -760,6 +761,20 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::TryLootYield(AdvanceS
         lootYieldStart = 0;  // not looting -> reset the commit timer
     }
     return Step::Continue;
+}
+
+// Hand-in wait (dungeons WD28): a member walking to an ender inside holds the
+// tank as loot does. The wait bounds itself: a member stops counting as handing
+// in when its window (DungeonClear.HandInWaitSeconds from its first pick at this
+// point) runs out, so the tank needs no timer of its own.
+DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::TryHandInWait(AdvanceState const& /*st*/)
+{
+    if (!DcPartyState::IsAnyPartyMemberHandingIn(bot))
+        return Step::Continue;
+    LOG_DEBUG("playerbots.dungeonclear", "[DC:{}] advance yielding: a member is handing in a quest",
+              bot->GetName());
+    DcMovement::StopBot(bot, DcMovement::Stop::Hold);
+    return Step::ReturnFalse;
 }
 
 // Between-pulls rest: yield so food/drink can run and stragglers catch up.
@@ -2304,6 +2319,8 @@ bool DungeonClearAdvanceAction::Execute(Event /*event*/)
     // cutoffs clear the corpse and reopen the pull.
     if (Step s = TryLootYield(st); s != Step::Continue)
         return s == Step::ReturnTrue;
+    if (Step s = TryHandInWait(st); s != Step::Continue)
+        return s == Step::ReturnTrue;
     if (Step s = TryEngageHold(st); s != Step::Continue)
         return s == Step::ReturnTrue;
     if (Step s = TryEngageWalkYield(st); s != Step::Continue)
@@ -2321,6 +2338,9 @@ bool DungeonClearAdvanceAction::Execute(Event /*event*/)
     {
         appr.OnBossChange(next->entry);
         context->GetValue<ObjectGuid>(DcKey::EngageTrashTarget)->Set(ObjectGuid::Empty);
+        // The driver begins its next point: members hand in what ends at an
+        // ender within the bound of where the party stands now (dungeons WD28).
+        DcHandIn::BeginPoint(bot, context);
         // The stall reason (if any) was about the boss we just left — drop it so
         // the panel can't keep reporting "Can't reach <old boss>" now that we're
         // committed to a new target. NextDungeonBossValue also clears it on the

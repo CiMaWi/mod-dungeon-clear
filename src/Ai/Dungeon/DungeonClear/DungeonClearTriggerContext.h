@@ -33,6 +33,7 @@ public:
         creators["dungeon clear recover stranded"] = &DungeonClearTriggerContext::recover_stranded;
         creators["dungeon clear stalled"] = &DungeonClearTriggerContext::stalled;
         creators["dungeon clear follow tank"] = &DungeonClearTriggerContext::follow_tank;
+        creators["dungeon clear hand in"] = &DungeonClearTriggerContext::hand_in;
         creators["dungeon clear door blocked"] = &DungeonClearTriggerContext::door_blocked;
         creators["dungeon clear door reopened"] = &DungeonClearTriggerContext::door_reopened;
         creators["dungeon clear drain"] = &DungeonClearTriggerContext::drain;
@@ -97,6 +98,7 @@ private:
     static Trigger* recover_stranded(PlayerbotAI* ai) { return new DungeonClearRecoverStrandedTrigger(ai); }
     static Trigger* stalled(PlayerbotAI* ai) { return new DungeonClearStalledTrigger(ai); }
     static Trigger* follow_tank(PlayerbotAI* ai) { return new DungeonClearFollowTankTrigger(ai); }
+    static Trigger* hand_in(PlayerbotAI* ai) { return new DungeonClearHandInTrigger(ai); }
     static Trigger* door_blocked(PlayerbotAI* ai) { return new DungeonClearDoorBlockedTrigger(ai); }
     static Trigger* door_reopened(PlayerbotAI* ai) { return new DungeonClearDoorReopenedTrigger(ai); }
     static Trigger* drain(PlayerbotAI* ai) { return new DungeonClearDrainTrigger(ai); }
