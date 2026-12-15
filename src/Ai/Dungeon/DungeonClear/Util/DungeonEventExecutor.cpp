@@ -1516,6 +1516,7 @@ EventDriveOutcome DungeonEventExecutor::Advance(DungeonEvent const& ev, DungeonE
 
     if (result == StepResult::Done)
     {
+        DcEventStallRules::OnDone(prog.retry, prog.stepIndex);
         ++prog.stepIndex;
         prog.attempts = 0;
         prog.stepStartMs = nowMs;
@@ -1530,12 +1531,23 @@ EventDriveOutcome DungeonEventExecutor::Advance(DungeonEvent const& ev, DungeonE
                                                    : EventDriveOutcome::Running;
     }
 
-    if (result == StepResult::Blocked)
-        return EventDriveOutcome::Stalled;
-
-    // Failed (or timed out): required events stall for the human; optional ones
-    // skip the rest of the event and let the clear advance.
-    return ev.required ? EventDriveOutcome::Stalled : EventDriveOutcome::Skipped;
+    // Failed, Blocked or timed out (dungeons WD18): the same step once more with
+    // fresh clocks, then the event ends. Nothing stalls for a human: in a party of
+    // bots nobody answers, and a stalled event used to be re-run for hours.
+    switch (DcEventStallRules::OnFailed(prog.retry, prog.stepIndex, ev.required))
+    {
+        case DcEventStallRules::Next::Retry:
+            prog.attempts = 0;
+            prog.stepStartMs = nowMs;
+            prog.progressMs = nowMs;
+            prog.escortProgressMs = 0;
+            prog.escortCombatWedgeMs = 0;
+            return EventDriveOutcome::Running;
+        case DcEventStallRules::Next::Skip:
+            return EventDriveOutcome::Dropped;
+        default:
+            return EventDriveOutcome::Failed;
+    }
 }
 
 EventDriveOutcome DungeonEventExecutor::Drive(Player* bot, AiObjectContext* context,
@@ -1707,7 +1719,17 @@ EventDriveOutcome DungeonEventExecutor::Drive(Player* bot, AiObjectContext* cont
         }
     }
 
-    return Advance(ev, prog, result, now, defaultTimeoutMs);
+    int32 const retriedBefore = prog.retry.step;
+    uint32 const failedStep = prog.stepIndex;
+    EventDriveOutcome const outcome = Advance(ev, prog, result, now, defaultTimeoutMs);
+    if (bot && retriedBefore < 0 && prog.retry.step >= 0)
+        LOG_INFO("playerbots.dungeonclear", "[DC:{}] event '{}' step {} failed (result {}) — retrying it once",
+                 bot->GetName(), ev.name, failedStep, static_cast<uint32>(result));
+    else if (bot && (outcome == EventDriveOutcome::Failed || outcome == EventDriveOutcome::Dropped))
+        LOG_INFO("playerbots.dungeonclear", "[DC:{}] event '{}' step {} failed again (result {}) — {}",
+                 bot->GetName(), ev.name, failedStep, static_cast<uint32>(result),
+                 outcome == EventDriveOutcome::Failed ? "the run ends failed" : "the clear moves on without it");
+    return outcome;
 }
 
 DungeonEvent const* DungeonEventExecutor::FindDueConditionalEvent(Player* bot,

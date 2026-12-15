@@ -43,6 +43,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRegroupDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRaidMuster.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcHandIn.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunStop.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcBreathProvision.h"
@@ -1165,6 +1166,24 @@ bool DungeonClearFollowTankTrigger::IsActive()
     // action clears that GUID once it tears the follow down, so this stops
     // firing immediately after.
     return !AI_VALUE(ObjectGuid, DcKey::FollowedTank).IsEmpty();
+}
+
+bool DungeonClearHandInTrigger::IsActive()
+{
+    // A fight wins (MayDrive, as follow-tank); no walk off while the pull runs its passive phases.
+    if (!bot || bot->isDead() || !MayDrive(bot, context))
+        return false;
+    Player* owner = AI_VALUE(Player*, DcKey::PartyTank);
+    if (!owner)
+        return false;
+    Position camp;
+    bool passive = false;
+    if (DcLeaderSignal::GetLeaderCampHold(bot, camp, passive) && passive)
+        return false;
+    DcHandInRules::Plan& plan = DcHandIn::Refresh(bot, context, owner);
+    if (plan.list.empty())
+        return false;
+    return DcHandInRules::Next(plan, DcHandIn::BoundYards(bot), getMSTime(), DcHandIn::WaitMs(bot)) != 0;
 }
 
 namespace

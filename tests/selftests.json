@@ -22,11 +22,74 @@
             "success": "dc-wipe-rules: \\d+ passed, 0 failed"
         },
         {
+            "file": "dc-event-stall-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-event-stall-rules: \\d+ passed, 0 failed"
+        },
+        {
+            "file": "dc-event-advance-selftest.cpp",
+            "includes": [
+                "src",
+                "{core}/src/common",
+                "{core}/src/common/Utilities",
+                "{core}/src/server/shared",
+                "{core}/src/server/shared/DataStores",
+                "{core}/deps/g3dlite/include"
+            ],
+            "extract": [
+                {
+                    "from": "src/Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.cpp",
+                    "start": "EventDriveOutcome DungeonEventExecutor::Advance(",
+                    "end": "EventDriveOutcome DungeonEventExecutor::Drive(",
+                    "prefix": "#include \"Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h\"\nnamespace\n{\n    constexpr uint32 DC_EVENT_NO_PROGRESS_FACTOR = 3;\n}\n",
+                    "as": "advance.cpp"
+                }
+            ],
+            "success": "dc-event-advance: \\d+ passed, 0 failed"
+        },
+        {
             "file": "dc-stop-rules-selftest.cpp",
             "includes": [
                 "src"
             ],
             "success": "dc-stop-rules: \\d+ passed, 0 failed"
+        },
+        {
+            "file": "dc-section-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-section-rules: \\d+ passed, 0 failed"
+        },
+        {
+            "file": "dc-section-start-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-section-start-rules: \\d+ passed, 0 failed"
+        },
+        {
+            "file": "dc-handin-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-handin-rules: \\d+ passed, 0 failed"
+        },
+        {
+            "file": "dc-room-clear-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-room-clear-rules: \\d+ passed, 0 failed"
+        },
+        {
+            "file": "dc-stranded-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-stranded-rules: \\d+ passed, 0 failed"
         }
     ]
 }

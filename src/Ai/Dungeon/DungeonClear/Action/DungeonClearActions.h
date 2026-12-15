@@ -322,6 +322,7 @@ private:
     Step TryEngageHold(AdvanceState const& st);
     Step TryEngageWalkYield(AdvanceState const& st);
     Step TryLootYield(AdvanceState const& st);
+    Step TryHandInWait(AdvanceState const& st);
     Step TryBetweenPullsRest(AdvanceState const& st);
     Step TryBossNotPresentStall(AdvanceState const& st);
 
@@ -488,6 +489,17 @@ public:
         : DcMovementAction(botAI, "dungeon clear rez party")
     {
     }
+    bool Execute(Event event) override;
+};
+
+// ALL bots of a run, non-combat (dungeons WD28, Util/DcHandInRules.h): a member that holds a quest complete whose
+// ender stands within the bound of the point the driver began walks to it and hands it in by the giver visit's own
+// turn-in (mod-playerbots' NewRpgBaseAction::HandInAt: room, reward rule, rows), one `DungeonRun handin` row per
+// quest. Gives a quest up when its ender is gone or refuses, or the wait ran out; no retry.
+class DungeonClearHandInAction : public DcMovementAction
+{
+public:
+    DungeonClearHandInAction(PlayerbotAI* botAI) : DcMovementAction(botAI, "dungeon clear hand in") {}
     bool Execute(Event event) override;
 };
 

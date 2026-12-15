@@ -24,6 +24,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRunProgress.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcSectionRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcThrottle.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
 
@@ -167,6 +168,11 @@ struct DcRunState
     // (DisableDungeonClear) when it ends the run.
     DcRunRowRules::Fight fight;
 
+    // The `section` row's watch (dungeons WD29): armed on the map's thread by a boss credit (WriteBossRow, the
+    // section that credit ended), written and cleared by DcRunStop::NoteFights on the world tick at the party's next
+    // fight start. Moves with the run to another tank; a server stop between the kill and the next pull loses it.
+    DcSectionRules::Watch section;
+
     // === Smart Rest hysteresis latch (leader-owned, read cross-bot) ================
     // Maintained by DcSmartRest::UpdateLatch from the leader's between-pulls gate;
     // followers read it through the party tank (DcSmartRest::IsLatched). Combat does
@@ -250,6 +256,11 @@ struct DcRunState
     // for. See Util/DcCombatPurge.h.
     DcRunProgress::Mark progress;
     DcRunProgress::Mark purgeProgress;
+    // The stranded wait's own clock (DcStrandedDecision::NextStrandedSince): getMSTime() of the first tick of this
+    // stretch with a member stranded outside the anchor's fight, 0 = none; and why `progress` last re-armed in it
+    // (DcStrandedDecision::Rearm), for the recovery's line.
+    uint32 strandedSinceMs = 0;
+    uint8 strandedRearm = 0;
 
     // === final-loot hold (leader-owned) ===========================================
     // getMSTime() the all-cleared trigger first held the run end for pending boss

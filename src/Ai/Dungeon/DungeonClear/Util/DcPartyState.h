@@ -197,6 +197,13 @@ public:
     // looting; the caller bounds the wait with a commit-timeout.
     static bool IsAnyPartyMemberLooting(Player* bot);
 
+    // Dungeons WD28: whether any living bot member on the bot's map, the bot
+    // itself included, is handing in a quest at an ender inside (DcHandIn::
+    // Waiting: a quest picked and its window open, so the wait ends at
+    // DungeonClear.HandInWaitSeconds by itself). The advance holds for it as for
+    // loot, and IsBetweenPullsReady is false while it lasts. Empty lists: false.
+    static bool IsAnyPartyMemberHandingIn(Player* bot);
+
     // Builds a short, human-readable account of who the tank is waiting on to
     // become pull-ready, using the SAME thresholds IsPartyReady is called with
     // (so the description always matches the gate that actually holds the

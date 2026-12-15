@@ -32,6 +32,7 @@ public:
         creators["dungeon clear follow tank"] = &DungeonClearActionContext::follow_tank;
         creators["dungeon clear disable on death"] = &DungeonClearActionContext::disable_on_death;
         creators["dungeon clear rez party"] = &DungeonClearActionContext::rez_party;
+        creators["dungeon clear hand in"] = &DungeonClearActionContext::hand_in;
         creators["dungeon clear disable on cleared"] = &DungeonClearActionContext::disable_on_cleared;
         creators["dungeon clear leave instance"] = &DungeonClearActionContext::leave_instance;
         creators["dungeon clear wipe recovery"] = &DungeonClearActionContext::wipe_recovery;
@@ -113,6 +114,7 @@ private:
     static Action* follow_tank(PlayerbotAI* ai) { return new DungeonClearFollowTankAction(ai); }
     static Action* disable_on_death(PlayerbotAI* ai) { return new DungeonClearDisableOnDeathAction(ai); }
     static Action* rez_party(PlayerbotAI* ai) { return new DungeonClearRezPartyAction(ai); }
+    static Action* hand_in(PlayerbotAI* ai) { return new DungeonClearHandInAction(ai); }
     static Action* disable_on_cleared(PlayerbotAI* ai) { return new DungeonClearDisableOnClearedAction(ai); }
     static Action* leave_instance(PlayerbotAI* ai) { return new DungeonClearLeaveInstanceAction(ai); }
     static Action* wipe_recovery(PlayerbotAI* ai) { return new DungeonClearWipeRecoveryAction(ai); }

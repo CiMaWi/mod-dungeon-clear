@@ -339,10 +339,11 @@ struct DcPullContext
     // Room trash with no CLEAN lane (every bearing's walk, tag spot or drag
     // crosses another pack's clearance or the boss's). Pulled last: the room is
     // cleared outside-in, and each kill can open a lane, so the list is dropped
-    // whenever the live room-trash count falls below `laneRefusedLive`. When
+    // whenever the room's kill count (DungeonClearRoomTrashValue::Kills) moves
+    // from `laneRefusedKills`. When
     // everything left is refused the nearest is pulled on its best lane anyway.
     std::vector<ObjectGuid> laneRefused;
-    uint32      laneRefusedLive = 0;             // live room trash when the list
+    uint32      laneRefusedKills = 0;            // room kills when the list
                                                  // was last written
 
     // --- CC-assist gate ---------------------------------------------------

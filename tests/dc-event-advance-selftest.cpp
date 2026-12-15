@@ -1,0 +1,176 @@
+/*
+ * Copyright (C) 2016+ AzerothCore <www.azerothcore.org>, released under GNU AGPL v3 license, you may redistribute it
+ * and/or modify it under version 3 of the License, or (at your option), any later version.
+ */
+
+// Standalone check of DungeonEventExecutor::Advance, the executor's side of the rule for a failing event step
+// (dungeons WD18): its text is cut from src/Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.cpp by the manifest's
+// `extract` and compiled in, so this runs the shipped function. A step that times out, reports Failed or Blocked, or
+// trips the no-progress backstop is run once more with fresh clocks, then a required event returns Failed and an
+// optional one Dropped; the retried step done releases the retry; no step gets a third attempt; the escort step
+// keeps its own watchdog. Run by the hub's `node tools/selftests.js --repo <mod-dungeon-clear>` (from the repo root).
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+
+#include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
+
+namespace
+{
+int passed = 0;
+int failed = 0;
+
+void Check(bool ok, std::string const& what)
+{
+    if (ok)
+        ++passed;
+    else
+    {
+        ++failed;
+        std::cout << "FAIL: " << what << "\n";
+    }
+}
+
+DungeonEvent Event(bool required, uint32 stepTimeoutMs, size_t steps = 1,
+                   EventStepKind kind = EventStepKind::WaitForSpawn)
+{
+    DungeonEvent ev;
+    ev.id = 1;
+    ev.required = required;
+    for (size_t i = 0; i < steps; ++i)
+    {
+        EventStep s;
+        s.kind = kind;
+        s.timeoutMs = stepTimeoutMs;
+        ev.steps.push_back(s);
+    }
+    return ev;
+}
+
+DungeonEventProgress Started(uint32 now)
+{
+    DungeonEventProgress p;
+    p.BeginEvent(1, now);
+    return p;
+}
+
+using Out = EventDriveOutcome;
+using R = StepResult;
+}  // namespace
+
+int main()
+{
+    // The prefix of the extract declares the backstop factor; it has to be the shipped one.
+    {
+        std::ifstream f("src/Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.cpp");
+        std::stringstream ss;
+        ss << f.rdbuf();
+        Check(ss.str().find("constexpr uint32 DC_EVENT_NO_PROGRESS_FACTOR = 3;") != std::string::npos,
+              "the shipped no-progress factor is 3, as the extract's prefix says");
+    }
+
+    // A required step that runs past its timeout: retried once with fresh clocks, then the event fails.
+    {
+        DungeonEvent ev = Event(true, 5000);
+        DungeonEventProgress p = Started(1000);
+        Check(DungeonEventExecutor::Advance(ev, p, R::Running, 3000, 30000) == Out::Running, "before the timeout");
+        Check(DungeonEventExecutor::Advance(ev, p, R::Running, 7000, 30000) == Out::Running, "timeout: retried");
+        Check(p.stepIndex == 0 && p.stepStartMs == 7000 && p.progressMs == 7000 && p.retry.step == 0,
+              "the retry is the same step, its clocks re-stamped");
+        Check(DungeonEventExecutor::Advance(ev, p, R::Running, 11000, 30000) == Out::Running,
+              "the retry gets a whole timeout");
+        Check(DungeonEventExecutor::Advance(ev, p, R::Running, 12000, 30000) == Out::Failed,
+              "the retry times out: a required event fails");
+        Check(p.retry.step == -1, "the give-up releases the retry");
+    }
+
+    // The same for an optional event: Dropped, never Stalled or Skipped.
+    {
+        DungeonEvent ev = Event(false, 5000);
+        DungeonEventProgress p = Started(0);
+        Check(DungeonEventExecutor::Advance(ev, p, R::Running, 5000, 30000) == Out::Running, "optional: retried");
+        Check(DungeonEventExecutor::Advance(ev, p, R::Running, 10000, 30000) == Out::Dropped,
+              "optional: the retry times out, the event is dropped");
+    }
+
+    // The default timeout applies to a step without its own.
+    {
+        DungeonEvent ev = Event(true, 0);
+        DungeonEventProgress p = Started(0);
+        Check(DungeonEventExecutor::Advance(ev, p, R::Running, 2000, 3000) == Out::Running, "default: before");
+        Check(DungeonEventExecutor::Advance(ev, p, R::Running, 3000, 3000) == Out::Running && p.retry.step == 0,
+              "default: retried at 3000");
+        Check(DungeonEventExecutor::Advance(ev, p, R::Running, 6000, 3000) == Out::Failed, "default: failed");
+    }
+
+    // Blocked and Failed results end at once on the second report, required or optional.
+    {
+        DungeonEvent req = Event(true, 5000, 1, EventStepKind::Custom);
+        DungeonEventProgress p = Started(0);
+        Check(DungeonEventExecutor::Advance(req, p, R::Blocked, 0, 30000) == Out::Running, "blocked: retried");
+        Check(DungeonEventExecutor::Advance(req, p, R::Blocked, 100, 30000) == Out::Failed, "blocked twice: failed");
+
+        DungeonEvent opt = Event(false, 5000, 1, EventStepKind::Custom);
+        DungeonEventProgress q = Started(0);
+        Check(DungeonEventExecutor::Advance(opt, q, R::Failed, 0, 30000) == Out::Running, "failed: retried");
+        Check(DungeonEventExecutor::Advance(opt, q, R::Failed, 100, 30000) == Out::Dropped,
+              "optional failed twice: dropped");
+    }
+
+    // The retried step done is progress: the retry is released and a later step gets its own.
+    {
+        DungeonEvent ev = Event(true, 5000, 2);
+        DungeonEventProgress p = Started(0);
+        DungeonEventExecutor::Advance(ev, p, R::Running, 5000, 30000);
+        Check(DungeonEventExecutor::Advance(ev, p, R::Done, 6000, 30000) == Out::Running && p.stepIndex == 1 &&
+                  p.retry.step == -1,
+              "the retried step done: on to step 1, the retry released");
+        Check(DungeonEventExecutor::Advance(ev, p, R::Running, 11000, 30000) == Out::Running && p.retry.step == 1,
+              "step 1 times out: its own retry");
+        Check(DungeonEventExecutor::Advance(ev, p, R::Done, 12000, 30000) == Out::Completed,
+              "step 1 done on its retry: the event completes");
+    }
+
+    // A step whose own clock keeps being re-stamped (a rewind that forges stepStartMs) never reaches its timeout; the
+    // no-progress backstop catches it: one retry, then the event fails, with the replayed step 0 keeping the retry.
+    {
+        DungeonEvent ev = Event(true, 30000, 2, EventStepKind::MoveTo);
+        DungeonEventProgress p = Started(0);
+        DungeonEventExecutor::Advance(ev, p, R::Done, 0, 30000);
+        int fails = 0;
+        int retries = 0;
+        uint32 now = 0;
+        for (int i = 0; i < 400 && fails == 0; ++i)
+        {
+            now += 2000;
+            int32 const before = p.retry.step;
+            p.stepStartMs = now;
+            Out const out = DungeonEventExecutor::Advance(ev, p, R::Running, now, 30000);
+            if (out == Out::Failed)
+                ++fails;
+            else if (before < 0 && p.retry.step >= 0)
+            {
+                ++retries;
+                p.stepIndex = 0;  // a replay of step 0, as after a rewind
+                DungeonEventExecutor::Advance(ev, p, R::Done, now, 30000);
+                Check(p.stepIndex == 1 && p.retry.step == 1, "the replayed step 0 keeps the retry of step 1");
+            }
+            Check(out != Out::Stalled, "the backstop never stalls");
+        }
+        Check(retries == 1 && fails == 1, "the backstop: one retry, then failed");
+        Check(now <= 2u * 90000u + 4000u, "the backstop ends within two of its spans");
+    }
+
+    // The escort step owns its liveness: never retried or failed by Advance's clocks.
+    {
+        DungeonEvent ev = Event(true, 0, 1, EventStepKind::EscortCreature);
+        DungeonEventProgress p = Started(0);
+        Check(DungeonEventExecutor::Advance(ev, p, R::Running, 10u * 60u * 1000u, 30000) == Out::Running &&
+                  p.retry.step == -1,
+              "escort: no retry far past any timeout");
+    }
+
+    std::cout << "dc-event-advance: " << passed << " passed, " << failed << " failed\n";
+    return failed ? 1 : 0;
+}

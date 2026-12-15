@@ -372,6 +372,7 @@ bool DcOnAction::Execute(Event event)
             if (!memberAI || !DcRun::Of(memberAI).enabled)
                 continue;
             DcRun::Of(context).runWing = DcRun::Of(memberAI).runWing;
+            DcRun::Of(context).section = DcRun::Of(memberAI).section;  // a credit's `section` row still to write
             if (DcRun::Of(memberAI).startMs)
                 movedStartMs = DcRun::Of(memberAI).startMs;
             movedDrain = movedDrain || DcRun::Of(memberAI).drain;

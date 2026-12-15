@@ -332,8 +332,14 @@ void DcRunStop::NoteFights()
             inCombat = true;
 
         DcRunRowRules::FightRow row;
+        bool const wasFighting = run.fight.sinceMs != 0;
         if (DcRunRowRules::ObserveFight(run.fight, now, inCombat, victimEntry, victimBoss, row))
             EventLog::DungeonRun(owner, runMap, row.word, row.entry, row.seconds);
+
+        // The `section` row (dungeons WD29): the first fight to start after a boss credit ended a section (the
+        // next section's first pull; the boss's own fight, still running at the credit, starts nothing).
+        if (uint32 const passed = DcSectionRules::OnLook(run.section, !wasFighting && run.fight.sinceMs != 0))
+            EventLog::DungeonRun(owner, runMap, "section", passed);
     }
 }
 

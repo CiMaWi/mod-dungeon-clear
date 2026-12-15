@@ -14,6 +14,7 @@
 // DcActionShared.cpp; each family .cpp does `using namespace DcActionShared;`
 // so the call sites read exactly as they did before the split.
 
+#include <list>
 #include <optional>
 #include <string>
 
@@ -27,6 +28,7 @@ class Unit;
 class AiObjectContext;
 class DcApproachState;
 struct DungeonBossInfo;
+struct DungeonEncounter;
 
 namespace DcActionShared
 {
@@ -187,7 +189,12 @@ namespace DcActionShared
     // The DungeonRun `boss` row of the run in `map` (dungeons WD1b), after the instance credited an encounter that
     // changed its completed mask: written on the run owner, index = the bosses of the run down, value = the run's
     // roster size. No run in the map, no row. Called on the map's thread (the core's encounter hook).
-    void WriteBossRow(Map* map, uint32 completedMask);
+    // The credit also arms the run's `section` row (dungeons WD29): `encounters` is the map's encounter list the
+    // credit read, `creditedBits` the kill bits of its entries the credit matched; the section of the run's roster
+    // they end is written by DcRunStop::NoteFights at the party's next fight start (none after the last section),
+    // a section still pending at the next section boss's credit by this call.
+    void WriteBossRow(Map* map, uint32 completedMask, std::list<DungeonEncounter const*> const* encounters,
+                      uint32 creditedBits);
 
     // The run's place for its wipe rows (dungeons WD3b): the bosses of the run's roster down in `map`'s instance,
     // counted as the boss row counts them. 0 before the first kill.

@@ -12,6 +12,7 @@
 #include "Player.h"
 #include "Ai/Dungeon/DungeonClear/Data/BossSpawnIndex.h"
 #include "Ai/Dungeon/DungeonClear/Data/DcFactionEntrySwapRegistry.h"
+#include "Ai/Dungeon/DungeonClear/Data/DcFactionObjectiveRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonWingRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Overrides/BossRosterRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
@@ -56,44 +57,23 @@ namespace
     // team the entry is reclassified from a kill BOSS to a travel OBJECTIVE — the
     // party still clears its way to the spot (identical route + trash handling),
     // but on arrival it latches and advances instead of trying (forever) to
-    // engage. The hostile team keeps the normal combat boss, unchanged.
-    //
-    //   Uldaman (70) — The Lost Dwarves (credit Baelog 6906, faction 122):
-    //   friendly to Alliance, hostile to Horde. Alliance walks up and moves on;
-    //   Horde fights them. (Faction 122: ourMask/friendMask Alliance, enemyMask
-    //   Horde — verified in factiontemplate_dbc.)
-    struct FactionObjectiveRule
-    {
-        uint32 mapId;
-        uint32 entry;
-        TeamId friendlyTeam;  // team that treats the boss as a flyby objective
-    };
-
-    constexpr FactionObjectiveRule kFactionObjectives[] =
-    {
-        { 70, 6906, TEAM_ALLIANCE },  // Uldaman — The Lost Dwarves
-    };
-
+    // engage. The hostile team keeps the normal combat boss, unchanged. The rules
+    // are in DcFactionObjectiveRegistry.h.
     std::vector<DungeonBossInfo> ApplyFactionObjectives(Player* bot, uint32 mapId,
                                                         std::vector<DungeonBossInfo> bosses)
     {
         TeamId const team = bot->GetTeamId();
-        for (FactionObjectiveRule const& rule : kFactionObjectives)
+        for (DungeonBossInfo& info : bosses)
         {
-            if (rule.mapId != mapId || rule.friendlyTeam != team)
+            if (info.kind != DungeonAnchorKind::Boss || !DcFactionObjective::FriendlyTo(mapId, info.entry, team))
                 continue;
-            for (DungeonBossInfo& info : bosses)
-            {
-                if (info.entry != rule.entry || info.kind != DungeonAnchorKind::Boss)
-                    continue;
-                // Reach-then-continue: no engage, no kill-bit; the objective
-                // latches into "cleared anchors" on arrival (DcObjectiveArriveAction).
-                info.kind = DungeonAnchorKind::Objective;
-                LOG_DEBUG("playerbots.dungeonclear",
-                          "[dungeon-clear] map {} boss {} '{}' is friendly to this "
-                          "team — treating as a clear-to travel objective (no engage)",
-                          mapId, info.entry, info.name);
-            }
+            // Reach-then-continue: no engage, no kill-bit; the objective
+            // latches into "cleared anchors" on arrival (DcObjectiveArriveAction).
+            info.kind = DungeonAnchorKind::Objective;
+            LOG_DEBUG("playerbots.dungeonclear",
+                      "[dungeon-clear] map {} boss {} '{}' is friendly to this "
+                      "team — treating as a clear-to travel objective (no engage)",
+                      mapId, info.entry, info.name);
         }
         return bosses;
     }

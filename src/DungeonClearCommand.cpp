@@ -58,6 +58,12 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
+#include "Ai/Dungeon/DungeonClear/Data/CreatureSpawnEntry.h"
+#include "Ai/Dungeon/DungeonClear/Data/DungeonEventRegistry.h"
+#include "Ai/Dungeon/DungeonClear/Data/DungeonWingRegistry.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcSectionRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcSectionStart.h"
+#include "DungeonCatalog.h"
 
 using namespace Acore::ChatCommands;
 
@@ -377,6 +383,8 @@ public:
             { "spectate", HandleSpectate, SEC_PLAYER, Console::No },
             { "start",  HandleStart,  SEC_GAMEMASTER, Console::Yes },
             { "cleared", HandleCleared, SEC_GAMEMASTER, Console::Yes },
+            { "section", HandleSection, SEC_GAMEMASTER, Console::Yes },
+            { "sections", HandleSections, SEC_GAMEMASTER, Console::Yes },
             { "test",   dcTestTable },
             { "lab",    dcLabTable },
             { "dungeonqueuefill", dcQueueFillTable },
@@ -466,6 +474,192 @@ public:
         }
         return reply("ok, " + std::to_string(marked) + " roster entries marked cleared, owner=" + owner->GetName() +
                      " map=" + std::to_string(owner->GetMapId()));
+    }
+
+    // `.dc section <bot> <k> [wing]` (console or GM, test only, dungeons WD30): starts the bot's party of bots at
+    // section k of its instance (as `dc sections` numbers them; wing: an isolated wing's token), with sections 1..k-1
+    // left as a party that cleared them would leave them, then the run (Util/DcSectionStart.h). Every member must
+    // stand in the instance and no run may be going. One reply line, `DCSECTIONSTART <bot>: ok, section k/n: b
+    // bosses credited, m steps completed, c creatures removed; doors=D events=<ids> map=M instance=I` or `...
+    // refused: why`; the party starts after the settle (DcSectionStartRules.h), DungeonClear.log names it.
+    static bool HandleSection(ChatHandler* handler, std::string botName, uint32 section, Optional<std::string> wing)
+    {
+        auto reply = [handler, &botName](std::string const& text)
+        {
+            handler->SendSysMessage("DCSECTIONSTART " + botName + ": " + text);
+            return true;
+        };
+        if (!DcModule::IsEnabled())
+            return reply("refused: DungeonClear.Enable is off");
+        Player* const bot = ObjectAccessor::FindPlayerByName(botName, false);
+        if (!bot || !bot->IsInWorld())
+            return reply("refused: not online");
+        if (!GET_PLAYERBOT_AI(bot) || DcPlayerbotCompat::IsSelfBot(bot))
+            return reply("refused: not a bot");
+        if (!bot->GetGroup() || !DcActionShared::IsAllBotParty(bot))
+            return reply("refused: not in a party of bots alone");
+        return reply(DcSectionStart::Begin(bot, section, wing ? *wing : ""));
+    }
+
+    // `.dc sections <map|all> [wing]` (console or GM, dungeons WD29): a run's sections (Util/DcSectionRules.h),
+    // so a reader can check the partition and WD31 can generate one party per section. The roster is the bot-less
+    // one at normal difficulty: the roster patches and an isolated wing's filter apply; the per-team faction rules,
+    // the pooled bosses' live anchoring and the navmesh snap need a bot or an instance and are left out. `all` lists
+    // every offered catalogue row; a map with isolated wings and no wing given lists each wing. The creatures are
+    // the map's normal-difficulty spawns; on an isolated wing they are all assigned among that wing's sections.
+    // Lines (machine-readable; a list is `-` when empty):
+    //   DCSECTION <map> <wing|-> <k>/<n> boss=<entry>[+<entry>..] row=boss|none start=x,y,z anchors=<entries>
+    //     bosses=<entries before> latches=<anchors before> events=<event ids before> creatures=<N>
+    //     fixture=ok|refused: <why>  (last: whether `dc section` can start there, DcSectionStartRules; the game-side
+    //     refusal of a summoned boss on a boss-state map needs an instance and is not shown)
+    //   DCSECTIONS <map> <wing|->: <n> sections, <m> spawns, conditional=<event ids> skipped=<entries>
+    // row=none: the section's end sets no kill bit, so no `boss` row and no `section` row can mark it passed.
+    // conditional: the map's conditional scripted events, which have no place in the order.
+    static bool HandleSections(ChatHandler* handler, std::string mapArg, Optional<std::string> wingArg)
+    {
+        struct Request
+        {
+            uint32 mapId = 0;
+            std::string wing;
+            bool haveArrival = false;
+            DcSectionRules::Pos arrival;
+        };
+        std::shared_ptr<DungeonCatalog::Catalogue const> const catalogue = DungeonCatalog::Current();
+        std::vector<Request> asked;
+        if (mapArg == "all")
+        {
+            if (!catalogue)
+            {
+                handler->SendSysMessage("DCSECTIONS refused: the dungeon catalogue is not loaded");
+                return true;
+            }
+            for (DungeonCatalog::Entry const& entry : catalogue->entries)
+                if (entry.row.offered)
+                    asked.push_back({entry.mapId, entry.row.wing, true,
+                                     {entry.insideX, entry.insideY, entry.insideZ}});
+        }
+        else
+        {
+            uint32 const mapId = static_cast<uint32>(std::strtoul(mapArg.c_str(), nullptr, 10));
+            if (!mapId)
+            {
+                handler->SendSysMessage("DCSECTIONS refused: <map> is a map id or `all`");
+                return true;
+            }
+            Request request{mapId, wingArg ? *wingArg : "", false, {}};
+            // The entrance's arrival point: the catalogue row of that map and wing, else any row of the map.
+            if (catalogue)
+                for (DungeonCatalog::Entry const& entry : catalogue->entries)
+                {
+                    if (entry.mapId != mapId || (request.haveArrival && entry.row.wing != request.wing))
+                        continue;
+                    request.haveArrival = true;
+                    request.arrival = {entry.insideX, entry.insideY, entry.insideZ};
+                    if (entry.row.wing == request.wing)
+                        break;
+                }
+            asked.push_back(request);
+        }
+
+        // A map with isolated wings and no wing given: each wing. Each (map, wing) once.
+        std::vector<Request> requests;
+        auto const seen = [&requests](uint32 mapId, std::string const& wing)
+        {
+            for (Request const& r : requests)
+                if (r.mapId == mapId && r.wing == wing)
+                    return true;
+            return false;
+        };
+        for (Request const& request : asked)
+        {
+            DungeonWingLayout const* const layout = DungeonWingRegistry::Get(request.mapId);
+            if (request.wing.empty() && layout && layout->isolated)
+            {
+                for (DungeonWing const& wing : layout->wings)
+                    if (!seen(request.mapId, wing.token))
+                    {
+                        Request each = request;
+                        each.wing = wing.token;
+                        requests.push_back(each);
+                    }
+            }
+            else if (!seen(request.mapId, request.wing))
+                requests.push_back(request);
+        }
+
+        // The asked maps' normal-difficulty creature spawns, in one pass.
+        std::unordered_map<uint32, std::vector<DcSectionRules::Pos>> spawns;
+        for (Request const& request : requests)
+            spawns[request.mapId];
+        for (auto const& kv : sObjectMgr->GetAllCreatureData())
+        {
+            CreatureData const& data = kv.second;
+            auto const found = spawns.find(data.mapid);
+            if (found == spawns.end() || !DungeonClear::SpawnEntry(data))
+                continue;
+            if (data.spawnMask && !(data.spawnMask & (1u << DUNGEON_DIFFICULTY_NORMAL)))
+                continue;
+            found->second.push_back({data.posX, data.posY, data.posZ});
+        }
+
+        auto const join = [](std::vector<uint32> const& list)
+        {
+            if (list.empty())
+                return std::string("-");
+            std::string text;
+            for (uint32 const value : list)
+                text += (text.empty() ? "" : ",") + std::to_string(value);
+            return text;
+        };
+
+        for (Request const& request : requests)
+        {
+            uint32 const mapId = request.mapId;
+            std::string const wingLabel = request.wing.empty() ? "-" : request.wing;
+            std::string refusal;
+            DcSectionRules::Model const model =
+                DcSectionStart::BotlessModel(mapId, request.wing, request.haveArrival, request.arrival, refusal);
+            if (!refusal.empty())
+            {
+                handler->SendSysMessage("DCSECTIONS " + std::to_string(mapId) + " " + wingLabel + ": refused: " +
+                                        refusal);
+                continue;
+            }
+            std::vector<uint32> creatures(model.sections.size() + 1, 0);
+            std::vector<DcSectionRules::Pos> const& mapSpawns = spawns[mapId];
+            for (DcSectionRules::Pos const& at : mapSpawns)
+                ++creatures[model.SectionOfSpawn(at.x, at.y, at.z)];
+
+            size_t const count = model.sections.size();
+            std::vector<DcSectionStartRules::Event> const events = DcSectionStart::Events(mapId, model);
+            for (DcSectionRules::Section const& section : model.sections)
+            {
+                std::string const fixture = DcSectionStartRules::PlanFor(model, section.number, events).refusal;
+                std::string bosses;
+                for (DcSectionRules::Point const& boss : section.bosses)
+                    bosses += (bosses.empty() ? "" : "+") + std::to_string(boss.entry);
+                std::vector<uint32> anchors;
+                for (DcSectionRules::Point const& anchor : section.anchors)
+                    anchors.push_back(anchor.entry);
+                handler->SendSysMessage(Acore::StringFormat(
+                    "DCSECTION {} {} {}/{} boss={} row={} start={:.1f},{:.1f},{:.1f} anchors={} bosses={} "
+                    "latches={} events={} creatures={} fixture={}",
+                    mapId, wingLabel, section.number, count, bosses, section.credited ? "boss" : "none",
+                    section.start.x, section.start.y, section.start.z, join(anchors), join(section.bossesBefore),
+                    join(section.latchesBefore), join(section.eventsBefore), creatures[section.number],
+                    fixture.empty() ? "ok" : "refused: " + fixture));
+            }
+
+            std::vector<uint32> conditional;
+            for (DungeonEvent const* event : DungeonEventRegistry::Conditional(mapId, DcDiffKey::Dungeon(0)))
+                if (event)
+                    conditional.push_back(event->id);
+            handler->SendSysMessage(Acore::StringFormat(
+                "DCSECTIONS {} {}: {} sections, {} spawns, conditional={} skipped={}{}", mapId, wingLabel, count,
+                mapSpawns.size(), join(conditional), join(model.skipped),
+                request.haveArrival ? "" : " arrival=entrance-trigger"));
+        }
+        return true;
     }
 
     // --- `.dc test` — the automated test-run harness ------------------------

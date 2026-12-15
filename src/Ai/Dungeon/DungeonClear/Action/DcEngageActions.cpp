@@ -2220,6 +2220,35 @@ bool DungeonClearEngageActionBase::DriveUseItemAt(EventStep const& step)
     return true;
 }
 
+namespace
+{
+    // An event's step failed after its retry (DungeonEventExecutor::Advance, dungeons WD18): one `stuck event` row at
+    // the run's place, by the run's owner as the wipe rows are. A required event then ends the run failed and the
+    // party walks out (WD.23); an optional one returns to the caller, which latches it and moves on.
+    void EndStuckEvent(Player* bot, PlayerbotAI* botAI, std::string const& name, bool required)
+    {
+        Map* const map = bot->GetMap();
+        Player* owner = DcLeaderSignal::FindRunOwner(bot);
+        PlayerbotAI* ownerAI = owner && owner->GetMap() == map ? GET_PLAYERBOT_AI(owner) : nullptr;
+        if (!ownerAI)
+        {
+            owner = bot;
+            ownerAI = botAI;
+        }
+        DcRunState const& run = DcRun::Of(ownerAI);
+        if (run.enabled)
+            EventLog::DungeonRun(owner, run.runMap ? run.runMap : map->GetId(),
+                                 DcRunRowRules::StuckWord(DcRunRowRules::Stuck::Event),
+                                 DcActionShared::RunPoint(ownerAI, map));
+        if (!required)
+            return;
+        DisableDungeonClear(ownerAI,
+                            "I couldn't get the event '" + name + "' done, twice \xe2\x80\x94 dungeon clear ended.",
+                            DcRunRowRules::End::Failed);
+        DcActionShared::BeginLeaving(owner);
+    }
+}  // namespace
+
 bool DcObjectiveArriveAction::Execute(Event /*event*/)
 {
     std::optional<DungeonBossInfo> next = AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);
@@ -2514,7 +2543,16 @@ bool DcObjectiveArriveAction::Execute(Event /*event*/)
         return true;
     }
 
-    // Completed or Skipped: latch the objective complete so NextDungeonBossValue
+    // An event's step failed after its retry: the row, then a required event ends the run; an optional one is
+    // latched below like a skip.
+    if (outcome == EventDriveOutcome::Failed || outcome == EventDriveOutcome::Dropped)
+    {
+        EndStuckEvent(bot, botAI, next->name, outcome == EventDriveOutcome::Failed);
+        if (outcome == EventDriveOutcome::Failed)
+            return true;
+    }
+
+    // Completed, Skipped or Dropped: latch the objective complete so NextDungeonBossValue
     // advances and never re-targets it (objectives have no kill-bit to read).
     auto& cleared =
         context->GetValue<std::unordered_set<uint32>&>(DcKey::ClearedAnchors)->Get();
@@ -2677,6 +2715,8 @@ bool DcRunEventAction::Execute(Event /*event*/)
         outcome == EventDriveOutcome::Running   ? "running"
         : outcome == EventDriveOutcome::Completed ? "completed"
         : outcome == EventDriveOutcome::Stalled ? "stalled"
+        : outcome == EventDriveOutcome::Failed ? "failed"
+        : outcome == EventDriveOutcome::Dropped ? "dropped"
                                                 : "skipped";
     LOG_DEBUG("playerbots.dungeonclear",
               "[DC:{}] run-event '{}' step {}/{} -> {}",
@@ -2693,14 +2733,16 @@ bool DcRunEventAction::Execute(Event /*event*/)
         return true;
     }
 
-    if (outcome == EventDriveOutcome::Stalled)
+    // An event's step failed after its retry: the row, then a required event ends the run; an optional one goes on
+    // like a skip (latched, or a repeatable one's next pass).
+    if (outcome == EventDriveOutcome::Failed || outcome == EventDriveOutcome::Dropped)
     {
-        StallDungeonClear(botAI, "I can't progress the event '" + ev->name +
-                                     "' on my own. Sort it and I'll continue, or `dc skip`.");
-        return true;
+        EndStuckEvent(bot, botAI, ev->name, outcome == EventDriveOutcome::Failed);
+        if (outcome == EventDriveOutcome::Failed)
+            return true;
     }
 
-    // Completed or Skipped. A REPEATABLE event is never latched — it must fire
+    // Completed, Skipped or Dropped. A REPEATABLE event is never latched — it must fire
     // again the next time its condition reads true (e.g. the RFD gong, rung once
     // per wave). Its loop is ended by the condition itself going false for good
     // (Tuten'kash spawns), not by a one-shot latch.
@@ -2748,6 +2790,8 @@ bool DcRunEventAction::Execute(Event /*event*/)
         // new one look wedged (Advance escalates to Failed off progressMs).
         prog.maxStepIndex = 0;
         prog.progressMs = prog.stepStartMs;
+        // A new pass has its own retry (DcEventStallRules).
+        prog.retry = {};
 
         ClearStall(context);
         SetPhase(context, "");

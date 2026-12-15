@@ -63,6 +63,7 @@
 #include "LootMgr.h"
 #include "Log.h"
 #include "ObjectAccessor.h"
+#include "ObjectMgr.h"
 #include "Player.h"
 #include "PlayerScript.h"
 #include "GlobalScript.h"
@@ -116,6 +117,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcFirstContact.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPullBrake.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunStop.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcSectionStart.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearUtil.h"
 #include "TestRun/DcTestDriver.h"
 #include "TestRun/DcTestDungeonRegistry.h"
@@ -731,6 +733,8 @@ public:
         // The fight rows of running runs (dungeons WD9d): global tick, as the status pusher, so fights are seen
         // while the bots' non-combat engines are dormant.
         DcRunStop::NoteFights();
+        // The section fixture's pending starts (dungeons WD30, test only): a no-op while none is pending.
+        DcSectionStart::Tick(diff);
 
         // Unreachable-holder combat purge: break a run out of a fight that can
         // never end — a registered mob stranded off the navmesh holding the party
@@ -1014,16 +1018,23 @@ public:
             GLOBALHOOK_ON_AFTER_UPDATE_ENCOUNTER_STATE
         }) {}
 
-    void OnAfterUpdateEncounterState(Map* map, EncounterCreditType /*type*/, uint32 /*creditEntry*/,
+    void OnAfterUpdateEncounterState(Map* map, EncounterCreditType type, uint32 creditEntry,
                                      Unit* /*source*/, Difficulty /*difficulty_fixed*/,
-                                     std::list<DungeonEncounter const*> const* /*encounters*/, uint32 /*dungeonCompleted*/,
+                                     std::list<DungeonEncounter const*> const* encounters, uint32 /*dungeonCompleted*/,
                                      bool updated) override
     {
         if (!updated || !map || !DcModule::IsEnabled())
             return;
         InstanceMap* const instance = map->ToInstanceMap();
         InstanceScript* const script = instance ? instance->GetInstanceScript() : nullptr;
-        DcActionShared::WriteBossRow(map, script ? script->GetCompletedEncounterMask() : 0u);
+        // The kill bits this credit set: the list's entries it matched, as the core matched them (Map.cpp).
+        uint32 creditedBits = 0;
+        if (encounters)
+            for (DungeonEncounter const* encounter : *encounters)
+                if (encounter && encounter->dbcEntry && encounter->creditType == type &&
+                    encounter->creditEntry == creditEntry && encounter->dbcEntry->encounterIndex < 32)
+                    creditedBits |= 1u << encounter->dbcEntry->encounterIndex;
+        DcActionShared::WriteBossRow(map, script ? script->GetCompletedEncounterMask() : 0u, encounters, creditedBits);
     }
 };
 

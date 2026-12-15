@@ -3271,16 +3271,18 @@ TEST(DungeonClearRoomClearClockTest, RespawnChurnStillGivesUp)
     EXPECT_TRUE(due);
 }
 
-TEST(DungeonClearRoomClearClockTest, ProgressAndTravelReArm)
+TEST(DungeonClearRoomClearClockTest, ProgressReArmsTravelPauses)
 {
     RoomClearClock c;
     EXPECT_FALSE(Poll(c, 6, false, 1000, 25000, 30000));
     // A kill re-arms.
     EXPECT_FALSE(Poll(c, 5, false, 25500, 50000, 30000));
     EXPECT_EQ(c.lastRemaining, 5u);
-    // Leaving the room re-arms too.
+    // Leaving the room pauses the clock: no time charged, none forgotten (WDL3).
+    std::uint32_t const idle = c.idleMs;
     EXPECT_FALSE(RoomClearGiveUpDue(c, 5, /*inRoom*/ false, false, 50500, 30000));
-    EXPECT_EQ(c.idleMs, 0u);
+    EXPECT_EQ(c.idleMs, idle);
+    EXPECT_EQ(c.lastRemaining, 5u);
     // An empty room resets everything.
     EXPECT_FALSE(RoomClearGiveUpDue(c, 0, true, false, 51000, 30000));
     EXPECT_EQ(c.lastRemaining, 0u);
@@ -3579,10 +3581,11 @@ TEST(DungeonClearStallTest, AnArbiterDeferralIsNotStuck)
 
 TEST(DungeonClearRoomTrashTest, AKillDropsTheRefusals)
 {
-    EXPECT_TRUE(DungeonClearMath::ShouldDropLaneRefusals(23u, 24u));
-    EXPECT_FALSE(DungeonClearMath::ShouldDropLaneRefusals(24u, 24u));
-    // A late spawn or a rescan that grew the list is not a kill.
-    EXPECT_FALSE(DungeonClearMath::ShouldDropLaneRefusals(25u, 24u));
+    // The arguments are the room's kill counts now and when the list was written.
+    EXPECT_TRUE(DungeonClearMath::ShouldDropLaneRefusals(3u, 2u));
+    EXPECT_FALSE(DungeonClearMath::ShouldDropLaneRefusals(2u, 2u));
+    // The count resets with the boss: a new room drops the old list too.
+    EXPECT_TRUE(DungeonClearMath::ShouldDropLaneRefusals(0u, 2u));
 }
 
 TEST(DungeonClearMathTest, RegroupAnchorRejectsTheStrandedFarHolder)

@@ -46,6 +46,7 @@ GuidVector DungeonClearRoomTrashValue::Calculate()
     if (!DcRun::Of(context).enabled || DcRun::Of(context).paused)
     {
         trackedBoss = 0;
+        seen = {};
         gaveUp = false;
         noteSent = false;
         return out;
@@ -55,6 +56,7 @@ GuidVector DungeonClearRoomTrashValue::Calculate()
     if (!next.has_value())
     {
         trackedBoss = 0;
+        seen = {};
         gaveUp = false;
         noteSent = false;
         return out;
@@ -65,6 +67,7 @@ GuidVector DungeonClearRoomTrashValue::Calculate()
     if (!room)
     {
         trackedBoss = 0;
+        seen = {};
         gaveUp = false;
         noteSent = false;
         return out;
@@ -76,6 +79,7 @@ GuidVector DungeonClearRoomTrashValue::Calculate()
     {
         trackedBoss = room->bossEntry;
         clock = {};
+        seen = {};
         gaveUp = false;
         noteSent = false;
     }
@@ -102,13 +106,12 @@ GuidVector DungeonClearRoomTrashValue::Calculate()
     // to the live boss. While the tank is still pathing in — or the room is only
     // reachable the long way around (Scholomance: the room east of Marduk & Vectus
     // is ~55yd straight-line but a 170yd+ walk) — stand down with an empty set so
-    // boss-travel drives, and re-arm the no-progress clock so the give-up timer
-    // starts when clearing actually begins, not during the walk in.
+    // boss-travel drives. The no-progress clock is not charged meanwhile (nobody
+    // polls it, an unobserved gap); it is no longer re-armed here either: a path
+    // estimate that flickers while the tank rounds the boss's sphere re-armed it for
+    // ever (DcRoomClearRules.h).
     if (!DcEngageGeometry::TankReachedRoomByPath(bot, context, *next))
-    {
-        clock = {};
         return out;
-    }
 
     // Units inside the boss's own aggro sphere come with the boss and are
     // excluded (IsRoomTrash). Sized from the LIVE boss's real aggro range, PLUS
@@ -332,7 +335,7 @@ GuidVector DungeonClearRoomTrashValue::Calculate()
     // No-progress give-up valve: if the remaining count hasn't DROPPED within
     // RoomClearTimeout seconds of READY time, stop holding the boss pull on an
     // unreachable straggler / a respawn churn and let the run proceed. See
-    // DungeonClearMath::RoomClearGiveUpDue for what counts as ready time.
+    // DcRoomClearRules::RoomClearGiveUpDue for what counts as ready time.
     //
     // CRITICAL: the room-clear driver only engages trash once the tank is in the
     // room — while it's still walking the long path in, no trash is being engaged
@@ -348,15 +351,29 @@ GuidVector DungeonClearRoomTrashValue::Calculate()
     // looting, or not yet set. Those are not stalls: a Karazhan Banquet Hall
     // formation is eight or nine elites, and the full-mana rest after one outlasts
     // 30s on its own. A give-up there pulls Moroes into the next formation.
+    //
+    // Progress is a kill of a unit the filter has kept since the boss became next,
+    // never the filter's own count, which moves as the tank walks (DcRoomClearRules).
+    std::vector<uint64_t> kept;
+    kept.reserve(out.size());
+    for (ObjectGuid const guid : out)
+        kept.push_back(guid.GetRawValue());
+    DcRoomClearRules::Note(seen, kept);
+    uint32 const remaining = DcRoomClearRules::Refresh(seen, [bot](uint64_t raw)
+    {
+        Unit* const u = ObjectAccessor::GetUnit(*bot, ObjectGuid(raw));
+        return u && u->IsAlive();
+    });
     uint32 const now = getMSTime();
-    uint32 const remaining = static_cast<uint32>(out.size());
-    bool const inRoom =
-        remaining && DcEngageGeometry::WithinRoomClearWindow(bot, context, *next);
+    // A tick on which the filter keeps nothing while seen units live pauses the clock as a step out of the room
+    // does: its exclusions moved, nothing died.
+    bool const inRoom = remaining && !out.empty() &&
+        DcEngageGeometry::WithinRoomClearWindow(bot, context, *next);
     bool const busy = remaining && inRoom &&
         (bot->IsInCombat() ||
          !DcTickMemoAccess::BetweenPullsReady(bot, context, /*requireNoLoot*/ true));
     uint32 const timeoutMs = DcSettings::GetUInt(bot, "RoomClearTimeout") * 1000u;
-    if (DungeonClearMath::RoomClearGiveUpDue(clock, remaining, inRoom, busy, now, timeoutMs))
+    if (DcRoomClearRules::RoomClearGiveUpDue(clock, remaining, inRoom, busy, now, timeoutMs))
     {
         gaveUp = true;
         if (!noteSent && DcLeaderSignal::IsDungeonClearLeader(bot))

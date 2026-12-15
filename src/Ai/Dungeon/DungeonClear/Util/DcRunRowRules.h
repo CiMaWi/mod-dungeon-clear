@@ -139,6 +139,16 @@ namespace DcRunRowRules
         }
     }
 
+    // What kept the run from going on (plan section 3.2's `stuck` row): an event step that failed after its retry
+    // (dungeons WD18, DcEventStallRules). The row's amount is the run's place.
+    enum class Stuck : uint8_t
+    {
+        Event,
+    };
+
+    // The stuck row's word.
+    inline char const* StuckWord(Stuck /*stuck*/) { return "stuck event"; }
+
     // A run's whole minutes, rounded, from its start stamp to now (getMSTime values; the difference wraps like
     // getMSTimeDiff). 0 when the start is unknown (stamp 0).
     inline uint32_t Minutes(uint32_t startMs, uint32_t nowMs)
