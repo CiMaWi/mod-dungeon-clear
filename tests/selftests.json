@@ -29,6 +29,27 @@
             "success": "dc-event-stall-rules: \\d+ passed, 0 failed"
         },
         {
+            "file": "dc-event-advance-selftest.cpp",
+            "includes": [
+                "src",
+                "{core}/src/common",
+                "{core}/src/common/Utilities",
+                "{core}/src/server/shared",
+                "{core}/src/server/shared/DataStores",
+                "{core}/deps/g3dlite/include"
+            ],
+            "extract": [
+                {
+                    "from": "src/Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.cpp",
+                    "start": "EventDriveOutcome DungeonEventExecutor::Advance(",
+                    "end": "EventDriveOutcome DungeonEventExecutor::Drive(",
+                    "prefix": "#include \"Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h\"\nnamespace\n{\n    constexpr uint32 DC_EVENT_NO_PROGRESS_FACTOR = 3;\n}\n",
+                    "as": "advance.cpp"
+                }
+            ],
+            "success": "dc-event-advance: \\d+ passed, 0 failed"
+        },
+        {
             "file": "dc-stop-rules-selftest.cpp",
             "includes": [
                 "src"

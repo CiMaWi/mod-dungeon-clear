@@ -180,17 +180,25 @@ TEST(DungeonEventAdvance, RunningHoldsBeforeTimeout)
     EXPECT_EQ(p.stepIndex, 0u);
 }
 
-TEST(DungeonEventAdvance, RunningTimesOutRequiredStallsOptionalSkips)
+// Dungeons WD18 (DcEventStallRules): a timed-out step is retried once with fresh
+// clocks, then a required event fails and an optional one is dropped. Also run
+// offline by tests/dc-event-advance-selftest.cpp.
+TEST(DungeonEventAdvance, RunningTimesOutRetriesThenRequiredFailsOptionalDrops)
 {
     DungeonEvent req = EventBuilder(0, 1, "e").WaitForSpawn(5, true, 5000).Build();
     DungeonEventProgress p1 = Prog(1, 0, 1000);
     EXPECT_EQ(DungeonEventExecutor::Advance(req, p1, StepResult::Running, 7000, 30000),
-              EventDriveOutcome::Stalled);  // elapsed 6000 >= 5000
+              EventDriveOutcome::Running);  // elapsed 6000 >= 5000: retried
+    EXPECT_EQ(p1.stepStartMs, 7000u);
+    EXPECT_EQ(DungeonEventExecutor::Advance(req, p1, StepResult::Running, 12000, 30000),
+              EventDriveOutcome::Failed);
 
     DungeonEvent opt = EventBuilder(0, 1, "e").WaitForSpawn(5, true, 5000).Optional().Build();
     DungeonEventProgress p2 = Prog(1, 0, 1000);
     EXPECT_EQ(DungeonEventExecutor::Advance(opt, p2, StepResult::Running, 7000, 30000),
-              EventDriveOutcome::Skipped);
+              EventDriveOutcome::Running);
+    EXPECT_EQ(DungeonEventExecutor::Advance(opt, p2, StepResult::Running, 12000, 30000),
+              EventDriveOutcome::Dropped);
 }
 
 TEST(DungeonEventAdvance, DefaultTimeoutUsedWhenStepHasNone)
@@ -200,7 +208,9 @@ TEST(DungeonEventAdvance, DefaultTimeoutUsedWhenStepHasNone)
     EXPECT_EQ(DungeonEventExecutor::Advance(ev, p, StepResult::Running, 2000, 3000),
               EventDriveOutcome::Running);  // 2000 < default 3000
     EXPECT_EQ(DungeonEventExecutor::Advance(ev, p, StepResult::Running, 4000, 3000),
-              EventDriveOutcome::Stalled);  // 4000 >= default 3000
+              EventDriveOutcome::Running);  // 4000 >= default 3000: retried
+    EXPECT_EQ(DungeonEventExecutor::Advance(ev, p, StepResult::Running, 7000, 3000),
+              EventDriveOutcome::Failed);
 }
 
 TEST(DungeonEventAdvance, EscortCreatureNeverTimesOut)
@@ -245,8 +255,8 @@ TEST(DungeonEventAdvance, RewindLoopReDoningStepZeroIsCaughtByForwardProgress)
         p.stepStartMs = now;  // what the rewind used to do
         EventDriveOutcome const out =
             DungeonEventExecutor::Advance(ev, p, StepResult::Done, now, 30000);
-        if (out == EventDriveOutcome::Stalled)
-            return;  // escalated as it should
+        if (out == EventDriveOutcome::Failed || p.retry.step >= 0)
+            return;  // escalated as it should (WD18: a retry first)
     }
     FAIL() << "rewind loop never escalated: the event would run Running forever";
 }
@@ -288,27 +298,33 @@ TEST(DungeonEventAdvance, ForwardProgressWatchdogSpareEscortCreature)
               EventDriveOutcome::Running);
 }
 
-TEST(DungeonEventAdvance, BlockedAlwaysStallsEvenWhenOptional)
+TEST(DungeonEventAdvance, BlockedRetriesThenEndsLikeFailed)
 {
-    // Blocked means "needs the human", distinct from Failed — an optional event
-    // does NOT silently skip a hard block.
+    // WD18: nothing stalls for a human (a bot party has none); Blocked is a
+    // failure like Failed: one retry, then the event ends by its kind.
     DungeonEvent ev = EventBuilder(0, 1, "e").Custom(1).Optional().Build();
     DungeonEventProgress p = Prog(1);
     EXPECT_EQ(DungeonEventExecutor::Advance(ev, p, StepResult::Blocked, 0, 30000),
-              EventDriveOutcome::Stalled);
+              EventDriveOutcome::Running);
+    EXPECT_EQ(DungeonEventExecutor::Advance(ev, p, StepResult::Blocked, 100, 30000),
+              EventDriveOutcome::Dropped);
 }
 
-TEST(DungeonEventAdvance, FailedRequiredStallsOptionalSkips)
+TEST(DungeonEventAdvance, FailedRetriesThenRequiredFailsOptionalDrops)
 {
     DungeonEvent req = EventBuilder(0, 1, "e").Wait(1).Build();
     DungeonEventProgress p1 = Prog(1);
     EXPECT_EQ(DungeonEventExecutor::Advance(req, p1, StepResult::Failed, 0, 30000),
-              EventDriveOutcome::Stalled);
+              EventDriveOutcome::Running);
+    EXPECT_EQ(DungeonEventExecutor::Advance(req, p1, StepResult::Failed, 100, 30000),
+              EventDriveOutcome::Failed);
 
     DungeonEvent opt = EventBuilder(0, 1, "e").Wait(1).Optional().Build();
     DungeonEventProgress p2 = Prog(1);
     EXPECT_EQ(DungeonEventExecutor::Advance(opt, p2, StepResult::Failed, 0, 30000),
-              EventDriveOutcome::Skipped);
+              EventDriveOutcome::Running);
+    EXPECT_EQ(DungeonEventExecutor::Advance(opt, p2, StepResult::Failed, 100, 30000),
+              EventDriveOutcome::Dropped);
 }
 
 // --- DungeonEventRegistry (shipped table) ---------------------------------
