@@ -78,13 +78,105 @@ namespace DcWipeRules
 
     // The retry row's word (index = the place, value 0).
     inline char const* RetryWord() { return "retry"; }
+
+    // === A death short of a wipe (dungeons WD19, WD.23) ===
+    // A member dies while another lives inside the run's instance. A body a raiser can still reach stays a body; one
+    // that releases runs back on its own way (DcWipeRecovery::alone), rises inside and rejoins: no wipe row, no hold,
+    // and its release's map change is not the run's end. The owner's ghost keeps the run (the members inside wait: no
+    // owner on their map drives a rung); the death of the last living member after an early release is the party's
+    // wipe, decided by the owner on its own thread when it rises (it is away while the others die).
+
+    // What a dead body in a 5-man run does before it may release.
+    enum class Death : uint8_t
+    {
+        Stock,  // no live run of the body's party in this instance: the stock release (spirit healer)
+        Held,   // a member lives inside and a raiser can still come: the body waits (the release hold)
+        Alone,  // a member lives inside, no raiser comes: the body releases on its own way back; the run goes on
+        Wipe,   // nobody of the party alive inside (a released ghost counts dead): the party's wipe (OnWipe)
+    };
+
+    // `runLive`: the party's run is live in this instance (its owner here and enabled, or away on its own way back:
+    // AwayOwnerLive). `memberAliveInside`: another member stands alive in this instance. `heldForRaiser`: the release
+    // hold still waits for a raiser.
+    inline Death OnBody(bool runLive, bool memberAliveInside, bool heldForRaiser)
+    {
+        if (!runLive)
+            return Death::Stock;
+        if (!memberAliveInside)
+            return Death::Wipe;
+        return heldForRaiser ? Death::Held : Death::Alone;
+    }
+
+    // What a member risen inside after its way back does.
+    enum class Rise : uint8_t
+    {
+        Rejoin,  // its own way back is over: it goes on with the run (the `back` row; the owner's cursors reset)
+        Hold,    // risen after a wipe: the owner's hold (HoldStep) decides the retry
+        Wipe,    // the owner, risen after its own way back, finds nobody alive inside: the party died while it was
+                 // away, so the wipe is decided now (OnWipe at the place, `wipe all`, the hold)
+        Leave,   // the run ended (a second wipe, the owner gave up, no run): WD3a's way out
+    };
+
+    // `owner`: the risen member owns the run. `alone`: its way back was its own (a death short of a wipe), not a
+    // wipe's. `runLive`: the run is still live (the owner's own flag; a member reads the owner inside or the away
+    // marker). `leaveAfter`: the run ended at the wipe. `memberAliveInside`: another member stands alive inside.
+    inline Rise OnRisen(bool owner, bool alone, bool runLive, bool leaveAfter, bool memberAliveInside)
+    {
+        if (leaveAfter || !runLive)
+            return Rise::Leave;
+        if (!alone)
+            return Rise::Hold;
+        if (owner && !memberAliveInside)
+            return Rise::Wipe;
+        return Rise::Rejoin;
+    }
+
+    // A ghost past kRecoveryMs (or with no entrance on its map) gives up its way back.
+    enum class GiveUp : uint8_t
+    {
+        Healer,       // a member: the spirit healer; the run goes on without it (after a wipe the hold ends at its bound)
+        EndWipedOut,  // the owner after a wipe: the run ends wiped out (WD3b)
+        EndFailed,    // the owner's own way back: the run fails and the members inside leave (WD.23's walk out)
+    };
+
+    inline GiveUp OnGiveUp(bool owner, bool alone)
+    {
+        if (!owner)
+            return GiveUp::Healer;
+        return alone ? GiveUp::EndFailed : GiveUp::EndWipedOut;
+    }
+
+    // The row a member writes when it rises inside after its own way back (index = the place, value 0).
+    inline char const* BackWord() { return "back"; }
+}
+
+// The run's owner away on its own way back (a death short of a wipe), on each member's own run state: set by the
+// owner's body before it releases, for every member on its map (the same thread); cleared by the owner when it rises
+// inside, or past the recovery's bound. It tells a member's body and a risen member that the run is live though no
+// owner stands on their map.
+struct DcAwayOwner
+{
+    uint32_t instanceId = 0;  // the run's instance
+    uint32_t sinceMs = 0;     // getMSTime() of the owner's release (0: no owner away)
+};
+
+namespace DcWipeRules
+{
+    // The away marker holds for this instance and has not passed the recovery's bound.
+    inline bool AwayOwnerLive(DcAwayOwner const& away, uint32_t instanceId, uint32_t nowMs,
+                              uint32_t recoveryMs = kRecoveryMs)
+    {
+        return away.sinceMs != 0 && away.instanceId == instanceId && !Overdue(away.sinceMs, nowMs, recoveryMs);
+    }
 }
 
 // A member's way back after a wipe, on the member's own run state (its own thread: a ghost walks on the continent's
-// map while the run's owner is elsewhere). Set by the first body that sees the wipe, for every member on its map.
+// map while the run's owner is elsewhere). Set by the first body that sees the wipe, for every member on its map, or
+// by a body that releases while another member lives (`alone`, dungeons WD19).
 struct DcWipeRecovery
 {
     bool active = false;
+    bool alone = false;        // its own way back (a death short of a wipe): no hold, it rejoins the run once risen
     bool leaveAfter = false;   // the run ended at this wipe: once risen inside, the member leaves (WD3a's way out)
     uint32_t map = 0;          // the run's map: the ghost walks to the zone line that leads there
     uint32_t instanceId = 0;   // the run's instance
