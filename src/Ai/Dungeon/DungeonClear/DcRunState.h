@@ -25,6 +25,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSectionRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcStuckCombatRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcThrottle.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
 
@@ -261,6 +262,13 @@ struct DcRunState
     // (DcStrandedDecision::Rearm), for the recovery's line.
     uint32 strandedSinceMs = 0;
     uint8 strandedRearm = 0;
+
+    // === a fight that never ends (dungeons WD17, DcStuckCombatRules) ==============
+    // The party's force-clears at the run's point (any member's, kept on the run's owner): the bound writes one
+    // `stuck combat` row per point. And the boss entry whose fight the at-boss gate last took over an unready party
+    // (0 = none), so its INFO line is written once per boss.
+    DcStuckCombatRules::ForceClears forceClears;
+    uint32 bossFightTakenEntry = 0;
 
     // === final-loot hold (leader-owned) ===========================================
     // getMSTime() the all-cleared trigger first held the run end for pending boss

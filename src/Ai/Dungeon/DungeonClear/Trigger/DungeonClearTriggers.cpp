@@ -48,6 +48,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRunStop.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcBreathProvision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStrandedRecovery.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcStuckCombatRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSmartRest.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearMath.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTickMemo.h"
@@ -135,6 +136,18 @@ namespace
         // Memoised within the tick: this strict gate is read by five triggers in
         // one tick and each does a full party walk. See DcTickMemo.
         return DcTickMemoAccess::BetweenPullsReady(bot, context, /*requireNoLoot*/ true);
+    }
+
+    // Does the next boss already fight the party (dungeons WD17, DcStuckCombatRules::BossFightsParty)? Its victim is
+    // a member or a member's pet. O(1): the boss is the at-boss gate's own live lookup.
+    bool BossFightsParty(Player* bot, Creature* boss)
+    {
+        if (!bot || !boss)
+            return false;
+        Unit* const victim = boss->GetVictim();
+        Player* const owner = victim ? victim->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr;
+        bool const victimInParty = owner && (owner == bot || owner->IsInSameGroupWith(bot));
+        return DcStuckCombatRules::BossFightsParty(boss->IsAlive(), boss->IsInCombat(), victimInParty);
     }
 }
 
@@ -474,16 +487,39 @@ bool DungeonClearAtBossTrigger::IsActive()
     // The engage action still calls the same helper as the action-side half of
     // this guard, the pairing used throughout this module; by then the phase
     // reads Ready and it passes straight through.
-    if (map->IsRaid() && next->kind == DungeonAnchorKind::Boss)
+    //
+    // A BOSS THAT ALREADY FIGHTS THE PARTY IS TAKEN (dungeons WD17, DcStuckCombatRules::EngageAtBoss). The gates
+    // below wait for a pull that has not started. Once the boss fights a member they hold nothing back: the pull
+    // planner leaves the boss to this path, this path waited for the party to be ready, and the party could not be
+    // ready while the fight went on (a dead member's rez waits for the fight's end, members stay in combat and low
+    // on mana). DM east, WD17-i: the boss engaged members at range from its spawn for 20 minutes while the tank held
+    // 20 yd off. Checked first, so a fight already on skips the raid muster's tick and the party walk.
+    bool const bossFights = BossFightsParty(bot, liveBoss);
+    if (bossFights)
     {
-        if (DcRezRecovery::IsPending(bot))
-            return false;
-        return !DcRaidMuster::Holds(bot, botAI, context, *next);
+        DcRunState& run = DcRun::Of(context);
+        if (run.bossFightTakenEntry != next->entry)
+        {
+            run.bossFightTakenEntry = next->entry;
+            LOG_INFO("playerbots.dungeonclear",
+                     "[DC:{}] at-boss: {} already fights the party ({} its victim) -> engaging without the "
+                     "readiness gates",
+                     bot->GetName(), next->name, liveBoss->GetVictim() ? liveBoss->GetVictim()->GetName() : "-");
+        }
     }
-
-    // Don't pull while party is still recovering or tank-side loot is pending.
-    // The idle-trigger's advance action holds the tank in place meanwhile.
-    return IsBetweenPullsReady(bot, context);
+    auto const partyReady = [&]() -> bool
+    {
+        if (map->IsRaid())
+        {
+            if (DcRezRecovery::IsPending(bot))
+                return false;
+            return !DcRaidMuster::Holds(bot, botAI, context, *next);
+        }
+        // Don't pull while party is still recovering or tank-side loot is pending.
+        // The idle-trigger's advance action holds the tank in place meanwhile.
+        return IsBetweenPullsReady(bot, context);
+    };
+    return DcStuckCombatRules::EngageAtBoss(bossFights, !bossFights && partyReady());
 }
 
 bool DungeonClearAtObjectiveTrigger::IsActive()
@@ -1932,6 +1968,35 @@ namespace
         }
         return scan.found;
     }
+
+    // Is a holder fought from the route's end (dungeons WD17-ii, DcStuckCombatRules::ReachOf)? It stands a few yards
+    // beyond the walkable end of the route, fights a member from its spot and so never closes: the distance and
+    // closing tests read it as phantom, and the force-clear cleared the tank's combat again and again while the boss
+    // took it up again. It is a fight the party takes from the route's end. One path probe per holder in range, asked
+    // only on a tick that would otherwise run the phantom clock.
+    bool HasHolderFoughtFromRouteEnd(Player* bot)
+    {
+        for (auto const& kv : bot->GetCombatManager().GetPvECombatRefs())
+        {
+            Unit* const other = kv.second ? kv.second->GetOther(bot) : nullptr;
+            if (!other || !other->IsAlive() || other->GetMap() != bot->GetMap())
+                continue;
+            // Evading proper (on its way home) ends the fight by itself. The core's no-path evade TIMER does not:
+            // it runs while the creature cannot reach its victim, which is this shape until the tank stands at the
+            // route's end (WD17-ii fix round 3), and the creature still fights the party meanwhile.
+            if (other->GetCombatManager().GetEvadeState() != EVADE_STATE_NONE)
+                continue;
+            if (bot->GetExactDistSq(other) > DC_ENGAGEMENT_RADIUS * DC_ENGAGEMENT_RADIUS)
+                continue;
+            // ReachOf fights from the route's end only a creature that fights the party and holds its spot: the two
+            // cheap reads first, the path probes after.
+            if (other->isMoving() || !DcEngageGeometry::FightsParty(bot, other))
+                continue;
+            if (DcEngageGeometry::ReachForFight(bot, other) == DcStuckCombatRules::Reach::FromRouteEnd)
+                return true;
+        }
+        return false;
+    }
 }
 
 bool DungeonClearBreakStuckCombatTrigger::IsActive()
@@ -2028,7 +2093,8 @@ bool DungeonClearBreakStuckCombatTrigger::IsActive()
     bool const hasHolder =
         hasAttacker || hasVictim ||
         DungeonClearMath::IsHolderProsecutingFight(legitimateHolder, seenHolderDist,
-                                                   DC_ENGAGE_RANGE, closing);
+                                                   DC_ENGAGE_RANGE, closing) ||
+        HasHolderFoughtFromRouteEnd(bot);
 
     bool const phantom =
         DungeonClearMath::IsPhantomCombat(/*inCombat*/ true, hasAttacker, hasVictim, hasHolder);

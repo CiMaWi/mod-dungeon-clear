@@ -14,6 +14,7 @@
 #include "Position.h"
 #include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearMath.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcStuckCombatRules.h"
 
 class Player;
 class Unit;
@@ -619,6 +620,26 @@ public:
     // cheaper and more precise here than the strided boss pathfinder behind
     // IsReachable.
     static bool IsLevelReachable(Player* bot, Unit* u);
+
+    // Does `u` fight `bot`'s party: alive, in combat, its victim a member or a member's pet?
+    static bool FightsParty(Player* bot, Unit* u);
+
+    // The one reach rule for a creature the party fights (DcStuckCombatRules::ReachOf, dungeons WD17-ii), shared by
+    // the at-boss engage, the stuck-combat hatch and the members' assist: one PathGenerator probe from the bot.
+    // FromRouteEnd sets `standAt` to the route's walkable end, the spot to fight it from.
+    // What one ReachForFight probe saw, for the trace that reads a verdict (the stuck-combat force-clear's line).
+    struct ReachProbe
+    {
+        uint32 pathType = 0;
+        bool found = false;
+        bool complete = false;
+        float endToTarget = -1.0f;
+        bool fightsParty = false;
+        bool holds = false;
+        Position end;
+    };
+    static DcStuckCombatRules::Reach ReachForFight(Player* bot, Unit* u, Position* standAt = nullptr,
+                                                   ReachProbe* probe = nullptr);
 
     // The same question about a bare POINT rather than a creature, with no
     // same-level fast path and no detour bound: is there a complete

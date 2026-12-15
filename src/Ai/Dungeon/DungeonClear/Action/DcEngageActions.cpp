@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "CombatManager.h"
 #include "Creature.h"
 #include "EventLog.h"
 #include "CreatureAI.h"
@@ -1158,6 +1159,42 @@ bool DungeonClearEngageBossAction::Execute(Event event)
                   "in (boss {:.1f}yd away)",
                   bot->GetName(), next->name, bot->GetExactDist(boss));
         return true;
+    }
+
+    // A BOSS BEYOND THE ROUTE'S END THAT ALREADY FIGHTS THE PARTY is fought from the route's end (dungeons WD17-ii,
+    // DcStuckCombatRules::ReachOf). The walk-in to its own spot stops short or is refused, so the tank stands at the
+    // route's walkable end and engages from there; the ranged reach it, melee where the step allows.
+    {
+        Position standAt;
+        if (DcEngageGeometry::ReachForFight(bot, boss, &standAt) == DcStuckCombatRules::Reach::FromRouteEnd)
+        {
+            constexpr float kAtRouteEnd = 1.5f;
+            if (bot->GetExactDist(standAt) > kAtRouteEnd)
+            {
+                bool const moved = DcMoveTo(bot->GetMapId(), standAt.GetPositionX(), standAt.GetPositionY(),
+                                            standAt.GetPositionZ(), /*idle*/ false, /*react*/ false,
+                                            /*normal_only*/ false, /*exact_waypoint*/ true,
+                                            MovementPriority::MOVEMENT_COMBAT);
+                if (moved || bot->isMoving() || DcMoveDeferred(MovementPriority::MOVEMENT_COMBAT))
+                {
+                    ClearStall(context);
+                    return true;
+                }
+            }
+            LOG_INFO("playerbots.dungeonclear",
+                     "[DC:{}] engage boss: {} stands {:.1f}yd beyond the route's end and fights the party -> "
+                     "engaging it from the route's end ({:.1f}yd from it)",
+                     bot->GetName(), next->name, boss->GetExactDist(standAt), bot->GetExactDist(boss));
+            DcMovement::StopBot(bot, DcMovement::Stop::Soft);
+            bot->SetSelection(boss->GetGUID());
+            if (!bot->HasInArc(CAST_ANGLE_IN_FRONT, boss))
+                ServerFacade::instance().SetFacingTo(bot, boss);
+            context->GetValue<Unit*>(DcKey::Stock::CurrentTarget)->Set(boss);
+            bot->Attack(boss, botAI->IsMelee(bot));
+            botAI->ChangeEngine(BOT_STATE_COMBAT);
+            ClearStall(context);
+            return true;
+        }
     }
 
     DcApproachState& appr = context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get();
@@ -3235,10 +3272,64 @@ bool DungeonClearBreakStuckCombatAction::Execute(Event /*event*/)
     // `.combatstop` does — end combat AND remove ourselves from every threat list, so
     // the far/unreachable/stationary holder that ghost-flagged us releases the
     // reference instead of re-adding it next tick.
+    //
+    // Counted (dungeons WD17, DcStuckCombatRules::NoteForceClear): the party's clears at the run's point, on the run's
+    // owner. A combat cleared again and again there writes one `stuck combat` row with the point, for the nights;
+    // the hatch goes on, and so does the run.
+    Map* const map = bot->GetMap();
+    Player* owner = DcLeaderSignal::FindRunOwner(bot);
+    PlayerbotAI* ownerAI = owner && owner->GetMap() == map ? GET_PLAYERBOT_AI(owner) : nullptr;
+    if (!ownerAI)
+    {
+        owner = bot;
+        ownerAI = botAI;
+    }
+    DcRunState& run = DcRun::Of(ownerAI);
+    uint32 const point = DcActionShared::RunPoint(ownerAI, map);
+    bool const rowDue = run.enabled && map && DcStuckCombatRules::NoteForceClear(run.forceClears, point);
     LOG_INFO("playerbots.dungeonclear",
              "[DC:{}] stuck-combat: flagged in combat with nothing reachable and coming "
-             "for us past the timeout -> force-clearing combat + threat",
-             bot->GetName());
+             "for us past the timeout -> force-clearing combat + threat ({} at this point{})",
+             bot->GetName(), run.forceClears.count, rowDue ? ", stuck combat row" : "");
+    if (rowDue)
+        EventLog::DungeonRun(owner, run.runMap ? run.runMap : map->GetId(),
+                             DcRunRowRules::StuckWord(DcRunRowRules::Stuck::Combat), point);
+
+    // Trace (WD17-ii): one line per holder in the engagement radius, with what the reach probe sees from this bot and
+    // from the party's tank, so a force-clear of a real fight shows which half of the reach rule missed it.
+    auto reachWord = [](DcStuckCombatRules::Reach r) -> char const*
+    {
+        return r == DcStuckCombatRules::Reach::Walk ? "walk"
+             : r == DcStuckCombatRules::Reach::FromRouteEnd ? "from-route-end" : "none";
+    };
+    Player* const tank = AI_VALUE(Player*, DcKey::PartyTank);
+    for (auto const& kv : bot->GetCombatManager().GetPvECombatRefs())
+    {
+        Unit* const other = kv.second ? kv.second->GetOther(bot) : nullptr;
+        if (!other || !other->IsAlive() || other->GetMap() != map)
+            continue;
+        if (bot->GetExactDistSq(other) > DC_ENGAGEMENT_RADIUS * DC_ENGAGEMENT_RADIUS)
+            continue;
+        DcEngageGeometry::ReachProbe mine;
+        DcStuckCombatRules::Reach const myReach = DcEngageGeometry::ReachForFight(bot, other, nullptr, &mine);
+        Player* const from = tank && tank->GetMap() == map ? tank : bot;
+        DcEngageGeometry::ReachProbe theirs = mine;
+        DcStuckCombatRules::Reach tankReach = myReach;
+        if (from != bot)
+            tankReach = DcEngageGeometry::ReachForFight(from, other, nullptr, &theirs);
+        Unit* const victim = other->GetVictim();
+        LOG_INFO("playerbots.dungeonclear",
+                 "[DC:{}] stuck-combat holder {}: {:.1f}yd from me (dz {:.1f}), evading={}, moving={}, victim={}, "
+                 "fightsParty={}; my probe type=0x{:x} found={} complete={} end {:.1f}yd from it -> {}; tank {} "
+                 "probe type=0x{:x} found={} complete={} end {:.1f}yd from it, tank {:.1f}yd from that end and "
+                 "{:.1f}yd from it -> {}",
+                 bot->GetName(), other->GetName(), bot->GetExactDist(other),
+                 other->GetPositionZ() - bot->GetPositionZ(),
+                 other->GetCombatManager().IsInEvadeMode(), other->isMoving(), victim ? victim->GetName() : "-",
+                 mine.fightsParty, mine.pathType, mine.found, mine.complete, mine.endToTarget, reachWord(myReach),
+                 from->GetName(), theirs.pathType, theirs.found, theirs.complete, theirs.endToTarget,
+                 from->GetExactDist(theirs.end), from->GetExactDist(other), reachWord(tankReach));
+    }
     bot->CombatStop();
     bot->GetThreatMgr().RemoveMeFromThreatLists();
     return true;

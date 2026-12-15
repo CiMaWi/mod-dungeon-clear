@@ -1466,6 +1466,84 @@ bool DcEngageGeometry::IsReachable(Player* bot, float x, float y, float z)
     // based stuck detector still catches truly unreachable destinations.
     return ChunkedPathfinder::IsReachable(bot, x, y, z);
 }
+bool DcEngageGeometry::FightsParty(Player* bot, Unit* u)
+{
+    if (!bot || !u || !u->IsAlive() || !u->IsInCombat())
+        return false;
+    Unit* const victim = u->GetVictim();
+    Player* const owner = victim ? victim->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr;
+    return owner && (owner == bot || owner->IsInSameGroupWith(bot));
+}
+
+DcStuckCombatRules::Reach DcEngageGeometry::ReachForFight(Player* bot, Unit* u, Position* standAt, ReachProbe* probe)
+{
+    using DcStuckCombatRules::Reach;
+    if (!bot || !u || !bot->IsInWorld() || !u->IsInWorld() || bot->GetMap() != u->GetMap())
+        return Reach::None;
+
+    // Complete means the route ends at the creature (within contact); the stock generator can call a route NORMAL
+    // that stops at the nearest polygon a few yards short of a creature off the mesh. A creature further off the floor
+    // has no polygon within the generator's search at its spot at all (NOPATH, DM east): the route toward it is then
+    // the route to the walkable point nearest it (DcStuckCombatRules::RouteToward), searched only for a creature that
+    // fights the party and holds its spot, the only case ReachOf fights from a route's end. No mmap (NOT_USING_PATH)
+    // walks straight, as IsReachable treats it.
+    using DcStuckCombatRules::kContact;
+    using DcStuckCombatRules::Route;
+    auto probeTo = [bot, u](float x, float y, float z, uint32& type, G3D::Vector3& end) -> Route
+    {
+        PathGenerator gen(bot);
+        gen.CalculatePath(x, y, z, /*forceDest*/ false);
+        type = gen.GetPathType();
+        bool const straight = (type & PATHFIND_NOT_USING_PATH) != 0;
+        Route r;
+        r.found = straight || (!(type & (PATHFIND_NOPATH | PATHFIND_SHORTCUT)) && !gen.GetPath().empty());
+        end = gen.GetActualEndPosition();
+        float const toGoal = Position(x, y, z).GetExactDist(end.x, end.y, end.z);
+        r.endToTarget = r.found ? u->GetExactDist(end.x, end.y, end.z) : -1.0f;
+        r.complete = r.found && (straight || (!(type & PATHFIND_INCOMPLETE) && toGoal <= kContact));
+        return r;
+    };
+    bool const fightsParty = FightsParty(bot, u);
+    bool const holds = !u->isMoving();
+    uint32 type = 0;
+    G3D::Vector3 end;
+    Route const direct = probeTo(u->GetPositionX(), u->GetPositionY(), u->GetPositionZ(), type, end);
+    Route route = direct;
+    if (!(direct.found && direct.complete) && fightsParty && holds)
+    {
+        constexpr float kFloorStep = 5.0f;  // the stock generator's vertical search
+        NavmeshSnap::Result const floor = NavmeshSnap::Snap(bot->GetMap(), u->GetPositionX(), u->GetPositionY(),
+                                                            u->GetPositionZ(), DcStuckCombatRules::kRouteEndReach,
+                                                            kFloorStep);
+        if (floor.ok)
+        {
+            uint32 nearType = 0;
+            G3D::Vector3 nearEnd;
+            Route const toNearest = probeTo(floor.x, floor.y, floor.z, nearType, nearEnd);
+            route = DcStuckCombatRules::RouteToward(direct, toNearest);
+            if (toNearest.found && toNearest.complete)
+            {
+                type = nearType;
+                end = nearEnd;
+            }
+        }
+    }
+    Reach const reach = DcStuckCombatRules::ReachOf(route.found, route.complete, route.endToTarget, fightsParty, holds);
+    if (probe)
+    {
+        probe->pathType = type;
+        probe->found = route.found;
+        probe->complete = route.complete;
+        probe->endToTarget = u->GetExactDist(end.x, end.y, end.z);
+        probe->fightsParty = fightsParty;
+        probe->holds = holds;
+        probe->end.Relocate(end.x, end.y, end.z);
+    }
+    if (reach == Reach::FromRouteEnd && standAt)
+        standAt->Relocate(end.x, end.y, end.z);
+    return reach;
+}
+
 bool DcEngageGeometry::IsLevelReachable(Player* bot, Unit* u)
 {
     if (!bot || !u)

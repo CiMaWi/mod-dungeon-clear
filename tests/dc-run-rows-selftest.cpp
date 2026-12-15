@@ -89,6 +89,8 @@ int main()
 
     // The stuck row (dungeons WD18): an event step that failed after its retry.
     Check(Same(DcRunRowRules::StuckWord(DcRunRowRules::Stuck::Event), "stuck event"), "stuck event");
+    // And a combat force-cleared again and again at one point (dungeons WD17).
+    Check(Same(DcRunRowRules::StuckWord(DcRunRowRules::Stuck::Combat), "stuck combat"), "stuck combat");
 
     // Minutes: rounded, 0 for an unknown start, across getMSTime's wrap.
     Check(DcRunRowRules::Minutes(0, 600000) == 0, "unknown start -> 0");
