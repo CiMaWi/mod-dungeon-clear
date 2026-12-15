@@ -377,7 +377,7 @@ inline constexpr DcSettingDef kDcSettings[] =
     // during the walk-in), so this measures a true stall — an unreachable
     // straggler or respawn churn — not the time to clear. It is also PAUSED while
     // the party fights, rests, loots or regroups between pulls, so only ready
-    // time counts (DungeonClearMath::RoomClearGiveUpDue). 0 = never give up.
+    // time counts (DcRoomClearRules::RoomClearGiveUpDue). 0 = never give up.
     // Max 600s. (Old 30s default tripped before the tank even reached the room.)
     { "ClearRoomBeforeBoss",   DcType::Bool,   1,   0,    1,  true  },
     { "RoomClearTimeout",      DcType::UInt, 180,   0,  600,  true  },

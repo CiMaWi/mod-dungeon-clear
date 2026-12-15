@@ -13,6 +13,7 @@
 #include <limits>
 #include <vector>
 
+#include "DcRoomClearRules.h"
 #include "G3D/Vector3.h"
 #include "Position.h"
 
@@ -1018,64 +1019,10 @@ namespace DungeonClearMath
         return ChaseVerdict::Hold;
     }
 
-    // --- room-clear give-up clock ------------------------------------------
-    // State for the room-trash value's no-progress valve (RoomClearTimeout).
-    struct RoomClearClock
-    {
-        std::uint32_t lastRemaining = 0;  // count at the last progress (0 = none yet)
-        std::uint32_t idleMs = 0;         // observed ready time since that progress
-        std::uint32_t lastTickMs = 0;     // when the clock last ran (0 = never)
-    };
-
-    // The longest gap between two evaluations that still counts as observed. The
-    // value polls every 500ms while it is read; a longer gap means nobody read it —
-    // the at-boss gate stops reaching it while the party rests or loots — and
-    // time nobody watched must not be charged as "stalled".
-    inline constexpr std::uint32_t DC_ROOM_CLEAR_MAX_OBSERVED_GAP_MS = 2000;
-
-    // One tick of the no-progress valve (pure). True once the room-clear should be
-    // given up on: `idleMs` of READY time has passed with the remaining count never
-    // dropping.
-    //
-    // Only time the party could have been pulling counts. A `busy` tick (in combat,
-    // resting, looting, or not yet set) and an unobserved gap pause the clock
-    // instead of re-arming it, so a room whose packs each need a fight plus a
-    // full-mana rest (Karazhan's Banquet Hall: eight to nine elites per formation)
-    // does not read as stalled between formations, while a respawn churn that never
-    // lowers the count still adds up its ready gaps and gives up.
-    //
-    // Outside the room (`inRoom` false) the clock is held re-armed: the travel leg
-    // is not a stall. Progress (a smaller count, or the first sighting) re-arms it.
-    inline bool RoomClearGiveUpDue(RoomClearClock& c, std::uint32_t remaining, bool inRoom,
-                                   bool busy, std::uint32_t now, std::uint32_t timeoutMs)
-    {
-        std::uint32_t const prevTick = c.lastTickMs;
-        c.lastTickMs = now ? now : 1;
-
-        if (remaining == 0)
-        {
-            c.lastRemaining = 0;
-            c.idleMs = 0;
-            return false;
-        }
-        if (!inRoom || c.lastRemaining == 0 || remaining < c.lastRemaining)
-        {
-            c.lastRemaining = remaining;
-            c.idleMs = 0;
-            return false;
-        }
-        // A patroller walking into the radius raises the count. Track the new high
-        // so that killing it reads as progress, but leave the idle time alone.
-        if (remaining > c.lastRemaining)
-            c.lastRemaining = remaining;
-
-        // `now >= prevTick` guards the unsigned subtraction against a clock wrap.
-        std::uint32_t const elapsed = (prevTick && now >= prevTick) ? now - prevTick : 0;
-        if (!busy && elapsed <= DC_ROOM_CLEAR_MAX_OBSERVED_GAP_MS)
-            c.idleMs += elapsed;
-
-        return timeoutMs && c.idleMs > timeoutMs;
-    }
+    // --- room-clear give-up clock: game-free in DcRoomClearRules.h (pinned by its selftest) ---
+    using DcRoomClearRules::DC_ROOM_CLEAR_MAX_OBSERVED_GAP_MS;
+    using DcRoomClearRules::RoomClearClock;
+    using DcRoomClearRules::RoomClearGiveUpDue;
 
     // Engage-fizzle handoff latch (pure). An advanced-pull "camp fight" ended with
     // the tank out of combat but the pulled pack still ALIVE and IDLE — the drag
@@ -1628,13 +1575,7 @@ namespace DungeonClearMath
         return best;
     }
 
-    // Lane refusals were measured against the room as it stood; a kill since then
-    // (fewer live room-trash units than when the list was written) can open any of
-    // them, so the list is dropped and every pack is measured again.
-    inline bool ShouldDropLaneRefusals(uint32_t liveNow, uint32_t liveAtWrite)
-    {
-        return liveNow < liveAtWrite;
-    }
+    using DcRoomClearRules::ShouldDropLaneRefusals;  // DcRoomClearRules.h
 
     // Whether the walk to a room-clear stand spot rounds the pack on its commit
     // ring. The ring is a 2D circle snapped to the navmesh at the PACK's height,

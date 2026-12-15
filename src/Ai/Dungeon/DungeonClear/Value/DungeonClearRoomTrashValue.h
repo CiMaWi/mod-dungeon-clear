@@ -7,6 +7,7 @@
 #define _PLAYERBOT_DUNGEONCLEARROOMTRASHVALUE_H
 
 #include "Value.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRoomClearRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearMath.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 
@@ -35,6 +36,10 @@ public:
     {
     }
 
+    // Kills among the room's trash seen for the current boss (DcRoomClearRules::Seen::kills), as of the last
+    // calculation; reset with the boss. Moves only on a kill, unlike the value's own size.
+    uint32 Kills() const { return seen.kills; }
+
 protected:
     GuidVector Calculate() override;
 
@@ -42,7 +47,8 @@ private:
     // No-progress give-up bookkeeping (see Calculate). bossEntry detects a boss
     // change so the latch self-resets across bosses/runs without external wiring.
     uint32 trackedBoss = 0;
-    DungeonClearMath::RoomClearClock clock;
+    DcRoomClearRules::RoomClearClock clock;
+    DcRoomClearRules::Seen seen;
     bool   gaveUp = false;
     bool   noteSent = false;
     // Last kept-count we emitted the exclusion-breakdown diagnostic for; the log

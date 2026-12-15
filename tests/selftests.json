@@ -76,6 +76,13 @@
                 "src"
             ],
             "success": "dc-handin-rules: \\d+ passed, 0 failed"
+        },
+        {
+            "file": "dc-room-clear-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-room-clear-rules: \\d+ passed, 0 failed"
         }
     ]
 }

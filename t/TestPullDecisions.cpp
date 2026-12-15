@@ -401,9 +401,9 @@ TEST(DcPullAnchoredCampFight, ResetDropsTheRoomLatchAndRefusals)
     DcPullContext pull;
     pull.roomCampFight = true;
     pull.laneRefused.push_back(ObjectGuid::Empty);
-    pull.laneRefusedLive = 24;
+    pull.laneRefusedKills = 24;
     pull.Reset();
     EXPECT_FALSE(pull.roomCampFight);
     EXPECT_TRUE(pull.laneRefused.empty());
-    EXPECT_EQ(pull.laneRefusedLive, 0u);
+    EXPECT_EQ(pull.laneRefusedKills, 0u);
 }

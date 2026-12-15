@@ -10,6 +10,7 @@
 
 #include "DcDoorIndex.h"
 #include "DungeonClearMath.h"
+#include "Ai/Dungeon/DungeonClear/Value/DungeonClearRoomTrashValue.h"
 #include "DungeonClearTuning.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
 #include <algorithm>
@@ -1365,17 +1366,26 @@ namespace
         return live;
     }
 
+    // Kills among the room trash seen for the next boss (DcRoomClearRules::Seen).
+    // The live list's own size is no measure of one: the filter's exclusions move
+    // as the tank walks (WDL3).
+    uint32 RoomKills(AiObjectContext* ctx)
+    {
+        auto const* value = dynamic_cast<DungeonClearRoomTrashValue const*>(
+            ctx->GetValue<GuidVector>(DcKey::RoomTrashRemaining));
+        return value ? value->Kills() : 0;
+    }
+
     // The refusal list was measured against the room as it stood; drop it once a
-    // kill has changed that room (DungeonClearMath::ShouldDropLaneRefusals).
-    DcPullContext& PrunedLaneRefusals(AiObjectContext* ctx, std::size_t liveNow)
+    // kill has changed that room (DcRoomClearRules::ShouldDropLaneRefusals).
+    DcPullContext& PrunedLaneRefusals(AiObjectContext* ctx)
     {
         DcPullContext& pull = ctx->GetValue<DcPullContext&>(DcKey::PullContext)->Get();
         if (!pull.laneRefused.empty() &&
-            DungeonClearMath::ShouldDropLaneRefusals(static_cast<uint32>(liveNow),
-                                                     pull.laneRefusedLive))
+            DcRoomClearRules::ShouldDropLaneRefusals(RoomKills(ctx), pull.laneRefusedKills))
         {
             pull.laneRefused.clear();
-            pull.laneRefusedLive = 0;
+            pull.laneRefusedKills = 0;
         }
         return pull;
     }
@@ -1423,7 +1433,7 @@ Unit* DcTargeting::NearestRoomTrash(Player* bot, AiObjectContext* ctx)
         return nullptr;
 
     std::vector<Unit*> const live = LiveRoomTrash(bot, ctx);
-    DcPullContext const& pull = PrunedLaneRefusals(ctx, live.size());
+    DcPullContext const& pull = PrunedLaneRefusals(ctx);
 
     // A room whose off-level packs count however long their route is
     // (RoomAggroBoss::detourReachable) pulls them last: a balcony straight
@@ -1458,7 +1468,7 @@ void DcTargeting::RefuseRoomLane(Player* bot, AiObjectContext* ctx, Unit* trash,
         return;
 
     std::vector<Unit*> const live = LiveRoomTrash(bot, ctx);
-    DcPullContext& pull = PrunedLaneRefusals(ctx, live.size());
+    DcPullContext& pull = PrunedLaneRefusals(ctx);
     auto refuse = [&](Unit* u)
     {
         if (!InLaneRefused(pull, u->GetGUID()))
@@ -1469,7 +1479,7 @@ void DcTargeting::RefuseRoomLane(Player* bot, AiObjectContext* ctx, Unit* trash,
         if (u->GetExactDist2d(trash) <= packRadius &&
             std::fabs(u->GetPositionZ() - trash->GetPositionZ()) <= DC_Z_LEVEL_TOLERANCE)
             refuse(u);
-    pull.laneRefusedLive = static_cast<uint32>(live.size());
+    pull.laneRefusedKills = RoomKills(ctx);
 }
 
 bool DcTargeting::HasUnrefusedRoomTrash(Player* bot, AiObjectContext* ctx, Unit* except)
@@ -1478,7 +1488,7 @@ bool DcTargeting::HasUnrefusedRoomTrash(Player* bot, AiObjectContext* ctx, Unit*
         return false;
 
     std::vector<Unit*> const live = LiveRoomTrash(bot, ctx);
-    DcPullContext const& pull = PrunedLaneRefusals(ctx, live.size());
+    DcPullContext const& pull = PrunedLaneRefusals(ctx);
     // The boss-side ring is no clean alternative while anything outside it lives:
     // PickRoomTrashIndex takes it only after the rest, refused or not. Counting it
     // here would refuse an outside pack, hand it straight back as the pick, and
@@ -1507,7 +1517,8 @@ bool DcTargeting::IsRoomLaneRefused(Player* bot, AiObjectContext* ctx, ObjectGui
     // Cheap common case first: nothing refused, no list walk.
     if (ctx->GetValue<DcPullContext&>(DcKey::PullContext)->Get().laneRefused.empty())
         return false;
-    DcPullContext const& pull = PrunedLaneRefusals(ctx, LiveRoomTrash(bot, ctx).size());
+    LiveRoomTrash(bot, ctx);  // calculates the room-trash value, its kills with it
+    DcPullContext const& pull = PrunedLaneRefusals(ctx);
     return InLaneRefused(pull, guid);
 }
 
