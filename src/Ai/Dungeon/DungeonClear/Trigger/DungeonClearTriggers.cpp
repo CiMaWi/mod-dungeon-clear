@@ -4,6 +4,7 @@
  */
 
 #include "DungeonClearTriggers.h"
+#include "Ai/Dungeon/DungeonClear/Action/DcWipeActions.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcBossStandDown.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 
@@ -912,9 +913,13 @@ bool DungeonClearPartyDiedTrigger::IsActive()
     // rez trigger on every bot is the other, covering a dead leader).
     // Disable runs the classic funnel; Regroup is the raid wipe verdict — the
     // same action routes it to the entrance regroup instead (the run continues).
-    DcRezDecision::Outcome const outcome = DcRezRecovery::Evaluate(bot).verdict.outcome;
-    return outcome == DcRezDecision::Outcome::Disable ||
-           outcome == DcRezDecision::Outcome::Regroup;
+    // A 5-man party of bots with no raiser left (dungeons WD19): the bodies release on their own ways back and rejoin
+    // (DcWipe::NoteBody), so the want of a raiser no longer ends the run.
+    DcRezDecision::Result const verdict = DcRezRecovery::Evaluate(bot).verdict;
+    if (verdict.outcome == DcRezDecision::Outcome::Disable && verdict.reason == DcRezDecision::Reason::NoRezzer &&
+        DcWipe::RunsBack(bot))
+        return false;
+    return verdict.outcome == DcRezDecision::Outcome::Disable || verdict.outcome == DcRezDecision::Outcome::Regroup;
 }
 
 bool DungeonClearRezPartyTrigger::IsActive()

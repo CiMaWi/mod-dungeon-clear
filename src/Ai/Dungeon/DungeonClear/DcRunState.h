@@ -297,6 +297,10 @@ struct DcRunState
     DcWipeRecovery wipe;
     DcWipeHold wipeHold;
     DcWipeRules::Count wipeCount;
+    // `away` (dungeons WD19): the run's owner away on its own way back (a death short of a wipe), on this member's own
+    // state: stamped by the owner's body on the members on its map before it releases (or by a member risen alone
+    // with no owner inside), cleared by the owner when it rises inside; a member alive inside past its bound leaves.
+    DcAwayOwner away;
 
     // === Blackwing Lair — Razorgore's orb and egg run (leader-owned) =============
     // The one encounter DC orchestrates from INSIDE a raid fight (see

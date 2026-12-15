@@ -158,6 +158,8 @@ struct DcAwayOwner
 {
     uint32_t instanceId = 0;  // the run's instance
     uint32_t sinceMs = 0;     // getMSTime() of the owner's release (0: no owner away)
+    bool wiped = false;       // the party died inside while the owner was away (set on the member by the last body,
+                              // or by a member risen alone that finds nobody alive inside): the owner's Rise::Wipe
 };
 
 namespace DcWipeRules
