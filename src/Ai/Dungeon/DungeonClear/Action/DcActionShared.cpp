@@ -344,44 +344,75 @@ namespace DcActionShared
         }
     }
 
+    void WriteRunBossRow(Player* owner, PlayerbotAI* ownerAI, Map* map, uint32 completedMask,
+                         std::list<DungeonEncounter const*> const* encounters, uint32 creditedBits)
+    {
+        DcRunState& run = DcRun::Of(ownerAI);
+        uint32 roster = 0;
+        uint32 const index = BossIndexOf(ownerAI, map, completedMask, roster);
+        EventLog::DungeonRun(owner, run.runMap ? run.runMap : map->GetId(), "boss", index, roster);
+
+        // The sections this credit ended, on the run's own roster (already wing filtered), in their order. A boss
+        // the run's team passes as an objective still cuts its section (DcSectionPoints::Points), so the numbers are
+        // the ones `dc sections` lists. A section still pending from an earlier credit of the same fight is written
+        // here: its party went on and killed another section's boss (DcSectionRules).
+        std::vector<DungeonBossInfo> const bosses =
+            ownerAI->GetAiObjectContext()->GetValue<std::vector<DungeonBossInfo>>(DcKey::DungeonBosses)->Get();
+        uint32 const runMap = run.runMap ? run.runMap : map->GetId();
+        DcSectionRules::Model const model =
+            DcSectionRules::Build(DcSectionPoints::Points(runMap, bosses, encounters), DcSectionRules::Pos{}, {});
+        std::vector<uint32> ended;
+        for (uint32 bit = 0; bit < 32; ++bit)
+            if (creditedBits & (1u << bit))
+                if (uint32 const number = model.SectionOfBoss(bit))
+                    ended.push_back(number);
+        std::sort(ended.begin(), ended.end());
+        ended.erase(std::unique(ended.begin(), ended.end()), ended.end());
+        for (uint32 const number : ended)
+            if (uint32 const passed =
+                    DcSectionRules::OnBossDown(run.section, number, static_cast<uint32>(model.sections.size())))
+                EventLog::DungeonRun(owner, runMap, "section", passed);
+    }
+
     void WriteBossRow(Map* map, uint32 completedMask, std::list<DungeonEncounter const*> const* encounters,
                       uint32 creditedBits)
     {
         if (!map || !map->IsDungeon())
             return;
         Map::PlayerList const& players = map->GetPlayers();
+        bool written = false;
         for (Map::PlayerList::const_iterator itr = players.begin(); itr != players.end(); ++itr)
         {
             Player* const member = itr->GetSource();
             PlayerbotAI* const memberAI = member ? GET_PLAYERBOT_AI(member) : nullptr;
             if (!memberAI || !DcRun::Of(memberAI).enabled)
                 continue;
-            DcRunState& run = DcRun::Of(memberAI);
-            uint32 roster = 0;
-            uint32 const index = BossIndexOf(memberAI, map, completedMask, roster);
-            EventLog::DungeonRun(member, run.runMap ? run.runMap : map->GetId(), "boss", index, roster);
-
-            // The sections this credit ended, on the run's own roster (already wing filtered), in their order. A
-            // boss the run's team passes as an objective still cuts its section (DcSectionPoints::Points), so the
-            // numbers are the ones `dc sections` lists. A section still pending from an earlier credit of the same
-            // fight is written here: its party went on and killed another section's boss (DcSectionRules).
-            std::vector<DungeonBossInfo> const bosses =
-                memberAI->GetAiObjectContext()->GetValue<std::vector<DungeonBossInfo>>(DcKey::DungeonBosses)->Get();
-            uint32 const runMap = run.runMap ? run.runMap : map->GetId();
-            DcSectionRules::Model const model =
-                DcSectionRules::Build(DcSectionPoints::Points(runMap, bosses, encounters), DcSectionRules::Pos{}, {});
-            std::vector<uint32> ended;
-            for (uint32 bit = 0; bit < 32; ++bit)
-                if (creditedBits & (1u << bit))
-                    if (uint32 const number = model.SectionOfBoss(bit))
-                        ended.push_back(number);
-            std::sort(ended.begin(), ended.end());
-            ended.erase(std::unique(ended.begin(), ended.end()), ended.end());
-            for (uint32 const number : ended)
-                if (uint32 const passed =
-                        DcSectionRules::OnBossDown(run.section, number, static_cast<uint32>(model.sections.size())))
-                    EventLog::DungeonRun(member, runMap, "section", passed);
+            WriteRunBossRow(member, memberAI, map, completedMask, encounters, creditedBits);
+            written = true;
         }
+        if (written || !creditedBits)
+            return;
+
+        // No owner on the map: one away on its own way back (dungeons WD19) has its members' markers here. They keep
+        // the credit (this map's thread, their own state), and the owner writes the rows when it is back inside.
+        uint32 const now = getMSTime();
+        uint32 kept = 0;
+        for (Map::PlayerList::const_iterator itr = players.begin(); itr != players.end(); ++itr)
+        {
+            Player* const member = itr->GetSource();
+            PlayerbotAI* const memberAI = member ? GET_PLAYERBOT_AI(member) : nullptr;
+            if (!memberAI)
+                continue;
+            DcAwayOwner& away = DcRun::Of(memberAI).away;
+            if (DcWipeRules::AwayOwnerLive(away, map->GetInstanceId(), now) &&
+                DcWipeRules::NoteAwayCredit(away, map->GetInstanceId(), completedMask, creditedBits))
+                ++kept;
+        }
+        if (kept)
+            LOG_INFO("playerbots.dungeonclear",
+                     "[DC] boss credited (bits 0x{:x}) while the run's owner is away: kept on {} member(s) for its "
+                     "return",
+                     creditedBits, kept);
     }
 
     uint32 RunPoint(PlayerbotAI* ownerAI, Map* map)

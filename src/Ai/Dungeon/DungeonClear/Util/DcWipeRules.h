@@ -6,7 +6,9 @@
 #ifndef _PLAYERBOT_DCWIPERULES_H
 #define _PLAYERBOT_DCWIPERULES_H
 
+#include <algorithm>
 #include <cstdint>
+#include <vector>
 
 // The game-free half of a wipe in a 5-man run (dungeons WD3b, PLAN §3.7): the whole party is dead, its members
 // release, run back as ghosts, rise at the entrance and try the place once more; a second wipe at the same place ends
@@ -134,7 +136,8 @@ namespace DcWipeRules
     // A ghost past kRecoveryMs (or with no entrance on its map) gives up its way back.
     enum class GiveUp : uint8_t
     {
-        Healer,       // a member: the spirit healer; the run goes on without it (after a wipe the hold ends at its bound)
+        Healer,       // a member: the spirit healer; the run goes on without it (after a wipe the hold ends at
+                      // its bound)
         EndWipedOut,  // the owner after a wipe: the run ends wiped out (WD3b)
         EndFailed,    // the owner's own way back: the run fails and the members inside leave (WD.23's walk out)
     };
@@ -154,12 +157,28 @@ namespace DcWipeRules
 // owner's body before it releases, for every member on its map (the same thread); cleared by the owner when it rises
 // inside, or past the recovery's bound. It tells a member's body and a risen member that the run is live though no
 // owner stands on their map.
+// A boss the members kill meanwhile has no owner on the map to write its `boss` and `section` rows (review of
+// WD17/19/20): the map's thread keeps the credit on the members' markers, and the owner writes the missed rows when it
+// is back inside (its Rise::Rejoin or Rise::Wipe), from the members on its map: no write across maps.
+struct DcAwayCredit
+{
+    uint32_t completedMask = 0;  // the instance's completed-encounter mask right after the credit (the row's index)
+    uint32_t bits = 0;           // the encounter bits the credit set
+};
+
 struct DcAwayOwner
 {
+    DcAwayOwner() = default;
+    DcAwayOwner(uint32_t instance, uint32_t since, bool partyWiped)
+        : instanceId(instance), sinceMs(since), wiped(partyWiped)
+    {
+    }
+
     uint32_t instanceId = 0;  // the run's instance
     uint32_t sinceMs = 0;     // getMSTime() of the owner's release (0: no owner away)
     bool wiped = false;       // the party died inside while the owner was away (set on the member by the last body,
                               // or by a member risen alone that finds nobody alive inside): the owner's Rise::Wipe
+    std::vector<DcAwayCredit> credits;  // the bosses credited while the owner was away, in the order they fell
 };
 
 namespace DcWipeRules
@@ -169,6 +188,65 @@ namespace DcWipeRules
                               uint32_t recoveryMs = kRecoveryMs)
     {
         return away.sinceMs != 0 && away.instanceId == instanceId && !Overdue(away.sinceMs, nowMs, recoveryMs);
+    }
+
+    inline uint32_t BitCount(uint32_t mask)
+    {
+        uint32_t n = 0;
+        for (; mask; mask &= mask - 1)
+            ++n;
+        return n;
+    }
+
+    // A boss credit while no run's owner stands on the map, kept on a member's live marker (the caller checks
+    // AwayOwnerLive): each encounter bit once. False: nothing to keep (another instance, no bits, kept already).
+    inline bool NoteAwayCredit(DcAwayOwner& away, uint32_t instanceId, uint32_t completedMask, uint32_t bits)
+    {
+        if (away.instanceId != instanceId)
+            return false;
+        for (DcAwayCredit const& kept : away.credits)
+            bits &= ~kept.bits;
+        if (!bits)
+            return false;
+        away.credits.push_back(DcAwayCredit{completedMask | bits, bits});
+        return true;
+    }
+
+    // A member's own end of its wait (it sees the owner alive inside before the owner's rise read the markers): the
+    // wait is over, the credits it kept stay for the owner to write.
+    inline void EndAwayWait(DcAwayOwner& away)
+    {
+        if (away.credits.empty())
+        {
+            away = DcAwayOwner{};
+            return;
+        }
+        away.sinceMs = 0;
+        away.wiped = false;
+    }
+
+    // The owner back inside: the credits the members on its map kept, each encounter bit once, in the order the
+    // bosses fell (a later credit's mask holds more bits). Markers of another instance do not count.
+    inline std::vector<DcAwayCredit> MissedCredits(std::vector<DcAwayOwner const*> const& markers,
+                                                   uint32_t instanceId)
+    {
+        std::vector<DcAwayCredit> all;
+        for (DcAwayOwner const* marker : markers)
+            if (marker && marker->instanceId == instanceId)
+                all.insert(all.end(), marker->credits.begin(), marker->credits.end());
+        std::stable_sort(all.begin(), all.end(), [](DcAwayCredit const& a, DcAwayCredit const& b)
+                         { return BitCount(a.completedMask) < BitCount(b.completedMask); });
+        std::vector<DcAwayCredit> missed;
+        uint32_t seen = 0;
+        for (DcAwayCredit const& credit : all)
+        {
+            uint32_t const bits = credit.bits & ~seen;
+            if (!bits)
+                continue;
+            seen |= bits;
+            missed.push_back(DcAwayCredit{credit.completedMask, bits});
+        }
+        return missed;
     }
 }
 

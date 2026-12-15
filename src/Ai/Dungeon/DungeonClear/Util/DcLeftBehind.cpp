@@ -214,7 +214,7 @@ namespace DcLeftBehind
         {
             Player* const member = ref->GetSource();
             if (!member || member == leader || !member->IsInWorld() || !member->IsAlive() ||
-                member->GetMapId() != leader->GetMapId() || member->GetVehicle() || !GET_PLAYERBOT_AI(member))
+                member->GetMap() != leader->GetMap() || member->GetVehicle() || !GET_PLAYERBOT_AI(member))
                 continue;
             float const dist = gate.anchor ? member->GetDistance(*gate.anchor) : leader->GetDistance(member);
             if (dist > gate.maxSpread && dist > strayDist)
@@ -254,11 +254,12 @@ namespace DcLeftBehind
         s.walkBacks = gate.anchor ? DcLeftBehindRules::kMaxWalkBacks : st.walkBacks;
         s.sinceWalkBackMs = st.stepMs ? getMSTimeDiff(st.stepMs, now) : UINT32_MAX;
 
-        // The wait's trace while its idle clock runs (one line per tick of a stretch the bound ends at the latest).
+        // The wait's trace while its idle clock runs (one line per tick of a stretch the bound ends at the latest;
+        // DEBUG: a scenario overlay turns it on).
         if (st.idleSinceMs)
         {
             Position const from = gate.anchor ? *gate.anchor : leader->GetPosition();
-            LOG_INFO("playerbots.dungeonclear",
+            LOG_DEBUG("playerbots.dungeonclear",
                      "[DC:{}] left-behind: waiting on {} ({:.0f}yd from the {} at ({:.1f},{:.1f},{:.1f}) / gate "
                      "{:.0f}, {:.0f}yd from the leader, idle {}s, resumed {}; {})",
                      leader->GetName(), stray->GetName(), strayDist, gate.anchor ? "camp" : "leader",
@@ -279,7 +280,7 @@ namespace DcLeftBehind
                         Player* const member = ref->GetSource();
                         PlayerbotAI* const ai = member && member != leader ? GET_PLAYERBOT_AI(member) : nullptr;
                         if (!ai || !member->IsInWorld() || !member->IsAlive() ||
-                            member->GetMapId() != leader->GetMapId() || member->GetVehicle() || member->isMoving())
+                            member->GetMap() != leader->GetMap() || member->GetVehicle() || member->isMoving())
                             continue;
                         float const dist =
                             gate.anchor ? member->GetDistance(*gate.anchor) : leader->GetDistance(member);

@@ -193,8 +193,14 @@ namespace DcActionShared
     // credit read, `creditedBits` the kill bits of its entries the credit matched; the section of the run's roster
     // they end is written by DcRunStop::NoteFights at the party's next fight start (none after the last section),
     // a section still pending at the next section boss's credit by this call.
+    // With no run's owner on the map, the members' away markers keep the credit (dungeons WD19: the owner away on
+    // its own way back; DcWipeRules::NoteAwayCredit), and the owner writes the rows when it is back inside.
     void WriteBossRow(Map* map, uint32 completedMask, std::list<DungeonEncounter const*> const* encounters,
                       uint32 creditedBits);
+
+    // The rows of one credit on the run's owner: `boss`, and `section` where a section ended (as above).
+    void WriteRunBossRow(Player* owner, PlayerbotAI* ownerAI, Map* map, uint32 completedMask,
+                         std::list<DungeonEncounter const*> const* encounters, uint32 creditedBits);
 
     // The run's place for its wipe rows (dungeons WD3b): the bosses of the run's roster down in `map`'s instance,
     // counted as the boss row counts them. 0 before the first kill.

@@ -106,6 +106,53 @@ int main()
     Check(DcWipeRules::AwayOwnerLive(away, 7u, wipe + DcWipeRules::kRecoveryMs - 1u), "just before the bound: live");
     Check(!DcWipeRules::AwayOwnerLive(away, 7u, wipe + DcWipeRules::kRecoveryMs), "at the bound: no longer");
 
+    // A boss the members kill while the owner is away (review of WD17/19/20): kept on the members' markers, written
+    // by the owner once, in order, when it is back.
+    {
+        DcAwayOwner a{7u, wipe, false};
+        DcAwayOwner b{7u, wipe, false};
+        DcAwayOwner c{7u, wipe, false};
+        // The first boss (bit 1) falls with bit 0 down before: every member on the map keeps it.
+        Check(DcWipeRules::NoteAwayCredit(a, 7u, 0x3u, 0x2u) && DcWipeRules::NoteAwayCredit(b, 7u, 0x3u, 0x2u),
+              "a boss credited while the owner is away: kept on the members' markers");
+        Check(a.credits.size() == 1u && a.credits[0].bits == 0x2u && a.credits[0].completedMask == 0x3u,
+              "the kept credit holds its bit and the mask after it (the row's index)");
+        Check(!DcWipeRules::NoteAwayCredit(a, 7u, 0x3u, 0x2u) && a.credits.size() == 1u,
+              "the same bit again: kept once");
+        Check(!DcWipeRules::NoteAwayCredit(a, 8u, 0x2u, 0x2u) && a.credits.size() == 1u,
+              "another instance's credit: not this run's");
+        Check(!DcWipeRules::NoteAwayCredit(a, 7u, 0x3u, 0u), "no bit: nothing kept");
+        // The second boss (bit 3) falls later; member c rose inside only after the first (it holds the second only).
+        Check(DcWipeRules::NoteAwayCredit(a, 7u, 0xbu, 0x8u) && DcWipeRules::NoteAwayCredit(b, 7u, 0xbu, 0x8u) &&
+                  DcWipeRules::NoteAwayCredit(c, 7u, 0xbu, 0x8u),
+              "a second boss while the owner is still away: kept after the first");
+        DcAwayOwner other{9u, wipe, false};
+        DcWipeRules::NoteAwayCredit(other, 9u, 0x1u, 0x1u);
+        // c first, so the order comes from the masks, not from the member read first.
+        std::vector<DcAwayCredit> const missed = DcWipeRules::MissedCredits({&c, &a, &b, &other, nullptr}, 7u);
+        Check(missed.size() == 2u, "the owner back: two bosses down, two boss rows (none lost, none twice)");
+        Check(missed.size() == 2u && missed[0].bits == 0x2u && missed[0].completedMask == 0x3u &&
+                  missed[1].bits == 0x8u && missed[1].completedMask == 0xbu,
+              "the rows in the order the bosses fell, each with its own index");
+        Check(DcWipeRules::MissedCredits({&other}, 7u).empty(), "another instance's marker: no row");
+        Check(DcWipeRules::MissedCredits({&away}, 7u).empty(), "no boss down while away: no row");
+
+        // Two bosses in one fight: one credit of two bits, written as one credit.
+        DcAwayOwner both{7u, wipe, false};
+        DcWipeRules::NoteAwayCredit(both, 7u, 0x7u, 0x6u);
+        std::vector<DcAwayCredit> const one = DcWipeRules::MissedCredits({&both, &both}, 7u);
+        Check(one.size() == 1u && one[0].bits == 0x6u, "two bosses in one credit: one entry, read once");
+
+        // A member that sees the owner alive before the owner's rise read the markers keeps its credits.
+        DcWipeRules::EndAwayWait(a);
+        Check(!DcWipeRules::AwayOwnerLive(a, 7u, wipe + 1000u) && a.credits.size() == 2u && a.instanceId == 7u,
+              "a member's own end of the wait: no longer waiting, its credits stay for the owner");
+        Check(DcWipeRules::MissedCredits({&a}, 7u).size() == 2u, "the owner reads them after the member's end");
+        DcAwayOwner bare{7u, wipe, true};
+        DcWipeRules::EndAwayWait(bare);
+        Check(bare.instanceId == 0u && bare.sinceMs == 0u && !bare.wiped, "nothing kept: the marker is cleared");
+    }
+
     // Rising inside after the way back.
     Check(DcWipeRules::OnRisen(false, true, true, false, true) == Rise::Rejoin,
           "a ghost returns while the others fight: it rejoins");

@@ -125,6 +125,33 @@ namespace
         }
     }
 
+    // The owner back inside: the boss credits the members on its map kept while it was away (DcWipeRules::
+    // MissedCredits), each written once, in the order the bosses fell, as the credit would have written them. Read
+    // before ClearAway clears the markers; same map, same thread.
+    void WriteMissedBossRows(Player* owner, PlayerbotAI* ownerAI, Map* map)
+    {
+        Group* const group = owner->GetGroup();
+        if (!group)
+            return;
+        std::vector<DcAwayOwner const*> markers;
+        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+        {
+            Player* const member = ref->GetSource();
+            PlayerbotAI* const memberAI = member ? GET_PLAYERBOT_AI(member) : nullptr;
+            if (memberAI && member != owner && member->GetMap() == map)
+                markers.push_back(&DcRun::Of(memberAI).away);
+        }
+        std::vector<DcAwayCredit> const missed = DcWipeRules::MissedCredits(markers, map->GetInstanceId());
+        if (missed.empty())
+            return;
+        std::list<DungeonEncounter const*> const* encounters =
+            sObjectMgr->GetDungeonEncounterList(map->GetId(), map->GetDifficulty());
+        for (DcAwayCredit const& credit : missed)
+            DcActionShared::WriteRunBossRow(owner, ownerAI, map, credit.completedMask, encounters, credit.bits);
+        LOG_INFO("playerbots.dungeonclear", "[DC:{}] back inside: {} boss credit(s) of its absence written",
+                 owner->GetName(), missed.size());
+    }
+
     // Every online member stands alive in the owner's instance (the same map object). A member on another map is
     // only compared, never read further.
     bool AllBackInside(Player* owner)
@@ -492,6 +519,9 @@ void DungeonClearWipeRecoveryAction::Risen(DcWipeRecovery const& way, Map* map, 
             // Alive: an owner whose ghost has just come in (not risen yet) still decides the wipe as it rises
             bool const ownerInside = ownerHere && runOwner->IsAlive();
             uint32 const point = ownerHere ? DcActionShared::RunPoint(ownerAI, map) : 0;
+            // The bosses the members killed meanwhile get their rows first (they fell before this row).
+            if (owner)
+                WriteMissedBossRows(bot, botAI, map);
             EventLog::DungeonRun(bot, owner && run.runMap ? run.runMap : way.map, DcWipeRules::BackWord(), point);
             if (owner)
             {
@@ -516,6 +546,8 @@ void DungeonClearWipeRecoveryAction::Risen(DcWipeRecovery const& way, Map* map, 
         case DcWipeRules::Rise::Wipe:
         {
             // The party died while the owner was away: the wipe is decided now, on the owner's own thread.
+            // A boss the members killed before they died gets its rows first.
+            WriteMissedBossRows(bot, botAI, map);
             uint32 const point = DcActionShared::RunPoint(botAI, map);
             bool const end = DcWipeRules::OnWipe(run.wipeCount, point) == DcWipeRules::Next::End;
             EventLog::DungeonRun(bot, run.runMap ? run.runMap : map->GetId(),
@@ -571,7 +603,7 @@ bool DungeonClearWipeRecoveryAction::Execute(Event /*event*/)
     {
         Player* const owner = DcLeaderSignal::FindRunOwner(bot);
         if (owner && owner->GetMap() == map && owner->IsAlive())
-            run.away = DcAwayOwner{};
+            DcWipeRules::EndAwayWait(run.away);  // kept boss credits stay for the owner's rise to write
         else if (!DcWipeRules::AwayOwnerLive(run.away, map->GetInstanceId(), now))
         {
             bool const inside = map->GetInstanceId() == run.away.instanceId;
