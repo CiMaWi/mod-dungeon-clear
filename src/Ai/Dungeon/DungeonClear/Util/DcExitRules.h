@@ -61,6 +61,14 @@ namespace DcExitRules
     // Route builds a member may make: the first at its leave, one more after the walk lost its route.
     inline constexpr uint32_t kMaxRouteBuilds = 2;
 
+    // A route lost while the member fought spends no build (dungeons WD20-i, a walk out after a wipe through creatures
+    // that engage: both builds were lost to fights on the way, the member then stepped straight for the trigger and
+    // stood short of it until its deadline). The fight moved it off the line; the route is still good to rebuild.
+    inline bool SpendsRouteBuild(bool foughtSinceBuild)
+    {
+        return !foughtSinceBuild;
+    }
+
     // The way, decided once at the member's first leave tick. stoneReady: the stone is owned, off cooldown and not
     // withheld by a test constraint. routeComplete: the route reaches the exit trigger.
     inline Way Choose(bool stoneReady, bool routeComplete, float walkYd)
