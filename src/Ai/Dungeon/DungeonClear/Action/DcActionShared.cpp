@@ -361,19 +361,26 @@ namespace DcActionShared
             uint32 const index = BossIndexOf(memberAI, map, completedMask, roster);
             EventLog::DungeonRun(member, run.runMap ? run.runMap : map->GetId(), "boss", index, roster);
 
-            // The section this credit ended, on the run's own roster (already wing filtered): the latest one when
-            // the credit matched several entries. A boss the run's team passes as an objective still cuts its
-            // section (DcSectionPoints::Points), so the number is the one `dc sections` lists.
+            // The sections this credit ended, on the run's own roster (already wing filtered), in their order. A
+            // boss the run's team passes as an objective still cuts its section (DcSectionPoints::Points), so the
+            // numbers are the ones `dc sections` lists. A section still pending from an earlier credit of the same
+            // fight is written here: its party went on and killed another section's boss (DcSectionRules).
             std::vector<DungeonBossInfo> const bosses =
                 memberAI->GetAiObjectContext()->GetValue<std::vector<DungeonBossInfo>>(DcKey::DungeonBosses)->Get();
-            DcSectionRules::Model const model = DcSectionRules::Build(
-                DcSectionPoints::Points(run.runMap ? run.runMap : map->GetId(), bosses, encounters),
-                DcSectionRules::Pos{}, {});
-            uint32 passed = 0;
+            uint32 const runMap = run.runMap ? run.runMap : map->GetId();
+            DcSectionRules::Model const model =
+                DcSectionRules::Build(DcSectionPoints::Points(runMap, bosses, encounters), DcSectionRules::Pos{}, {});
+            std::vector<uint32> ended;
             for (uint32 bit = 0; bit < 32; ++bit)
                 if (creditedBits & (1u << bit))
-                    passed = std::max(passed, model.SectionOfBoss(bit));
-            DcSectionRules::OnBossDown(run.section, passed, static_cast<uint32>(model.sections.size()));
+                    if (uint32 const number = model.SectionOfBoss(bit))
+                        ended.push_back(number);
+            std::sort(ended.begin(), ended.end());
+            ended.erase(std::unique(ended.begin(), ended.end()), ended.end());
+            for (uint32 const number : ended)
+                if (uint32 const passed =
+                        DcSectionRules::OnBossDown(run.section, number, static_cast<uint32>(model.sections.size())))
+                    EventLog::DungeonRun(member, runMap, "section", passed);
         }
     }
 

@@ -220,12 +220,16 @@ namespace DcSectionRules
     };
 
     // A credit ended section `number` of `count` (0: the credit is no section's end and changes nothing). The last
-    // section's credit ends the watch.
-    inline void OnBossDown(Watch& watch, uint32_t number, uint32_t count)
+    // section's credit ends the watch. Returns the section to write at once, 0 = none: a section still pending
+    // when another section's boss is credited (both bosses died in one fight, no pull came between) is passed,
+    // since its party fought on into another section and killed that section's boss (dungeons WD29-31 review).
+    inline uint32_t OnBossDown(Watch& watch, uint32_t number, uint32_t count)
     {
         if (!number)
-            return;
+            return 0;
+        uint32_t const passed = watch.pending != number ? watch.pending : 0;
         watch.pending = number < count ? number : 0;
+        return passed;
     }
 
     // The observer's look; `fightStarted` = the party's fight began since the last look. The section to write, or 0.

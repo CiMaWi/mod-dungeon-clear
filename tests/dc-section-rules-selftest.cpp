@@ -296,14 +296,24 @@ int main()
         Check(DcSectionRules::OnLook(none, true) == 0, "a credit outside the sections arms nothing");
 
         Watch twice;
-        DcSectionRules::OnBossDown(twice, 1, 4);
-        DcSectionRules::OnBossDown(twice, 2, 4);
-        Check(DcSectionRules::OnLook(twice, true) == 2, "two credits in one fight write the later section");
+        Check(DcSectionRules::OnBossDown(twice, 1, 4) == 0, "a first credit writes nothing at once");
+        Check(DcSectionRules::OnBossDown(twice, 2, 4) == 1, "a second credit in one fight writes the earlier section");
+        Check(DcSectionRules::OnLook(twice, true) == 2, "the next fight's start writes the later section");
+
+        Watch backwards;
+        DcSectionRules::OnBossDown(backwards, 3, 5);
+        Check(DcSectionRules::OnBossDown(backwards, 2, 5) == 3, "a credit out of order writes the pending section");
+        Check(DcSectionRules::OnLook(backwards, true) == 2, "and keeps its own for the next pull");
 
         Watch thenLast;
         DcSectionRules::OnBossDown(thenLast, 2, 3);
-        DcSectionRules::OnBossDown(thenLast, 3, 3);
+        Check(DcSectionRules::OnBossDown(thenLast, 3, 3) == 2, "the last boss in one fight writes the pending one");
         Check(DcSectionRules::OnLook(thenLast, true) == 0, "the last boss down before the next pull ends the watch");
+
+        Watch outside;
+        DcSectionRules::OnBossDown(outside, 1, 3);
+        Check(DcSectionRules::OnBossDown(outside, 0, 3) == 0, "a credit outside the sections writes nothing");
+        Check(DcSectionRules::OnLook(outside, true) == 1, "and leaves the pending section armed");
     }
 
     std::cout << "dc-section-rules: " << passed << " passed, " << failed << " failed\n";

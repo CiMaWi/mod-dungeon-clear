@@ -191,7 +191,8 @@ namespace DcActionShared
     // roster size. No run in the map, no row. Called on the map's thread (the core's encounter hook).
     // The credit also arms the run's `section` row (dungeons WD29): `encounters` is the map's encounter list the
     // credit read, `creditedBits` the kill bits of its entries the credit matched; the section of the run's roster
-    // they end is written by DcRunStop::NoteFights at the party's next fight start (none after the last section).
+    // they end is written by DcRunStop::NoteFights at the party's next fight start (none after the last section),
+    // a section still pending at the next section boss's credit by this call.
     void WriteBossRow(Map* map, uint32 completedMask, std::list<DungeonEncounter const*> const* encounters,
                       uint32 creditedBits);
 
