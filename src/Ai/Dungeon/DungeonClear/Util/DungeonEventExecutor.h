@@ -8,6 +8,7 @@
 
 #include "Common.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonEventRegistry.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcEventStallRules.h"
 
 class Player;
 class Creature;
@@ -21,8 +22,8 @@ enum class StepResult : uint8
 {
     Running,  // still working — call again next tick
     Done,     // this step finished — advance to the next
-    Blocked,  // cannot finish unaided (needs the human) — stall the run
-    Failed,   // step failed / timed out — required stalls, optional skips
+    Blocked,  // cannot finish unaided — a failure: one retry, then the event ends (DcEventStallRules)
+    Failed,   // step failed / timed out — one retry, then the event ends (DcEventStallRules)
 };
 
 // What the driver should do after a step result is folded into progress.
@@ -30,8 +31,10 @@ enum class EventDriveOutcome : uint8
 {
     Running,    // event still in progress — keep holding at the anchor
     Completed,  // all steps done — latch the anchor cleared and advance
-    Stalled,    // a required step is blocked/failed — stall for the human
-    Skipped,    // an optional step failed — latch cleared and advance anyway
+    Stalled,    // a legacy on-arrival hook is blocked — stall for the human (never from an event)
+    Skipped,    // a difficulty-gated event on the wrong difficulty — latch cleared and advance anyway
+    Failed,     // a required event's step failed after its retry — `stuck event` row, the run ends failed
+    Dropped,    // an optional event's step failed after its retry — `stuck event` row, latch and advance
 };
 
 // Per-run progress through one event, owned by a DungeonClear value (leader-
@@ -88,6 +91,10 @@ struct DungeonEventProgress
     // checkpoint. 0 => not waiting.
     uint32 relocationCombatHoldMs{0};
 
+    // The one retry of a failing step (dungeons WD18, DcEventStallRules): cleared for a new event, a new instance and
+    // a repeatable event's next pass, kept across a rewind of the same event.
+    DcEventStallRules::Retry retry;
+
     // Drive-log throttle: the per-tick step line is logged only on a transition
     // (step or result change) or every kLogHeartbeatMs while Running, so a long
     // WaitForSpawn doesn't spam one line per tick.
@@ -118,6 +125,7 @@ struct DungeonEventProgress
         progressMs = now;
         escortProgressMs = 0;
         escortCombatWedgeMs = 0;
+        retry = {};
     }
 
     void Reset()
@@ -133,6 +141,7 @@ struct DungeonEventProgress
         escortProgressMs = 0;
         escortCombatWedgeMs = 0;
         relocationCombatHoldMs = 0;
+        retry = {};
         lastLoggedStep = -1;
         lastLoggedResult = -1;
         lastLogMs = 0;
@@ -144,8 +153,9 @@ class DungeonEventExecutor
 public:
     // PURE state transition: fold a step's `result` into `prog` and report what
     // the driver should do. Handles step advancement, the per-step timeout
-    // (escalates a too-long Running to Failed using `nowMs - stepStartMs`), and
-    // the required/optional terminal mapping. No game state — unit-tested
+    // (escalates a too-long Running to Failed using `nowMs - stepStartMs`), the
+    // one retry of a failed or blocked step and the required/optional end after it
+    // (DcEventStallRules). No game state — unit-tested
     // directly. `defaultTimeoutMs` is used when the step's own timeoutMs is 0.
     static EventDriveOutcome Advance(DungeonEvent const& ev, DungeonEventProgress& prog,
                                      StepResult result, uint32 nowMs, uint32 defaultTimeoutMs);

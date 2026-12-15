@@ -22,6 +22,13 @@
             "success": "dc-wipe-rules: \\d+ passed, 0 failed"
         },
         {
+            "file": "dc-event-stall-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-event-stall-rules: \\d+ passed, 0 failed"
+        },
+        {
             "file": "dc-stop-rules-selftest.cpp",
             "includes": [
                 "src"

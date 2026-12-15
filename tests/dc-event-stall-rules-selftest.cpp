@@ -1,0 +1,96 @@
+/*
+ * Copyright (C) 2016+ AzerothCore <www.azerothcore.org>, released under GNU AGPL v3 license, you may redistribute it
+ * and/or modify it under version 3 of the License, or (at your option), any later version.
+ */
+
+// Standalone check of the rule for a failing event step (src/Ai/Dungeon/DungeonClear/Util/DcEventStallRules.h,
+// dungeons WD18): the first failure retries the same step, the second skips an optional event and fails a required
+// one, progress past the retried step releases the retry, a rewind's replay of earlier steps keeps it, and no step
+// gets a third attempt. Run by the hub's `node tools/selftests.js --repo <mod-dungeon-clear>` (tests/selftests.json).
+#include <cstdint>
+#include <iostream>
+#include <string>
+
+#include "Ai/Dungeon/DungeonClear/Util/DcEventStallRules.h"
+
+namespace
+{
+int passed = 0;
+int failed = 0;
+
+void Check(bool ok, std::string const& what)
+{
+    if (ok)
+        ++passed;
+    else
+    {
+        ++failed;
+        std::cout << "FAIL: " << what << "\n";
+    }
+}
+}  // namespace
+
+int main()
+{
+    using DcEventStallRules::Next;
+    using DcEventStallRules::Retry;
+
+    // The decision alone.
+    Check(DcEventStallRules::Decide(false, true) == Next::Retry, "first failure, required: retry");
+    Check(DcEventStallRules::Decide(false, false) == Next::Retry, "first failure, optional: retry");
+    Check(DcEventStallRules::Decide(true, true) == Next::Fail, "second failure, required: fail");
+    Check(DcEventStallRules::Decide(true, false) == Next::Skip, "second failure, optional: skip");
+
+    // First failure retries the same step; the second ends the event by its kind.
+    Retry required;
+    Check(DcEventStallRules::OnFailed(required, 2, true) == Next::Retry, "required step 2 fails: retry");
+    Check(required.step == 2, "the retry holds step 2");
+    Check(DcEventStallRules::OnFailed(required, 2, true) == Next::Fail, "required step 2 fails again: fail");
+    Check(required.step == -1, "a give-up releases the retry");
+    Check(DcEventStallRules::OnFailed(required, 2, true) == Next::Retry, "the next activation has its own retry");
+
+    Retry optional;
+    Check(DcEventStallRules::OnFailed(optional, 0, false) == Next::Retry, "optional step 0 fails: retry");
+    Check(DcEventStallRules::OnFailed(optional, 0, false) == Next::Skip, "optional step 0 fails again: skip");
+
+    // Progress releases the retry: the retried step done, a later step's failure gets its own retry.
+    Retry progress;
+    DcEventStallRules::OnFailed(progress, 1, true);
+    DcEventStallRules::OnDone(progress, 1);
+    Check(progress.step == -1, "the retried step done: retry released");
+    Check(DcEventStallRules::OnFailed(progress, 2, true) == Next::Retry, "a later step's failure: retry");
+
+    // A rewind of the same event (a lapse between fights, a hook's restart) replays the earlier steps: they keep
+    // the retry, and the replayed step's second failure ends the event.
+    Retry lapse;
+    DcEventStallRules::OnFailed(lapse, 2, true);
+    DcEventStallRules::OnDone(lapse, 0);
+    DcEventStallRules::OnDone(lapse, 1);
+    Check(lapse.step == 2, "a rewind's replay of steps 0 and 1 keeps the retry");
+    Check(DcEventStallRules::OnFailed(lapse, 2, true) == Next::Fail, "step 2 fails after the rewind: fail");
+
+    // A failure at an earlier step during that replay is the second failure too.
+    Retry earlier;
+    DcEventStallRules::OnFailed(earlier, 3, false);
+    DcEventStallRules::OnDone(earlier, 0);
+    Check(DcEventStallRules::OnFailed(earlier, 1, false) == Next::Skip, "step 1 fails in the replay: skip");
+
+    // The invariant: a step that keeps failing, with a rewind before every attempt, is tried twice and no more.
+    Retry loop;
+    int attempts = 0;
+    for (int round = 0; round < 10; ++round)
+    {
+        DcEventStallRules::OnDone(loop, 0);  // the replay after a rewind
+        ++attempts;
+        if (DcEventStallRules::OnFailed(loop, 1, true) != Next::Retry)
+            break;
+    }
+    Check(attempts == 2, "a failing step gets two attempts, never a third");
+
+    // A new event, a new instance or a repeatable event's next pass starts from a cleared retry.
+    Retry fresh = {};
+    Check(fresh.step == -1, "a cleared retry holds no step");
+
+    std::cout << "dc-event-stall-rules: " << passed << " passed, " << failed << " failed\n";
+    return failed ? 1 : 0;
+}
