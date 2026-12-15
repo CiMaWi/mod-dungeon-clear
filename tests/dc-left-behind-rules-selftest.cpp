@@ -171,6 +171,27 @@ int main()
     Check(!DcExitRules::SpendsRouteBuild(true), "a route lost in a fight spends no build");
     Check(DcExitRules::SpendsRouteBuild(false), "a route lost without a fight spends one");
 
+    // The stretch's row (WD20-ii): written only when the rule acted, named by how the wait ended.
+    {
+        DcLeftBehindRules::Stretch st;
+        Check(!DcLeftBehindRules::RowDue(st), "no stretch: no row");
+        st.member = 7;
+        Check(!DcLeftBehindRules::RowDue(st), "a wait the member's own walk ended: no row");
+        st.resumed = true;
+        Check(DcLeftBehindRules::RowDue(st) && DcLeftBehindRules::EndOf(st) == DcLeftBehindRules::End::Resumed,
+              "resumed and in: `left behind resumed`");
+        st.walkBacks = 2;
+        Check(DcLeftBehindRules::EndOf(st) == DcLeftBehindRules::End::WalkedBack,
+              "a step back taken: `left behind walked_back`");
+        Check(std::string(DcLeftBehindRules::EndWord(DcLeftBehindRules::End::Bound)) == "left behind bound",
+              "the bound's word");
+        st.stepMs = 10000;
+        Check(DcLeftBehindRules::StepInFlight(st, true, 12000), "a step under way is ridden");
+        Check(!DcLeftBehindRules::StepInFlight(st, false, 12000), "a leader standing still: the step is over");
+        Check(!DcLeftBehindRules::StepInFlight(st, true, 10000 + DcLeftBehindRules::kWalkBackGapMs),
+              "a step past its gap is over (the gate measures again)");
+    }
+
     std::cout << "dc-left-behind-rules: " << passed << " passed, " << failed << " failed\n";
     return failed ? 1 : 0;
 }

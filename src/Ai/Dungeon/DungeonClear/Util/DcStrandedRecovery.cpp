@@ -14,6 +14,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcCombatFlag.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcGrantRow.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcLeftBehind.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPartyState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPullPlanner.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
@@ -364,6 +365,8 @@ namespace DcStrandedRecovery
         run.strandedRearm = static_cast<uint8>(DcStrandedDecision::Rearm::None);
         if (moved == 0)
             return;
+        // The leader's wait on them ended by the bound (dungeons WD20): the run owner's `left behind bound` row.
+        DcLeftBehind::OnBound(driver.runOwner, leaderAI, waitedS);
 
         // Make the rescue STICK. In pull mode the followers are pinned by
         // hold-at-camp, so the moment they land next to the tank they walk right

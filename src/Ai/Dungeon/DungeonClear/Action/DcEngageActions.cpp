@@ -2943,6 +2943,7 @@ namespace
     constexpr uint32 kHearthstoneItem = 6948;   // StartingHistoryRules.h's ITEM_HEARTHSTONE
     constexpr uint32 kHearthstoneSpell = 8690;  // the stone's spell (NewRpgTeleportLegs.cpp)
     constexpr uint32 kTriggerResendMs = 3000;   // a refused trigger report is repeated this often
+    constexpr uint32 kFoughtGapMs = 5000;       // a gap this long in the leave's ticks: something else held the member
 }
 
 // The way out begins (dungeons WD3a): every living member bot of the party in the
@@ -3074,9 +3075,17 @@ bool DungeonClearLeaveInstanceAction::Execute(Event /*event*/)
     if (bot->IsBeingTeleported())
         return true;
     if (bot->IsInCombat())
+    {
+        exit->foughtSinceBuild = true;
         return false;
+    }
 
     uint32 const now = std::max<uint32>(getMSTime(), 1u);
+    // The leave runs in the non-combat engine only: a gap in its ticks is a fight (or another action) that held the
+    // member, and moved it off its route (dungeons WD20).
+    if (exit->lastTickMs && getMSTimeDiff(exit->lastTickMs, now) > kFoughtGapMs)
+        exit->foughtSinceBuild = true;
+    exit->lastTickMs = now;
     if (exit->way == DcExitRules::Way::None)
         Decide(*exit, now);
     if (exit->way == DcExitRules::Way::Finder)
@@ -3100,7 +3109,11 @@ void DungeonClearLeaveInstanceAction::BuildRoute(DcExitWalk& exit)
     // The nearest door first (straight line); the second-nearest too when the first
     // route does not reach its door. One or two builds, at the leave or after a lost
     // route, never per tick.
-    ++exit.routeBuilds;
+    // A route lost in a fight spends no build (dungeons WD20-ii): the walk out goes on through creatures that engage
+    // it, bounded by its deadline.
+    if (DcExitRules::SpendsRouteBuild(exit.foughtSinceBuild))
+        ++exit.routeBuilds;
+    exit.foughtSinceBuild = false;
     std::vector<AreaTrigger const*> doors;
     for (AreaTrigger const& at : DcZoneLine::ExitsOf(exit.map))
         doors.push_back(&at);
@@ -3258,10 +3271,11 @@ bool DungeonClearLeaveInstanceAction::Walk(DcRunState& rs, DcExitWalk& exit, uin
             // Lost once: a new route from where the member stands. Lost again: no
             // more glide on it (a reset cursor would only lose it once more), the
             // member steps for the trigger until the walk's deadline.
-            if (exit.routeBuilds < DcExitRules::kMaxRouteBuilds)
+            if (exit.routeBuilds < DcExitRules::kMaxRouteBuilds ||
+                !DcExitRules::SpendsRouteBuild(exit.foughtSinceBuild))
             {
-                LOG_INFO("playerbots.dungeonclear", "[DC:{}] leaving the instance: route lost -> rebuilding",
-                         bot->GetName());
+                LOG_INFO("playerbots.dungeonclear", "[DC:{}] leaving the instance: route lost{} -> rebuilding",
+                         bot->GetName(), exit.foughtSinceBuild ? " in a fight" : "");
                 BuildRoute(exit);
                 return true;
             }

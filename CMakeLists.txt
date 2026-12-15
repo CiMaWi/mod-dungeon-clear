@@ -15,6 +15,9 @@
 
 AC_ADD_SCRIPT("${CMAKE_CURRENT_LIST_DIR}/src")
 
+# New files added: Util/DcLeftBehind.{h,cpp}
+#   (dungeons WD20-ii: the leader's wait on a member left behind resumes its follow and walks back to it.)
+
 # New files added: Action/DcWipeActions.{h,cpp}, Util/DcWipeRules.h
 #   (dungeons WD3b: a wipe of a 5-man party runs back as ghosts, rises at the
 #    entrance, retries once; a second wipe at the same place ends the run.)

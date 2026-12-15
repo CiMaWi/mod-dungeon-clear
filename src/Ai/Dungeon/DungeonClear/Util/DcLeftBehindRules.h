@@ -93,6 +93,63 @@ namespace DcLeftBehindRules
             return 0.0f;
         return need < kWalkBackStepYd ? need : kWalkBackStepYd;
     }
+
+    // One stretch of the leader's wait on one member (the farthest outside the gate), kept on the run's state by the
+    // glue (Util/DcLeftBehind.cpp). member: its raw guid, 0 = no stretch.
+    struct Stretch
+    {
+        uint64_t member = 0;
+        uint32_t startMs = 0;      // the stretch's first tick
+        uint32_t seenMs = 0;       // the wait's last tick (the advance yields on the gate)
+        uint32_t idleSinceMs = 0;  // NextIdleSince
+        uint32_t walkBacks = 0;
+        uint32_t stepMs = 0;       // the last step's start (0: none)
+        bool resumed = false;      // the member's follow was resumed in this stretch
+    };
+
+    // A stretch whose wait was not seen for this long ended out of the leader's sight (a fight, another yield): it is
+    // dropped without a row; the next wait starts afresh.
+    inline constexpr uint32_t kStaleMs = 10000;
+
+    // How a stretch's wait ended, for the run owner's `left behind <how>` row (the night count): the member walked in
+    // after its follow was resumed; it came in after the party walked back; the recovery's bound teleported it.
+    enum class End : uint8_t
+    {
+        Resumed,
+        WalkedBack,
+        Bound,
+    };
+
+    inline char const* EndWord(End end)
+    {
+        switch (end)
+        {
+            case End::Resumed:
+                return "left behind resumed";
+            case End::WalkedBack:
+                return "left behind walked_back";
+            default:
+                return "left behind bound";
+        }
+    }
+
+    // A stretch that ended with the member inside the gate writes a row only when the rule acted in it (a wait the
+    // member's own walk ended unaided is the ordinary column, not a member left behind).
+    inline bool RowDue(Stretch const& s)
+    {
+        return s.member != 0 && (s.resumed || s.walkBacks > 0);
+    }
+
+    inline End EndOf(Stretch const& s)
+    {
+        return s.walkBacks > 0 ? End::WalkedBack : End::Resumed;
+    }
+
+    // Is the leader's last step still under way (the advance rides it instead of stopping the leader)?
+    inline bool StepInFlight(Stretch const& s, bool leaderMoving, uint32_t nowMs)
+    {
+        return leaderMoving && s.stepMs != 0 && nowMs - s.stepMs < kWalkBackGapMs;
+    }
 }
 
 #endif  // _PLAYERBOT_DCLEFTBEHINDRULES_H
