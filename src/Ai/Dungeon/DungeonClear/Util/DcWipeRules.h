@@ -151,6 +151,43 @@ namespace DcWipeRules
 
     // The row a member writes when it rises inside after its own way back (index = the place, value 0).
     inline char const* BackWord() { return "back"; }
+
+    // === The party's death while its owner is away (dungeons WD23-ii) ===
+    // Whenever no member of a live run stands alive inside, exactly one wipe is decided, in whatever order the
+    // deaths, releases and rises come. A body that finds nobody alive inside marks the members on its map; members
+    // that were ghosts then learn it when they rise, and the owner, risen alone, decides the wipe when nobody alive
+    // inside can vouch that the party lived on (pinned over generated orderings by tests/dc-wipe-rules-selftest.cpp).
+
+    // What a member knows of another member of its party in the same instance (the same map: the same thread).
+    struct Inside
+    {
+        bool alive = false;    // stands alive in the instance (a body, or a released ghost elsewhere: not alive)
+        bool marked = false;   // its away marker says the party died while the owner was away (DcAwayOwner::wiped)
+        bool wayOpen = false;  // its own way back is not over yet (risen, its rise not handled: DcWipeRecovery)
+    };
+
+    // Another member stands alive inside. `vouchingOnly`: only one that can vouch the party lived on: its marker
+    // does not say the party died, and it is not a ghost just risen whose rise is not handled yet.
+    inline bool AliveInside(std::vector<Inside> const& others, bool vouchingOnly)
+    {
+        for (Inside const& other : others)
+            if (other.alive && (!vouchingOnly || (!other.marked && !other.wayOpen)))
+                return true;
+        return false;
+    }
+
+    // A member risen inside on its own way back while the run's owner is away: the party died meanwhile unless a
+    // member alive inside can vouch that it lived on. A marked member alive inside rose after the party's death too
+    // and vouches for nothing (WD22: the second riser beside a marked first one stayed unmarked, the owner's rise
+    // counted it alive and the wipe was lost); nor does one risen whose rise is not handled yet.
+    inline bool PartyDiedMeanwhile(std::vector<Inside> const& others) { return !AliveInside(others, true); }
+
+    // The run's owner is back inside for a member: it stands alive inside and its own way back is over (its rise has
+    // read the markers and decided). An owner risen but not yet ticked is still away: a member that ended its wait or
+    // rejoined without its mark before the owner's rise would lose the wipe. Read by a member's end of its wait (the
+    // marker cleared) and by a member's rise (rejoin the owner, or wait and learn whether the party died).
+    // `ownerWayOpen`: the owner's DcWipeRecovery is still active.
+    inline bool OwnerBackInside(bool ownerAliveInside, bool ownerWayOpen) { return ownerAliveInside && !ownerWayOpen; }
 }
 
 // The run's owner away on its own way back (a death short of a wipe), on each member's own run state: set by the

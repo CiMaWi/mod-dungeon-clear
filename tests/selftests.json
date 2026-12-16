@@ -111,6 +111,13 @@
                 "src"
             ],
             "success": "dc-torch-looter-rules: \\d+ passed, 0 failed"
+        },
+        {
+            "file": "dc-own-fight-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-own-fight-rules: \\d+ passed, 0 failed"
         }
     ]
 }

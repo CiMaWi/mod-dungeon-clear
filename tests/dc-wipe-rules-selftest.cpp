@@ -7,10 +7,14 @@
 // dungeons WD3b): the first wipe at a place recovers, the second at the same place ends the run, a boss down makes a
 // new place, the retry wait, the recovery's deadline and the retry row's word. Run by the hub's
 // `node tools/selftests.js --repo <mod-dungeon-clear>` (tests/selftests.json).
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <iostream>
+#include <random>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
 
@@ -31,6 +35,285 @@ void Check(bool ok, std::string const& what)
 }
 
 bool Same(char const* a, char const* b) { return a && b && std::strcmp(a, b) == 0; }
+
+// === The party's death while the owner is away (dungeons WD23-ii) ===
+// A model of the wiring (Action/DcWipeActions.cpp: NoteBody, Risen, the away wait in Execute) for five members that
+// each die, release and rise at most once, in a generated interleaving. After every event each member's AI ticks in
+// a random order and some ticks are skipped (a risen owner whose own tick comes after the others'). The invariant:
+// a party that had nobody alive inside gets exactly one wipe decision, any other none, and no body of the live run
+// takes the stock way.
+enum class Pos : uint8_t
+{
+    Alive,
+    Body,
+    Ghost,
+};
+
+enum class Ev : uint8_t
+{
+    Die,
+    Release,
+    Rise,
+};
+
+struct Member
+{
+    Pos pos = Pos::Alive;
+    bool wayActive = false;  // DcWipeRecovery::active
+    bool wayAlone = false;   // DcWipeRecovery::alone
+    bool awayLive = false;   // DcAwayOwner::sinceMs != 0
+    bool marked = false;     // DcAwayOwner::wiped
+    bool held = false;       // a raiser may still come while it lies (the release hold)
+};
+
+struct Party
+{
+    std::array<Member, 5> m;
+    std::size_t owner = 0;
+    int wipes = 0;
+    bool diedAll = false;
+    bool stock = false;
+
+    std::vector<DcWipeRules::Inside> Others(std::size_t self) const
+    {
+        std::vector<DcWipeRules::Inside> others;
+        for (std::size_t j = 0; j < m.size(); ++j)
+            if (j != self && m[j].pos != Pos::Ghost)
+                others.push_back(DcWipeRules::Inside{m[j].pos == Pos::Alive, m[j].marked, m[j].wayActive});
+        return others;
+    }
+
+    void MarkWays(bool wiped)
+    {
+        for (Member& x : m)
+            if (x.pos != Pos::Ghost)
+            {
+                x.wayActive = true;
+                x.wayAlone = false;
+                if (wiped)
+                    x.marked = true;
+            }
+    }
+
+    void ClearAway()
+    {
+        for (Member& x : m)
+            if (x.pos != Pos::Ghost)
+                x.awayLive = x.marked = false;
+    }
+
+    void NoteBody(std::size_t i, bool held)
+    {
+        Member& self = m[i];
+        if (self.pos != Pos::Body || self.wayActive)
+            return;
+        bool const ownerHere = m[owner].pos != Pos::Ghost;
+        switch (DcWipeRules::OnBody(ownerHere || self.awayLive, DcWipeRules::AliveInside(Others(i), false), held))
+        {
+            case DcWipeRules::Death::Stock:
+            case DcWipeRules::Death::Held:
+                return;
+            case DcWipeRules::Death::Alone:
+                self.wayActive = true;
+                self.wayAlone = true;
+                if (i == owner && ownerHere)
+                    for (std::size_t j = 0; j < m.size(); ++j)
+                        if (j != i && m[j].pos != Pos::Ghost)
+                        {
+                            m[j].awayLive = true;
+                            m[j].marked = false;
+                        }
+                return;
+            case DcWipeRules::Death::Wipe:
+                break;
+        }
+        if (!ownerHere)
+        {
+            MarkWays(true);
+            return;
+        }
+        ++wipes;
+        MarkWays(false);
+    }
+
+    void Risen(std::size_t i, bool alone)
+    {
+        bool const isOwner = i == owner;
+        switch (DcWipeRules::OnRisen(isOwner, alone, true, false, DcWipeRules::AliveInside(Others(i), isOwner)))
+        {
+            case DcWipeRules::Rise::Leave:
+            case DcWipeRules::Rise::Hold:
+                return;
+            case DcWipeRules::Rise::Rejoin:
+                if (isOwner)
+                    ClearAway();
+                else if (!DcWipeRules::OwnerBackInside(m[owner].pos == Pos::Alive, m[owner].wayActive))
+                {
+                    if (!m[i].awayLive)
+                    {
+                        m[i].awayLive = true;
+                        m[i].marked = false;
+                    }
+                    if (DcWipeRules::PartyDiedMeanwhile(Others(i)))
+                        m[i].marked = true;
+                }
+                return;
+            case DcWipeRules::Rise::Wipe:
+                ++wipes;
+                ClearAway();
+                return;
+        }
+    }
+
+    void Tick(std::size_t i)
+    {
+        Member& self = m[i];
+        if (self.pos == Pos::Body)
+        {
+            NoteBody(i, self.held);
+            return;
+        }
+        if (self.pos != Pos::Alive)
+            return;
+        if (self.wayActive)
+        {
+            bool const alone = self.wayAlone;
+            self.wayActive = self.wayAlone = false;
+            Risen(i, alone);
+        }
+        if (self.awayLive && i != owner && DcWipeRules::OwnerBackInside(m[owner].pos == Pos::Alive, m[owner].wayActive))
+            self.awayLive = self.marked = false;
+    }
+
+    void Apply(std::size_t i, Ev ev)
+    {
+        Member& self = m[i];
+        switch (ev)
+        {
+            case Ev::Die:
+                self.pos = Pos::Body;
+                break;
+            case Ev::Release:
+                NoteBody(i, false);  // the release hold is over
+                stock = stock || !self.wayActive;
+                self.pos = Pos::Ghost;
+                break;
+            case Ev::Rise:
+                if (self.wayActive)
+                    self.pos = Pos::Alive;
+                break;
+        }
+        bool anyAlive = false;
+        for (Member const& x : m)
+            anyAlive = anyAlive || x.pos == Pos::Alive;
+        diedAll = diedAll || !anyAlive;
+    }
+};
+
+// Plays the events; `ticks` lists the members that tick after each event, in that order (empty: all, in index order).
+Party Play(std::size_t owner, std::vector<std::pair<std::size_t, Ev>> const& events,
+           std::vector<std::vector<std::size_t>> const& ticks = {})
+{
+    Party party;
+    party.owner = owner;
+    for (std::size_t e = 0; e < events.size(); ++e)
+    {
+        party.Apply(events[e].first, events[e].second);
+        if (e < ticks.size())
+            for (std::size_t i : ticks[e])
+                party.Tick(i);
+        else
+            for (std::size_t i = 0; i < party.m.size(); ++i)
+                party.Tick(i);
+    }
+    for (int round = 0; round < 4; ++round)
+        for (std::size_t i = 0; i < party.m.size(); ++i)
+            party.Tick(i);
+    return party;
+}
+
+// Generated orderings: every member dies with a chance (a party that never all dies needs no wipe), each one's
+// die, release and rise interleaved at random with the others', bodies held for a raiser at random, the owner in
+// every position. A step holds one event, or two deaths or two rises at once (one blow, ghosts that come in
+// together); after each step every member ticks once, in a random order (a risen owner may tick after the others,
+// a member risen beside the owner after it).
+struct Sweep
+{
+    int orderings = 0;
+    int diedAll = 0;
+    int together = 0;
+    int wrongWipes = 0;
+    int stock = 0;
+    std::string firstWrong;
+};
+
+Sweep Generated(int count)
+{
+    Sweep sweep;
+    std::mt19937 rng(20261216u);
+    for (int n = 0; n < count; ++n)
+    {
+        std::size_t const owner = static_cast<std::size_t>(n) % 5u;
+        std::vector<std::size_t> slots;
+        for (std::size_t i = 0; i < 5; ++i)
+            if (rng() % 100u < 90u)
+                slots.insert(slots.end(), 3, i);
+        for (std::size_t k = slots.size(); k > 1; --k)
+            std::swap(slots[k - 1], slots[rng() % k]);
+        std::array<int, 5> seen{};
+        std::vector<std::vector<std::pair<std::size_t, Ev>>> steps;
+        for (std::size_t i : slots)
+        {
+            Ev const ev = static_cast<Ev>(seen[i]++);
+            if (!steps.empty() && ev != Ev::Release && steps.back().size() == 1 && steps.back()[0].second == ev &&
+                rng() % 100u < 30u)
+            {
+                steps.back().emplace_back(i, ev);
+                ++sweep.together;
+            }
+            else
+                steps.push_back({{i, ev}});
+        }
+        Party party;
+        party.owner = owner;
+        for (std::size_t i = 0; i < 5; ++i)
+            party.m[i].held = rng() % 100u < 30u;
+        for (auto const& step : steps)
+        {
+            for (auto const& [i, ev] : step)
+                party.Apply(i, ev);
+            std::vector<std::size_t> order{0, 1, 2, 3, 4};
+            for (std::size_t k = order.size(); k > 1; --k)
+                std::swap(order[k - 1], order[rng() % k]);
+            for (std::size_t i : order)
+                party.Tick(i);
+        }
+        for (int round = 0; round < 4; ++round)
+            for (std::size_t i = 0; i < 5; ++i)
+                party.Tick(i);
+        ++sweep.orderings;
+        sweep.diedAll += party.diedAll ? 1 : 0;
+        sweep.stock += party.stock ? 1 : 0;
+        if (party.wipes != (party.diedAll ? 1 : 0))
+        {
+            ++sweep.wrongWipes;
+            if (sweep.firstWrong.empty())
+            {
+                sweep.firstWrong = "owner " + std::to_string(owner) + " wipes " + std::to_string(party.wipes) + ":";
+                for (auto const& step : steps)
+                {
+                    sweep.firstWrong += " ";
+                    for (auto const& [i, ev] : step)
+                        sweep.firstWrong += std::string(ev == Ev::Die       ? "d"
+                                                        : ev == Ev::Release ? "r"
+                                                                            : "u") +
+                                            std::to_string(i);
+                }
+            }
+        }
+    }
+    return sweep;
+}
 }  // namespace
 
 int main()
@@ -184,6 +467,40 @@ int main()
           "the owner's lone ghost never back, others alive: the run fails, the members leave");
     Check(DcWipeRules::OnGiveUp(true, false) == GiveUp::EndWipedOut, "the owner after a wipe gives up: wiped out");
     Check(Same(DcWipeRules::BackWord(), "back"), "back row word");
+
+    // The party's death while the owner is away (dungeons WD23-ii). WD22's party (ws-289-1-r2): members 0 and 1
+    // die and release, the owner (2) dies and releases, 3 lies held for the raiser 4, 4 dies last (nobody alive: the
+    // marks), 4 and 3 release, 1 rises (nobody alive inside), then 0 (only 1 alive, marked), then the owner.
+    {
+        std::vector<std::pair<std::size_t, Ev>> const wd22 = {
+            {0, Ev::Die},     {0, Ev::Release}, {1, Ev::Die},  {1, Ev::Release}, {2, Ev::Die},
+            {2, Ev::Release}, {3, Ev::Die},     {4, Ev::Die},  {4, Ev::Release}, {3, Ev::Release},
+            {1, Ev::Rise},    {0, Ev::Rise},    {2, Ev::Rise}, {4, Ev::Rise},    {3, Ev::Rise}};
+        Party const party = Play(2, wd22);
+        Check(party.diedAll && party.wipes == 1,
+              "WD22's order: the second riser beside a marked first one is marked too, the owner decides the wipe");
+        // The same, with the owner risen but not yet ticked while the two inside tick: their marks stay until the
+        // owner's rise has read them.
+        std::vector<std::vector<std::size_t>> ticks(wd22.size(), std::vector<std::size_t>{0, 1, 2, 3, 4});
+        ticks[12] = {0, 1};
+        ticks[13] = {0, 1, 2, 3, 4};
+        Party const late = Play(2, wd22, ticks);
+        Check(late.diedAll && late.wipes == 1, "the owner's tick after the members': the wipe is still decided");
+        // A member that lived through the owner's absence: no wipe.
+        std::vector<std::pair<std::size_t, Ev>> const lived = {{2, Ev::Die},     {2, Ev::Release}, {0, Ev::Die},
+                                                               {0, Ev::Release}, {0, Ev::Rise},    {2, Ev::Rise}};
+        Party const lone = Play(2, lived);
+        Check(!lone.diedAll && lone.wipes == 0, "members alive throughout: no wipe");
+    }
+    {
+        Sweep const sweep = Generated(30000);
+        Check(sweep.diedAll > 5000 && sweep.orderings - sweep.diedAll > 1000 && sweep.together > 5000,
+              "the generator covers parties that all died (" + std::to_string(sweep.diedAll) +
+                  "), parties that did not, and steps of two at once (" + std::to_string(sweep.together) + ")");
+        Check(sweep.wrongWipes == 0, "generated orderings: exactly one wipe decision when the party died, else none (" +
+                                         std::to_string(sweep.wrongWipes) + " wrong; first: " + sweep.firstWrong + ")");
+        Check(sweep.stock == 0, "generated orderings: no body of the live run takes the stock way");
+    }
 
     std::cout << "dc-wipe-rules: " << passed << " passed, " << failed << " failed\n";
     return failed == 0 ? 0 : 1;
