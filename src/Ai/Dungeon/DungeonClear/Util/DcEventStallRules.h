@@ -55,6 +55,20 @@ namespace DcEventStallRules
         if (retry.step >= 0 && step >= static_cast<uint32_t>(retry.step))
             retry.step = -1;
     }
+
+    // A hook's rewind for a resource the event lost on the way (dungeons WD23-iii: BRD's Lyceum torches lapsed on a
+    // brazier walk that the room's fights kept restarting, and the hook sent the party back to the hunt, again and
+    // again): kLostRewinds per event activation. Past it the loss is the step's failure, which the one retry above then
+    // ends; a step never loops. `taken` is kept across the rewinds and cleared with the retry.
+    constexpr uint8_t kLostRewinds = 1;
+
+    inline bool TakeLostRewind(uint8_t& taken, uint8_t bound = kLostRewinds)
+    {
+        if (taken >= bound)
+            return false;
+        ++taken;
+        return true;
+    }
 }  // namespace DcEventStallRules
 
 #endif

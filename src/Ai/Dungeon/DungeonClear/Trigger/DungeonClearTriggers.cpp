@@ -1938,6 +1938,19 @@ bool DungeonClearBossStandSpotTrigger::IsActive()
         return false;
     DcStuckCombatRules::StandSpot const& spot = DcRun::Of(context).standSpot;
     bool const searched = !DcStuckCombatRules::StandSpotDue(spot, boss->GetGUID().GetRawValue());
+    // Trace (dungeons WD23-iii): DM east's section-2 fight drags on until the party dies of the adds, the cause not
+    // read yet. Every 10 s of a fight with a boss that has a stand spot: its health, whether it can reach its victim
+    // (a creature that cannot regains health), and the tank's place.
+    if (searched && spot.found && !DcRun::Of(context).Throttled(DcThrottle::BossFightTrace, 10000))
+    {
+        Unit const* const victim = boss->GetVictim();
+        LOG_INFO("playerbots.dungeonclear",
+                 "[DC:{}] boss fight trace: {} hp {:.0f}% cannotReach={} evading={} victim={} | tank {:.1f}yd from it, "
+                 "{:.1f}yd off the stand spot, melee={}",
+                 bot->GetName(), boss->GetName(), boss->GetHealthPct(), boss->CanNotReachTarget() ? 1 : 0,
+                 boss->IsInEvadeMode() ? 1 : 0, victim ? victim->GetName() : "none", bot->GetExactDist(boss),
+                 bot->GetExactDist(spot.x, spot.y, spot.z), bot->IsWithinMeleeRange(boss) ? 1 : 0);
+    }
     auto const offSpot = [&]()
     { return spot.found && bot->GetExactDist(spot.x, spot.y, spot.z) > DcStuckCombatRules::kAtStandSpot; };
     if (searched && !offSpot())

@@ -68,6 +68,17 @@ namespace DcSectionPoints
                     hints.push_back({info.entry, hint.x, hint.y, hint.z});
         return hints;
     }
+
+    // Authored section starts (DcSectionRules::Build's `starts`), by the boss the section follows. Dire Maul east
+    // (dungeons WD23-iii): Hydrospawn (13280) stands on a pool floor the party's floor does not join; the next
+    // section starts on the floor beside it, where a party that had killed him got a complete route onward.
+    inline std::vector<DcSectionRules::Hint> Starts(uint32 mapId)
+    {
+        std::vector<DcSectionRules::Hint> starts;
+        if (mapId == 429)
+            starts.push_back({13280, 11.9f, -444.4f, -58.6f});
+        return starts;
+    }
 }
 
 #endif  // _PLAYERBOT_DCSECTIONPOINTS_H

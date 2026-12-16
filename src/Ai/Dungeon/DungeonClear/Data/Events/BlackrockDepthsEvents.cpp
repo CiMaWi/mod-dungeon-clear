@@ -829,7 +829,10 @@ namespace
     //   * a holder in reach -> spend + light
     //   * a holder elsewhere in the party -> walk them over (throttled)
     //   * no torch left anywhere (expired, or the holder died and released) ->
-    //     Restart: back to the hunt
+    //     Restart: back to the hunt, once per activation; a second loss fails
+    //     the step, and WD18's retry ends the event (WD23-iii: the room's fights
+    //     kept restarting the brazier walk past the torches' 300s, and the hunt
+    //     was rewound again and again)
     ObjectiveArriveResult LightBrazier(Player* bot, AiObjectContext* context, uint32 brazierEntry)
     {
         if (LyceumDone(bot))
@@ -879,11 +882,19 @@ namespace
         {
             if (!oldest)
             {
-                LOG_INFO("playerbots.dungeonclear",
-                         "[DC:{}] Lyceum — at the {} brazier with no Shadowforge Torch left "
-                         "(expired or lost): back to the hunt", bot->GetName(),
-                         brazierEntry == GO_BRAZIER_S ? "south" : "north");
-                return ObjectiveArriveResult::Restart;
+                DungeonEventProgress& prog = context->GetValue<DungeonEventProgress&>(DcKey::EventProgress)->Get();
+                char const* const side = brazierEntry == GO_BRAZIER_S ? "south" : "north";
+                if (DcEventStallRules::TakeLostRewind(prog.lostRewinds))
+                {
+                    LOG_INFO("playerbots.dungeonclear",
+                             "[DC:{}] Lyceum — at the {} brazier with no Shadowforge Torch left "
+                             "(expired or lost): back to the hunt", bot->GetName(), side);
+                    return ObjectiveArriveResult::Restart;
+                }
+                LOG_WARN("playerbots.dungeonclear",
+                         "[DC:{}] Lyceum — at the {} brazier with no Shadowforge Torch left again: "
+                         "the step fails (one hunt rewind per activation)", bot->GetName(), side);
+                return ObjectiveArriveResult::Blocked;
             }
             if (!DcRun::Of(context).Throttled(DcThrottle::BrdTorchNudge, BRD_TORCH_NUDGE_MS))
                 oldest->holder->GetMotionMaster()->MovePoint(0, brazier->GetPositionX(),

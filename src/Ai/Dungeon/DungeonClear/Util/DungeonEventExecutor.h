@@ -94,6 +94,9 @@ struct DungeonEventProgress
     // The one retry of a failing step (dungeons WD18, DcEventStallRules): cleared for a new event, a new instance and
     // a repeatable event's next pass, kept across a rewind of the same event.
     DcEventStallRules::Retry retry;
+    // Rewinds a hook took for a lost resource in this activation (DcEventStallRules::TakeLostRewind), kept across
+    // them, cleared with the retry.
+    uint8 lostRewinds{0};
 
     // Drive-log throttle: the per-tick step line is logged only on a transition
     // (step or result change) or every kLogHeartbeatMs while Running, so a long
@@ -126,6 +129,7 @@ struct DungeonEventProgress
         escortProgressMs = 0;
         escortCombatWedgeMs = 0;
         retry = {};
+        lostRewinds = 0;
     }
 
     void Reset()
@@ -142,6 +146,7 @@ struct DungeonEventProgress
         escortCombatWedgeMs = 0;
         relocationCombatHoldMs = 0;
         retry = {};
+        lostRewinds = 0;
         lastLoggedStep = -1;
         lastLoggedResult = -1;
         lastLogMs = 0;

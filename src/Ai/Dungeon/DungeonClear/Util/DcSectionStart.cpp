@@ -627,7 +627,7 @@ namespace DcSectionStart
         if (!haveArrival)
             if (AreaTriggerTeleport const* const entrance = sObjectMgr->GetMapEntranceTrigger(mapId))
                 from = {entrance->target_X, entrance->target_Y, entrance->target_Z};
-        return DcSectionRules::Build(points, from, hints);
+        return DcSectionRules::Build(points, from, hints, DcSectionPoints::Starts(mapId));
     }
 
     std::vector<DcSectionStartRules::Event> Events(uint32 mapId, DcSectionRules::Model const& model)

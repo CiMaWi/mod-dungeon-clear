@@ -120,7 +120,12 @@ namespace DcSectionRules
     };
 
     // The sections of a roster (any order; sorted into the driver's), its arrival point and its authored hints.
-    inline Model Build(std::vector<Point> points, Pos const& arrival, std::vector<Hint> const& hints)
+    // `starts`: authored section starts, each named by the boss it follows (`bossEntry`, the previous section's
+    // leading boss): that section starts there instead of at the boss's spawn, for a boss that stands where the
+    // party's floor does not reach (dungeons WD23-iii: DM east's section-2 boss on a pool floor, every route from its
+    // spawn 75 yd short of the next boss).
+    inline Model Build(std::vector<Point> points, Pos const& arrival, std::vector<Hint> const& hints,
+                       std::vector<Hint> const& starts = {})
     {
         std::stable_sort(points.begin(), points.end(),
                          [](Point const& l, Point const& r)
@@ -179,6 +184,9 @@ namespace DcSectionRules
             {
                 Point const& prev = model.sections[i - 1].bosses.front();
                 s.start = {prev.x, prev.y, prev.z};
+                for (Hint const& h : starts)
+                    if (h.bossEntry == prev.entry)
+                        s.start = {h.x, h.y, h.z};
             }
             else
                 s.start = arrival;
