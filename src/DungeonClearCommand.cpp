@@ -502,8 +502,8 @@ public:
         return reply(DcSectionStart::Begin(bot, section, wing ? *wing : ""));
     }
 
-    // `.dc state <bot> <tag>` (console or GM, test only, dungeons WD32): one `DCSTATE <tag> <bot> ...` line of the bot's
-    // instance (DcSectionStart::State), for the hub's diff of a section fixture against a real clear.
+    // `.dc state <bot> <tag>` (console or GM, test only, dungeons WD32): one `DCSTATE <tag> <bot> ...` line of the
+    // bot's instance (DcSectionStart::State), for the hub's diff of a section fixture against a real clear.
     static bool HandleState(ChatHandler* handler, std::string botName, std::string tag)
     {
         Player* const bot = ObjectAccessor::FindPlayerByName(botName, false);

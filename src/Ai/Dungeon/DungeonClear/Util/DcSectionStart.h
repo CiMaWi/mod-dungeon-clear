@@ -30,10 +30,10 @@ class Player;
 // - an earlier event whose end only its script makes is driven (DcSectionStartRules::Driven, WD32): its steps in order
 //   with the leader through the run's own step performer (DungeonEventExecutor::RunStep, the run's progress value),
 //   the party teleported to its anchor and to the places the run walks (a performer's own walk is followed by a
-//   teleport), a named kill by the leader's full damage (Unit::DealDamage: a corpse with loot), a clear around its place
-//   (KillSelf), the summons unfriendly to the party near the leader killed by the sweep meanwhile, the creatures a
-//   drive still needs spared; a drive step that cannot finish or times out drops the fixture with a `fixture failed`
-//   row (DcRunRowRules::kFixtureFailed) and a WARN line naming the event and the step;
+//   teleport), a named kill by the leader's full damage (Unit::DealDamage: a corpse with loot), a clear around its
+//   place (KillSelf), the summons unfriendly to the party near the leader killed by the sweep meanwhile, the
+//   creatures a drive still needs spared; a drive step that cannot finish or times out drops the fixture with a
+//   `fixture failed` row (DcRunRowRules::kFixtureFailed) and a WARN line naming the event and the step;
 // - an earlier escort ended by a later boss (DcSectionStartRules::Unfinishable), or an earlier boss with no spawn on
 //   a map whose script keeps boss states (a summoned boss: its state would stay open), refuses the start;
 // - deaths can start timed sequences that summon more: the fixture sweeps again every second until none died for a
