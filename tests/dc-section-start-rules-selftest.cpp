@@ -320,6 +320,51 @@ int main()
     Check(both4.drives.size() == 2 && both4.drives[0].event == 7 && both4.drives[1].event == 16,
           "an anchored drive runs before a conditional one, as the events are listed");
 
+    // Clear order (WD32-ii): a driven anchored event comes before the bosses ordered after its anchor (a keg chain
+    // before the boss it wakes), so those earlier bosses are spared by the first sweep and die after that drive; a
+    // boss ordered before the anchor dies in the first sweep. A drive's named kill is spared until its own drive.
+    Drive const* kegsOrder = driveOf(kegs3, 7);
+    Check(kegsOrder && kegsOrder->after == (std::vector<uint32_t>{200, 201}),
+          "the bosses ordered after a driven anchor die after its drive");
+    Check(!DcSectionStartRules::Spared(kegs3, 0, 100, false),
+          "a boss ordered before the driven anchor dies in the first sweep");
+    Check(DcSectionStartRules::Spared(kegs3, 0, 200, false) && DcSectionStartRules::Spared(kegs3, 0, 201, false),
+          "a boss ordered after the driven anchor is spared while its drive has not run");
+    Check(!DcSectionStartRules::Spared(kegs3, 1, 200, false), "after the drive the boss is the sweep's again");
+    Plan const kegs4 = DcSectionStartRules::PlanFor(model, 4, with(anchored));
+    Drive const* kegsFour = driveOf(kegs4, 7);
+    Check(kegsFour && kegsFour->after == (std::vector<uint32_t>{200, 201, 300}),
+          "every earlier boss ordered after the anchor waits for the drive, in roster order");
+    Plan const twoDrives4 = DcSectionStartRules::PlanFor(model, 4, both);
+    Check(twoDrives4.drives.size() == 2 && twoDrives4.drives[0].after == (std::vector<uint32_t>{200, 201, 300}) &&
+              twoDrives4.drives[1].after.empty(),
+          "a conditional drive has no anchor and holds no boss back");
+    Check(DcSectionStartRules::Spared(garrison3, 0, 501, false) &&
+              DcSectionStartRules::Spared(garrison3, 0, 505, false) &&
+              !DcSectionStartRules::Spared(garrison3, 1, 505, false),
+          "a drive's named kill is spared by the sweep until its drive has run");
+    Check(!DcSectionStartRules::Spared(kegs3, 0, 200, true), "a held boss that fights dies as the party would kill it");
+    Check(DcSectionStartRules::Spared(garrison3, 0, 501, true),
+          "a drive's named kill waits for its step even in a fight");
+    Check(!DcSectionStartRules::Spared(kill3, 0, 555, false) && !DcSectionStartRules::Spared(kill3, 0, 200, false),
+          "an event done by its end state spares nothing");
+
+    // A door wait after a hook (WD32-ii): the script's state is more than the door, so the event is driven; a talk, a
+    // cast, a use or a kill before the door keeps the door rule (the door is that end).
+    anchored.steps = {{StepKind::Travel, 0, true}, {StepKind::Hook, 0}, {StepKind::Door, 88}};
+    Plan const hookDoor3 = DcSectionStartRules::PlanFor(model, 3, with(anchored));
+    Drive const* hookDoor = driveOf(hookDoor3, 7);
+    Check(hookDoor && actions(hookDoor->steps) == "TPP", "a hook before the final door wait makes the event driven");
+    anchored.steps = {{StepKind::Hold, 0, true}, {StepKind::Door, 88}};
+    Check(driveOf(DcSectionStartRules::PlanFor(model, 3, with(anchored)), 7) != nullptr,
+          "a hold before the final door wait makes the event driven");
+    for (StepKind kind : {StepKind::Talk, StepKind::Cast, StepKind::Use, StepKind::Kill})
+    {
+        anchored.steps = {{kind, 77}, {StepKind::Door, 88}};
+        Check(DcSectionStartRules::PlanFor(model, 3, with(anchored)).drives.empty(),
+              "a talk, a cast, a use or a kill before the final door wait keeps the door rule");
+    }
+
     // The drive's sweep and its step clock.
     float const reach = DcSectionStartRules::kDriveReach;
     Check(DcSectionStartRules::DriveKills(true, true, reach), "a hostile summon within reach dies while driving");
