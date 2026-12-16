@@ -3,10 +3,6 @@
  * and/or modify it under version 3 of the License, or (at your option), any later version.
  */
 
-#include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
-#include "Ai/Dungeon/DungeonClear/Data/Events/DungeonRosterBuilders.h"
-#include "Ai/Dungeon/DungeonClear/Data/DungeonWingRegistry.h"
-
 #include <cmath>
 #include <list>
 #include <map>
@@ -15,6 +11,18 @@
 #include <unordered_map>
 #include <vector>
 
+#include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
+#include "Ai/Dungeon/DungeonClear/Data/DungeonWingRegistry.h"
+#include "Ai/Dungeon/DungeonClear/Data/Events/BlackrockDepthsLyceum.h"
+#include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
+#include "Ai/Dungeon/DungeonClear/Data/Events/DungeonRosterBuilders.h"
+#include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
+#include "Ai/Dungeon/DungeonClear/Overrides/ObjectiveHookRegistry.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcStatusPublisher.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcTorchLooterRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
 #include "Bag.h"
 #include "CharmInfo.h"
 #include "Creature.h"
@@ -34,14 +42,6 @@
 #include "QuestDef.h"
 #include "ScriptMgr.h"
 #include "WorldSession.h"
-#include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
-#include "Ai/Dungeon/DungeonClear/Data/Events/BlackrockDepthsLyceum.h"
-#include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
-#include "Ai/Dungeon/DungeonClear/Overrides/ObjectiveHookRegistry.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcStatusPublisher.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
-#include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
 
 // --- Blackrock Depths (map 230) — the RING OF LAW, ANCHORED + PERSISTENT ---
 // A sealed arena gauntlet that gates the way between Houndmaster Grebmar and
@@ -678,36 +678,56 @@ namespace
         return corpse;
     }
 
-    // A living member standing at `corpse` (the bot itself preferred), or null.
-    Player* MemberAtCorpse(Player* bot, Creature* corpse)
+    // Who takes the torch of `corpse` (DcTorchLooterRules): only a living member
+    // with room for it, by the core's own store check. `who` gets the members
+    // in the order the choice indexes them.
+    DcTorchLooterRules::Choice ChooseTorchTaker(Player* bot, Creature* corpse, bool walkAllowed,
+                                                std::vector<Player*>& who)
     {
-        Player* looter = nullptr;
-        ForEachLivingMember(bot, [&](Player* m)
-        {
-            if (m->IsWithinDistInMap(corpse, BRD_TORCH_LOOT_REACH) && (!looter || m == bot))
-                looter = m;
-        });
-        return looter;
+        std::vector<DcTorchLooterRules::Member> members;
+        ForEachLivingMember(bot,
+                            [&](Player* m)
+                            {
+                                ItemPosCountVec dest;
+                                who.push_back(m);
+                                members.push_back({m->IsWithinDistInMap(corpse, BRD_TORCH_LOOT_REACH),
+                                                   m->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, ITEM_SHADOWFORGE_TORCH,
+                                                                      1) == EQUIP_ERR_OK,
+                                                   m == bot, m->GetExactDist(corpse)});
+                            });
+        return DcTorchLooterRules::Choose(members, walkAllowed);
     }
 
     // The real loot: the corpse's own generated loot, taken with StoreLootItem
-    // by a member standing at it (the Hakkari Blood precedent).
-    void LootTorch(Player* bot, Player* looter, Creature* corpse, char const* when)
+    // by a member standing at it (the Hakkari Blood precedent). False when the
+    // core refused it.
+    bool LootTorch(Player* bot, Player* looter, Creature* corpse, char const* when)
     {
         InventoryResult msg = EQUIP_ERR_OK;
-        looter->StoreLootItem(static_cast<uint8>(TorchSlot(corpse)), &corpse->loot, msg);
+        bool const got =
+            looter->StoreLootItem(static_cast<uint8>(TorchSlot(corpse)), &corpse->loot, msg) && msg == EQUIP_ERR_OK;
         LOG_INFO("playerbots.dungeonclear",
-                 "[DC:{}] Lyceum — {} looted a Shadowforge Torch from Flame Keeper {} {} "
+                 "[DC:{}] Lyceum — {} {} a Shadowforge Torch from Flame Keeper {} {} "
                  "(result {}); party now holds {} of {} needed",
-                 bot->GetName(), looter->GetName(), corpse->GetGUID().ToString(), when,
+                 bot->GetName(), looter->GetName(), got ? "looted" : "was refused", corpse->GetGUID().ToString(), when,
                  static_cast<uint32>(msg), PartyTorchCount(bot), TorchesStillNeeded(bot));
+        return got;
+    }
+
+    void WalkToCorpse(Player* walker, Creature* corpse)
+    {
+        walker->GetMotionMaster()->MovePoint(0, corpse->GetPositionX(), corpse->GetPositionY(), corpse->GetPositionZ(),
+                                             FORCED_MOVEMENT_NONE, 0.0f, 0.0f,
+                                             /*generatePath*/ true, false);
     }
 
     // --- GatherShadowforgeTorch (hook 48) ----------------------------------
     // Step 2 of each brazier event, right after the keeper hunt (step 1, a
     // KillCreatureEngage over LYCEUM_KEEPER_SCAN). Decides, every tick:
     //   1. the party holds fewer torches than braziers left unlit, and a keeper
-    //      corpse anywhere in the room still holds one -> walk to it and loot it.
+    //      corpse anywhere in the room still holds one -> a member with room
+    //      loots it, walking there first (DcTorchLooterRules); with no living
+    //      member who has room, or a loot the core refuses, the step stalls.
     //      Ordinary bot looting and the in-combat sweep (DcLyceum::Tick) usually
     //      get there first, which is fine — the count sees the torch wherever it
     //      landed; this is what keeps a corpse nobody stopped at from decaying
@@ -731,17 +751,43 @@ namespace
                                : nullptr;
         if (corpse)
         {
-            Player* looter = MemberAtCorpse(bot, corpse);
-            if (!looter)
+            std::vector<Player*> who;
+            DcTorchLooterRules::Choice const choice = ChooseTorchTaker(bot, corpse, /*walkAllowed*/ true, who);
+            switch (choice.act)
             {
-                if (!bot->isMoving())
-                    bot->GetMotionMaster()->MovePoint(0, corpse->GetPositionX(), corpse->GetPositionY(),
-                                                      corpse->GetPositionZ(), FORCED_MOVEMENT_NONE,
-                                                      0.0f, 0.0f, /*generatePath*/ true, false);
-                return ObjectiveArriveResult::Running;
+                case DcTorchLooterRules::Act::Loot:
+                    if (LootTorch(bot, who[choice.member], corpse, "between fights"))
+                        return ObjectiveArriveResult::Running;  // re-decide with the new count
+                    // Room was there and the core still refused (loot rights):
+                    // nothing the party does changes that.
+                    return ObjectiveArriveResult::Blocked;
+                case DcTorchLooterRules::Act::Walk:
+                {
+                    // The member with room walks over; the leader goes too, so
+                    // the party gathers at the corpse. A follower is nudged at
+                    // most every BRD_TORCH_NUDGE_MS (its own AI moves it too).
+                    Player* walker = who[choice.member];
+                    if (walker == bot)
+                    {
+                        if (!bot->isMoving())
+                            WalkToCorpse(bot, corpse);
+                        return ObjectiveArriveResult::Running;
+                    }
+                    if (!DcRun::Of(context).Throttled(DcThrottle::BrdTorchNudge, BRD_TORCH_NUDGE_MS))
+                        WalkToCorpse(walker, corpse);
+                    if (!bot->isMoving() && !bot->IsWithinDistInMap(corpse, BRD_TORCH_LOOT_REACH))
+                        WalkToCorpse(bot, corpse);
+                    return ObjectiveArriveResult::Running;
+                }
+                case DcTorchLooterRules::Act::Wait:
+                    return ObjectiveArriveResult::Running;
+                case DcTorchLooterRules::Act::NoRoom:
+                    LOG_WARN("playerbots.dungeonclear",
+                             "[DC:{}] Lyceum — no living member has room for a Shadowforge Torch "
+                             "(Flame Keeper {}): the event stalls",
+                             bot->GetName(), corpse->GetGUID().ToString());
+                    return ObjectiveArriveResult::Blocked;
             }
-            LootTorch(bot, looter, corpse, "between fights");
-            return ObjectiveArriveResult::Running;  // re-decide with the new count
         }
 
         if (PartyTorchCount(bot) >= 1)
@@ -945,8 +991,10 @@ namespace DcLyceum
         }
 
         // Any keeper corpse in the room that still holds its torch, looted by a
-        // member already standing at it. Nobody is walked anywhere: in combat the
-        // fight owns movement, and the corpse is where the melee killed it.
+        // member with room already standing at it (DcTorchLooterRules). Nobody
+        // is walked anywhere: in combat the fight owns movement, and the corpse
+        // is where the melee killed it. A corpse nobody with room stands at is
+        // the between-fights hook's.
         void LootTorchesInReach(Player* tank)
         {
             if (PartyTorchCount(tank) >= TorchesStillNeeded(tank))
@@ -957,12 +1005,13 @@ namespace DcLyceum
             {
                 if (k->IsAlive() || TorchSlot(k) < 0)
                     continue;
-                if (Player* looter = MemberAtCorpse(tank, k))
-                {
-                    LootTorch(tank, looter, k, tank->IsInCombat() ? "mid-fight" : "on the spot");
-                    if (PartyTorchCount(tank) >= TorchesStillNeeded(tank))
-                        return;
-                }
+                std::vector<Player*> who;
+                DcTorchLooterRules::Choice const choice = ChooseTorchTaker(tank, k, /*walkAllowed*/ false, who);
+                if (choice.act != DcTorchLooterRules::Act::Loot)
+                    continue;
+                LootTorch(tank, who[choice.member], k, tank->IsInCombat() ? "mid-fight" : "on the spot");
+                if (PartyTorchCount(tank) >= TorchesStillNeeded(tank))
+                    return;
             }
         }
     }
