@@ -217,10 +217,6 @@ void DcTestRunJob::ReassertMaster()
         // toward the invisible driver parked outside the instance.
         botAI->ChangeStrategy("-follow", BOT_STATE_NON_COMBAT);
         botAI->ChangeStrategy("-follow", BOT_STATE_COMBAT);
-        // That rebuild ran while the master was cleared, so stock playerbots left
-        // out the master-gated "avoid aoe". Put it back with the master.
-        if (DC_PB_CONFIG(AutoAvoidAoe, autoAvoidAoe) && !botAI->HasStrategy("avoid aoe", BOT_STATE_COMBAT))
-            botAI->ChangeStrategy("+avoid aoe", BOT_STATE_COMBAT);
     }
 }
 
