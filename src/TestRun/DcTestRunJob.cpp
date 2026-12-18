@@ -1165,8 +1165,10 @@ void DcTestRunJob::TickGrouping()
         // non-bot Player or a self-bot), so keeping the GM as master holds the
         // fast path even
         // though the GM is invisible and outside the instance — the test now
-        // mirrors a real run in every master-gated respect (react delay, AoE
-        // avoidance, wait-for-attack), which is the point of a regression harness.
+        // mirrors a real run in every master-gated respect (react delay,
+        // wait-for-attack), which is the point of a regression harness. AoE
+        // avoidance is no longer one: playerbots' steering layer steps every bot
+        // in a fight out of harmful ground (combat-foundation CF19a).
         //
         // The only reason the old code went masterless was to stop stock
         // follow-master from dragging the party toward the GM. Follow-master is
@@ -1177,7 +1179,6 @@ void DcTestRunJob::TickGrouping()
         // this strip covers the pre-enable / paused window. A GM master sticks:
         // FindNewMaster() only re-resolves a null or bot master.
         Player* gm = FindGm();
-        uint32 avoidAoe = 0;
         for (Slot const& slot : _slots)
             if (Player* bot = ObjectAccessor::FindPlayer(slot.guid))
                 if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot))
@@ -1185,17 +1186,14 @@ void DcTestRunJob::TickGrouping()
                     if (gm)
                         botAI->SetMaster(gm);
                     // Roster members log in masterless, so provisioning built their
-                    // strategies without playerbots' master-gated "avoid aoe".
-                    // Rebuild now that the GM is their master. Pool bots have had
-                    // the GM as master since login and get the same set back.
+                    // strategies without playerbots' master-gated ones. Rebuild now
+                    // that the GM is their master. Pool bots have had the GM as
+                    // master since login and get the same set back.
                     botAI->ResetStrategies();
                     botAI->ChangeStrategy("-follow", BOT_STATE_NON_COMBAT);
                     botAI->ChangeStrategy("-follow", BOT_STATE_COMBAT);
-                    if (botAI->HasStrategy("avoid aoe", BOT_STATE_COMBAT))
-                        ++avoidAoe;
                 }
-        LOG_INFO("playerbots.dungeonclear", "TESTRUN {} grouped: avoid aoe on {}/{} members", RunId(), avoidAoe,
-                 _slots.size());
+        LOG_INFO("playerbots.dungeonclear", "TESTRUN {} grouped: {} members", RunId(), _slots.size());
 
         EnterStage(Stage::Teleporting);
         return;
