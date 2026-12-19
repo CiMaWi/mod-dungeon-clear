@@ -228,6 +228,73 @@ void LaneRefusalsDropOnAKill()
     Check(room.seen.kills == kills + 1, "killing it again is one");
     Check(ShouldDropLaneRefusals(0, kills), "a new boss (kills reset) drops the old list");
 }
+
+// WD24: an empty room-trash set read before the room was examined is no "clear". The failing shape (Scholomance,
+// WD22): the tank stood at the boss's engage range in sight of it while the forced path probe said "not reached",
+// so the filter never ran, the empty set opened the at-boss gate and the boss pull woke the room.
+void UnexaminedRoomHoldsThePull()
+{
+    bool latch = false;
+    bool const examined = RoomExamined(latch, /*reachedByPath*/ false, /*atBossEngage*/ true, /*inRoomWindow*/ true);
+    Check(examined, "at the boss's engage range the room counts as examined whatever the path probe says");
+    Check(!BossPullMayStart(true, /*examined*/ false, 0, /*gaveUp*/ false),
+          "an unexamined room holds the pull of a room boss although its set is empty");
+    Check(!BossPullMayStart(true, true, 12, false), "an examined room with trash left holds the pull");
+    Check(BossPullMayStart(true, true, 0, false), "an examined clear room lets the pull start");
+    Check(BossPullMayStart(true, false, 12, true), "a room given up on lets the pull start");
+    Check(BossPullMayStart(false, false, 0, false), "a boss without a room is not held");
+    Check(BossPullMayStart(false, false, 7, false), "nor by trash it has no room for");
+
+    bool byPath = false;
+    Check(RoomExamined(byPath, true, false, true), "a tank that reached the room by path examined it");
+}
+
+// Once examined, the room stays examined while the tank works inside the room window (out at a pack the path
+// probe may again say "not reached": the clear must not drop and hand the tank back to the boss approach), and
+// is examined afresh after the tank left the window (a run back after a wipe).
+void ExaminedLatchesInsideTheWindow()
+{
+    bool latch = false;
+    Check(!RoomExamined(latch, false, false, false), "far on the approach the room is unexamined");
+    Check(!RoomExamined(latch, false, false, true), "inside the window but neither reached nor at the boss: not yet");
+    Check(RoomExamined(latch, false, true, true), "at the boss: examined");
+    Check(RoomExamined(latch, false, false, true), "out at a pack inside the window: still examined");
+    Check(!RoomExamined(latch, false, false, false), "out of the window: unexamined again");
+    Check(!RoomExamined(latch, false, false, true), "and back inside it, not before reaching the room or the boss");
+}
+
+// Generated sweep: every combination of the inputs.
+//  - The pull of a room boss never starts while the room is unexamined or trash remains, unless given up.
+//  - Every wait ends: wherever the at-boss gate can be reached (the tank at the boss's engage range) the room
+//    reads examined, so an unexamined hold never outlasts one value refresh; the valve ends a hold on trash.
+void Sweep()
+{
+    int bad = 0;
+    for (int roomBoss = 0; roomBoss < 2; ++roomBoss)
+        for (int examined = 0; examined < 2; ++examined)
+            for (std::size_t trash : {std::size_t(0), std::size_t(1), std::size_t(5)})
+                for (int gaveUp = 0; gaveUp < 2; ++gaveUp)
+                {
+                    bool const may = BossPullMayStart(roomBoss, examined, trash, gaveUp);
+                    bool const expect = !roomBoss || gaveUp || (examined && trash == 0);
+                    if (may != expect)
+                        ++bad;
+                }
+    Check(bad == 0, "sweep: a room boss is pulled only examined and clear, or given up (" + std::to_string(bad) +
+                        " wrong of 24)");
+
+    int open = 0;
+    for (int latch0 = 0; latch0 < 2; ++latch0)
+        for (int path = 0; path < 2; ++path)
+            for (int window = 0; window < 2; ++window)
+            {
+                bool latch = latch0;
+                if (!RoomExamined(latch, path, /*atBossEngage*/ true, window))
+                    ++open;
+            }
+    Check(open == 0,
+          "sweep: at the boss's engage range the room always reads examined (" + std::to_string(open) + " not of 8)");
+}
 }  // namespace
 
 int main()
@@ -238,6 +305,9 @@ int main()
     OutsideTheRoomPauses();
     PausesAndResets();
     LaneRefusalsDropOnAKill();
+    UnexaminedRoomHoldsThePull();
+    ExaminedLatchesInsideTheWindow();
+    Sweep();
     std::cout << "dc-room-clear-rules: " << passed << " passed, " << failed << " failed\n";
     return failed ? 1 : 0;
 }

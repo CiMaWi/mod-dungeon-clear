@@ -278,6 +278,11 @@ public:
     // gate stands down and the pull pipeline / room-clear action work the room.
     static bool IsRoomClearActive(Player* bot, AiObjectContext* ctx);
 
+    // True while the pull of `next` must wait for its room (dungeons WD24): a room-aggro boss whose room is not yet
+    // examined, or examined with trash left, and not given up on (DcRoomClearRules::BossPullMayStart over the
+    // room-trash value). The at-boss trigger and the engage-boss action both ask it. Cheap: one cached value read.
+    static bool RoomHoldsBossPull(Player* bot, AiObjectContext* ctx, DungeonBossInfo const& next);
+
     // True when a room-clear is active (IsRoomClearActive) AND the room carries a
     // pullOutRadius (RoomAggroBoss::pullOutRadius > 0). Such a room deliberately
     // shrinks the room-trash exclusion to keep a pack sitting on the boss's aggro

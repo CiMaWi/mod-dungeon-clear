@@ -1250,6 +1250,19 @@ bool DcTargeting::ResetCompletionLatchesForNewInstance(Player* bot, AiObjectCont
     context->GetValue<uint32>(DcKey::RunInstance)->Set(instanceId);
     return true;
 }
+bool DcTargeting::RoomHoldsBossPull(Player* bot, AiObjectContext* ctx, DungeonBossInfo const& next)
+{
+    if (!bot || !ctx || !RoomAggroRegistry::Find(bot->GetMapId(), next.entry))
+        return false;
+
+    auto* value = ctx->GetValue<GuidVector>(DcKey::RoomTrashRemaining);
+    // Get() first: it refreshes the value, and with it Examined() and GaveUp().
+    std::size_t const remaining = value->Get().size();
+    auto const* room = dynamic_cast<DungeonClearRoomTrashValue const*>(value);
+    if (!room)
+        return remaining != 0;
+    return !DcRoomClearRules::BossPullMayStart(true, room->Examined(), remaining, room->GaveUp());
+}
 bool DcTargeting::IsRoomClearActive(Player* bot, AiObjectContext* ctx)
 {
     if (!bot || !ctx)

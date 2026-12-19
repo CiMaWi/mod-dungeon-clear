@@ -1009,6 +1009,12 @@ bool DungeonClearEngageBossAction::Execute(Event event)
     if (next->kind != DungeonAnchorKind::Boss)
         return false;
 
+    // Room-hold guard, the action-side half of the at-boss trigger's (WD24): a
+    // basket queued on a tick the room-trash value had not yet examined the room
+    // must not pull the boss into it. See DcTargeting::RoomHoldsBossPull.
+    if (DcTargeting::RoomHoldsBossPull(bot, context, *next))
+        return false;
+
     Creature* boss = DcTargeting::GetLiveBoss(bot, context, next->entry);
     if (!boss)
     {

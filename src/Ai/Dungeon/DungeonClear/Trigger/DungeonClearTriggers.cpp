@@ -302,9 +302,9 @@ bool DungeonClearAtBossTrigger::IsActive()
     // whole room, so HOLD the boss pull while any room trash remains. The
     // room-clear driver (Off/Leeroy) or the pull pipeline (advanced/dynamic)
     // clears it first; the gate reopens the instant the room is clear (or the
-    // RoomClearTimeout valve fires inside the value). Cheap cached read.
-    if (RoomAggroRegistry::Find(bot->GetMapId(), next->entry) &&
-        !AI_VALUE(GuidVector, DcKey::RoomTrashRemaining).empty())
+    // RoomClearTimeout valve fires inside the value). An empty set read before the
+    // room was examined holds too (WD24): it is no "clear". Cheap cached read.
+    if (DcTargeting::RoomHoldsBossPull(bot, context, *next))
         return false;
 
     // A closed door between us and the boss means it's BEYOND it and not actually

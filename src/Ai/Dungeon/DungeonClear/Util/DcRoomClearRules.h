@@ -124,6 +124,35 @@ inline bool RoomClearGiveUpDue(RoomClearClock& c, uint32_t remaining, bool inRoo
 // when the list was written; it is reset with the boss, so a new boss's room drops them too) can open any of
 // them, so the list is dropped and every pack measured again. A unit first seen later is no kill.
 inline bool ShouldDropLaneRefusals(uint32_t killsNow, uint32_t killsAtWrite) { return killsNow != killsAtWrite; }
+
+// --- the at-boss gate: an examined room (dungeons WD24) --------------------------------------------------------
+// The room-trash filter runs only once the tank has EXAMINED the room; before that its set is empty, and an empty
+// set read as "clear" opened the at-boss gate. Scholomance (WD22): the tank stood at the boss's engage range in
+// sight of it while the forced path probe still said "not reached" (TankReachedRoomByPath), so the boss pull came
+// before the room clear and woke the whole room.
+//
+// The room counts as examined once the tank reached it by path or stands at the boss's engage range (where the
+// boss pull would start, so the filter runs before it can). It stays examined while the tank works inside the
+// room window (out at a pack the path probe may say "not reached" again), and is examined afresh after the tank
+// left the window (the walk back after a wipe). `latch` is per boss, reset with it.
+inline bool RoomExamined(bool& latch, bool reachedByPath, bool atBossEngage, bool inRoomWindow)
+{
+    if (reachedByPath || atBossEngage)
+        latch = true;
+    else if (!inRoomWindow)
+        latch = false;
+    return latch;
+}
+
+// Whether the pull of the next boss may start. A room-aggro boss's pull waits until its room is examined and
+// cleared, or given up on (the RoomClearTimeout valve). Every wait ends: at the engage range the room reads
+// examined, so an unexamined hold lasts at most one refresh of the value, and the valve ends a hold on trash.
+inline bool BossPullMayStart(bool roomAggroBoss, bool examined, std::size_t trashRemaining, bool gaveUp)
+{
+    if (!roomAggroBoss || gaveUp)
+        return true;
+    return examined && trashRemaining == 0;
+}
 }  // namespace DcRoomClearRules
 
 #endif
