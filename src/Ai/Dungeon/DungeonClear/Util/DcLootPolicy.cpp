@@ -368,7 +368,7 @@ std::string DcLootPolicy::DescribePendingBossLoot(Player* driver, std::vector<Du
     if (!group)
         return "";
 
-    if (std::size_t const rolls = group->GetRolls().size())
+    if (std::size_t const rolls = group->GetRollSnapshots().size())
         return std::to_string(rolls) + " loot roll(s) still open";
 
     Map* map = driver->GetMap();

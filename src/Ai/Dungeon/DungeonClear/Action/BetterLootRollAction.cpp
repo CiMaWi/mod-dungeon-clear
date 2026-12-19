@@ -51,43 +51,32 @@ namespace
     }
 }
 
-bool DcLootRoll::IsVotablePendingRoll(Roll const* roll, Player* bot)
+bool DcLootRoll::IsVotablePendingRoll(Group::RollSnapshot const& roll, Player* bot)
 {
-    if (!roll || !bot)
+    if (!bot)
         return false;
 
-    // FIRST, because it is what CountRollVote depends on before anything else:
-    // it resolves the roll through Group::GetRoll, which matches on
-    // `itemGUID == Guid && isValid()` (Group.cpp:2680). A Roll whose Loot has
-    // been destroyed is INVALIDATED but stays in the group's RollId list, so it
-    // is still handed out by GetRolls() and still looks answerable from the
-    // outside — `getLoot()` just returns null for it, which is precisely why the
-    // empty-items guard below waves it through.
-    //
-    // This is the common flavour in practice: the first fix shipped without it
-    // and the starvation bound still tripped 21 times in tp-20260831-134433-1,
-    // every one of them an invalidated roll rather than an emptied one.
-    if (!roll->isValid())
+    // FIRST, because it is what CountRollVote depends on before anything else.
+    // Countable is the core's own test, taken under the roll lock: the roll is
+    // valid (Group::GetRoll matches on `itemGUID == Guid && isValid()`) and its
+    // loot object, if it has one, still holds items. A Roll whose Loot has been
+    // destroyed is INVALIDATED but stays in the group's RollId list, and a loot
+    // object emptied under a still-open roll window (the corpse looted out)
+    // makes CountRollVote bail before it records anything: either way a vote
+    // here can never land and asking for one every tick is a livelock, not a
+    // retry. The invalidated flavour is the common one in practice: the first
+    // fix shipped without it and the starvation bound still tripped 21 times in
+    // tp-20260831-134433-1.
+    if (!roll.Countable)
         return false;
 
-    auto const voteItr = roll->playerVote.find(bot->GetGUID());
-    if (voteItr == roll->playerVote.end() || voteItr->second != NOT_EMITED_YET)
+    auto const voteItr = roll.PlayerVote.find(bot->GetGUID());
+    if (voteItr == roll.PlayerVote.end() || voteItr->second != NOT_EMITED_YET)
         return false;
-
-    // Group.cpp:1516. A loot object that exists but has been emptied — the
-    // corpse looted out from under a still-open roll window — makes
-    // CountRollVote bail before it records anything, so a vote here can never
-    // land and asking for one every tick is a livelock, not a retry.
-    // getLoot() is not const-qualified, but only reads the reference. The cast
-    // lets this take the Roll const* that Group::GetRolls() hands out on the
-    // upstream-shaped core (AC #27579).
-    if (Loot* loot = const_cast<Roll*>(roll)->getLoot())
-        if (loot->items.empty())
-            return false;
 
     // The action's own no-vote path: it skips a roll whose template does not
     // resolve, so such a roll must not be reported votable either.
-    return sObjectMgr->GetItemTemplate(roll->itemid) != nullptr;
+    return sObjectMgr->GetItemTemplate(roll.ItemId) != nullptr;
 }
 
 bool DungeonClearBetterLootRollAction::isUseful()
@@ -116,12 +105,12 @@ bool DungeonClearBetterLootRollAction::Execute(Event event)
     if (!group)
         return false;
 
-    // Decide every pending roll first and vote afterwards. A vote that
-    // completes a roll destroys it — Group::CountRollVote calls CountTheRoll,
-    // which erases the entry and deletes the Roll — so no Roll* may be read
-    // after any vote has been cast.
+    // Decide every pending roll first and vote afterwards. The rolls are
+    // copies taken under the group's roll lock (map-chunks MC34c): a vote,
+    // ours or another member's on another thread, that completes a roll
+    // erases and deletes the Roll, so no Roll* is ever held here.
     std::vector<std::pair<ObjectGuid, RollVote>> decided;
-    for (Roll const* roll : group->GetRolls())
+    for (Group::RollSnapshot const& roll : group->GetRollSnapshots())
     {
         // One predicate with the trigger — see DcLootRoll::IsVotablePendingRoll.
         // It also screens the roll CountRollVote would refuse, which this loop
@@ -131,17 +120,17 @@ bool DungeonClearBetterLootRollAction::Execute(Event event)
         if (!DcLootRoll::IsVotablePendingRoll(roll, bot))
             continue;
 
-        ItemTemplate const* proto = sObjectMgr->GetItemTemplate(roll->itemid);
+        ItemTemplate const* proto = sObjectMgr->GetItemTemplate(roll.ItemId);
         // Anything that is not the over-level case is stock's to answer, and
         // the pass below answers it — leave the vote unemitted for now.
         if (!IsFutureWearable(proto))
             continue;
 
         int32 randomProperty = 0;
-        if (roll->itemRandomPropId)
-            randomProperty = roll->itemRandomPropId;
-        else if (roll->itemRandomSuffix)
-            randomProperty = -((int)roll->itemRandomSuffix);
+        if (roll.ItemRandomPropId)
+            randomProperty = roll.ItemRandomPropId;
+        else if (roll.ItemRandomSuffix)
+            randomProperty = -((int)roll.ItemRandomSuffix);
 
         RollVote vote = CalculateFutureVote(proto, randomProperty);
 
@@ -165,7 +154,7 @@ bool DungeonClearBetterLootRollAction::Execute(Event event)
             default:
                 break;
         }
-        decided.emplace_back(roll->itemGUID, vote);
+        decided.emplace_back(roll.ItemGuid, vote);
     }
 
     for (auto const& [itemGuid, vote] : decided)
