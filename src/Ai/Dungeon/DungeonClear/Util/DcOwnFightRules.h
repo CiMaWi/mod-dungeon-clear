@@ -11,9 +11,9 @@
 // The game-free half of "a member of a dungeon run opens no fight of its own" (dungeons WD23-ii): inside the run's
 // instance the run decides every pull, so the bot's own pickers (questing, grinding, wandering, the stock pulls) stay
 // off for every member while the run is live, paused or its owner away, and while the member walks out after the
-// run. Defending itself (the combat engine against what attacks it) is untouched. The writers
-// (Util/DcOwnFight.cpp, Multiplier/DungeonClearMultiplier.cpp) gather the facts; pinned by
-// tests/dc-own-fight-rules-selftest.cpp.
+// run. Defending itself (the combat engine against what attacks it) is untouched. The reader
+// (DcOwnFight::Refuses, Util/DcOwnFight.h, defined in Multiplier/DungeonClearMultiplier.cpp) gathers the facts;
+// pinned by tests/dc-own-fight-rules-selftest.cpp.
 namespace DcOwnFightRules
 {
     // Wander-style autonomous navigation (grind, rpg, travel): what drives a bot around the world on its own, and
