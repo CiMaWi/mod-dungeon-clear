@@ -950,7 +950,8 @@ bool DungeonClearRezPartyTrigger::IsActive()
 
 bool DungeonClearLeaveInstanceTrigger::IsActive()
 {
-    return bot && DcRun::Of(context).exit != nullptr;
+    // A dead member keeps its way out (the strip writes `leave released`) but does not tick (dungeons WD25-i)
+    return bot && DcWalkOutRules::LeaveTicks(DcRun::Of(context).exit != nullptr, bot->IsAlive());
 }
 
 bool DungeonClearAllClearedTrigger::IsActive()
@@ -1016,7 +1017,10 @@ bool DungeonClearAllClearedTrigger::IsActive()
         return true;
     }
 
-    std::string const pending = DcLootPolicy::DescribePendingBossLoot(bot, bosses);
+    // Back from the party's way out (dungeons WD25-i): the last boss's loot was dealt with before the party left it
+    std::string const pending = rs.wayOut.stage == DcWalkOutRules::Stage::Ended
+                                    ? std::string()
+                                    : DcLootPolicy::DescribePendingBossLoot(bot, bosses);
     if (pending.empty())
     {
         if (rs.finalLootHoldSinceMs)

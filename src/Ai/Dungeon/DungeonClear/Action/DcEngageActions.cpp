@@ -2952,24 +2952,41 @@ namespace
     constexpr uint32 kFoughtGapMs = 5000;       // a gap this long in the leave's ticks: something else held the member
 }
 
+namespace
+{
+    // The first member that is a player (no bot AI, or a self bot), nullptr for a party of bots.
+    Player* PlayerInParty(Group* group)
+    {
+        for (GroupReference* ref = group ? group->GetFirstMember() : nullptr; ref; ref = ref->next())
+            if (Player* const member = ref->GetSource();
+                member && (!GET_PLAYERBOT_AI(member) || DcPlayerbotCompat::IsSelfBot(member)))
+                return member;
+        return nullptr;
+    }
+
+    bool ChooseWayOut(Player* driver, DcWalkOutRules::Leg& leg);
+}
+
 // The way out begins (dungeons WD3a): every living member bot of the party in the
 // run's instance gets its exit state, decided and walked on its own tick. Only a
 // party of bots: with a player in it, the player decides when to leave. Members
-// on the driver's map only (same map thread).
-void DcActionShared::BeginLeaving(Player* driver)
+// on the driver's map only (same map thread). The door is the party's, chosen once
+// (dungeons WD25-i): the way out's door, or the driver's choice here.
+void DcActionShared::BeginLeaving(Player* driver, uint32 door, bool chooseDoor)
 {
     Map* const map = driver ? driver->GetMap() : nullptr;
     Group* const group = driver ? driver->GetGroup() : nullptr;
     if (!map || !map->IsDungeon() || !group)
         return;
-    for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
-        if (Player* const member = ref->GetSource();
-            member && (!GET_PLAYERBOT_AI(member) || DcPlayerbotCompat::IsSelfBot(member)))
-        {
-            LOG_INFO("playerbots.dungeonclear", "[DC:{}] run done: {} is a player, the party stays until it leaves",
-                     driver->GetName(), member->GetName());
-            return;
-        }
+    if (Player* const player = PlayerInParty(group))
+    {
+        LOG_INFO("playerbots.dungeonclear", "[DC:{}] run done: {} is a player, the party stays until it leaves",
+                 driver->GetName(), player->GetName());
+        return;
+    }
+    if (!door && chooseDoor)
+        if (DcWalkOutRules::Leg leg; ChooseWayOut(driver, leg))
+            door = leg.door;
     uint32 const now = std::max<uint32>(getMSTime(), 1u);
     uint32 leaving = 0;
     for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
@@ -2982,11 +2999,12 @@ void DcActionShared::BeginLeaving(Player* driver)
         exit->map = map->GetId();
         exit->instanceId = map->GetInstanceId();
         exit->sinceMs = now;
+        exit->runDoor = door;
         DcRun::Of(memberAI).exit = std::move(exit);
         ++leaving;
     }
-    LOG_INFO("playerbots.dungeonclear", "[DC:{}] run done: {} member(s) leave the instance", driver->GetName(),
-             leaving);
+    LOG_INFO("playerbots.dungeonclear", "[DC:{}] run done: {} member(s) leave the instance by exit trigger {}",
+             driver->GetName(), leaving, door);
 }
 
 namespace
@@ -3012,6 +3030,72 @@ namespace
             }
         }
         return yards;
+    }
+
+    // The doors of the run's map, nearest (straight line) to the bot first.
+    std::vector<AreaTrigger const*> DoorsByDistance(Player* bot, uint32 mapId)
+    {
+        std::vector<AreaTrigger const*> doors;
+        for (AreaTrigger const& at : DcZoneLine::ExitsOf(mapId))
+            doors.push_back(&at);
+        std::sort(doors.begin(), doors.end(), [bot](AreaTrigger const* a, AreaTrigger const* b)
+                  { return bot->GetExactDist(a->x, a->y, a->z) < bot->GetExactDist(b->x, b->y, b->z); });
+        return doors;
+    }
+
+    // The doors' routes from one member of the party: the nearest doors (straight line) first.
+    bool WayOutFrom(Player* from, DcWalkOutRules::Leg& leg)
+    {
+        uint32 const mapId = from->GetMapId();
+        std::vector<AreaTrigger const*> const doors = DoorsByDistance(from, mapId);
+        std::vector<DcWalkOutRules::Door> tried;
+        std::vector<ChunkedPathfinder::Result> routes;
+        for (size_t i = 0; i < doors.size() && i < DcWalkOutRules::kDoorsTried; ++i)
+        {
+            AreaTrigger const* const at = doors[i];
+            routes.push_back(ChunkedPathfinder::Build(from, mapId, 0, at->x, at->y, at->z));
+            ChunkedPathfinder::Result const& route = routes.back();
+            tried.push_back({at->entry, route.complete, route.reachable ? RouteYards(from, route) : 0.0f});
+            LOG_INFO("playerbots.dungeonclear", "[DC:{}] way out: exit trigger {} {:.0f}yd away, route {} {:.0f}yd",
+                     from->GetName(), at->entry, from->GetExactDist(at->x, at->y, at->z),
+                     route.complete ? "complete" : (route.reachable ? "partial" : "none"), tried.back().routeYd);
+        }
+        uint32 const door = DcWalkOutRules::ChooseDoor(tried);
+        for (size_t i = 0; door && i < tried.size(); ++i)
+        {
+            if (tried[i].trigger != door || routes[i].segments.empty())
+                continue;
+            PathSegment const& last = routes[i].segments.back();
+            G3D::Vector3 const end = last.polyline.empty() ? G3D::Vector3(last.ex, last.ey, last.ez)
+                                                           : last.polyline.back();
+            leg.door = door;
+            leg.x = end.x;
+            leg.y = end.y;
+            leg.z = end.z;
+            leg.routeYd = tried[i].routeYd;
+            return true;
+        }
+        return false;
+    }
+
+    // The leader's one choice of the party's door (dungeons WD25-i, DcWalkOutRules::ChooseDoor): a route to each of
+    // the nearest doors, the shortest complete one wins; the anchor is that route's end. From the driver first; when
+    // none of its routes reaches a door (a spot the mesh joins badly: WD25-i run 1, 429 east, partial 185 yd routes
+    // where the members' were complete), from each living member on its map in turn (DcWalkOutRules::AsksMembers).
+    // At most two path builds per member, once a run.
+    bool ChooseWayOut(Player* driver, DcWalkOutRules::Leg& leg)
+    {
+        if (WayOutFrom(driver, leg))
+            return true;
+        Group* const group = driver->GetGroup();
+        for (GroupReference* ref = group ? group->GetFirstMember() : nullptr; ref; ref = ref->next())
+        {
+            Player* const member = ref->GetSource();
+            if (DcWalkOutRules::AsksMembers(leg.door) && member && member != driver && member->IsAlive() &&
+                member->GetMap() == driver->GetMap() && WayOutFrom(member, leg))
+                return true;
+        }
+        return false;
     }
 
     // A member the dungeon finder brought in: its group is the finder's (WD6c).
@@ -3057,10 +3141,38 @@ namespace
 
 bool DungeonClearDisableOnClearedAction::Execute(Event /*event*/)
 {
-    DisableDungeonClear(RunOwnerAI(bot, botAI), DcActionShared::kReasonAllCleared, DcRunRowRules::End::Done);
+    // The party's way out (dungeons WD25-i, WD.39): an all-bot party does not end its run at the last boss. The
+    // leader chooses the door once and the run goes on to it as its last leg (NextDungeonBossValue's anchor), with
+    // the run's own clearing, camps, rez and wipe rules; the run ends `done` at the door.
+    PlayerbotAI* const ownerAI = RunOwnerAI(bot, botAI);
+    DcWalkOutRules::Leg& wayOut = DcRun::Of(ownerAI).wayOut;
+    bool const allBots = PlayerInParty(bot->GetGroup()) == nullptr;
+    DcWalkOutRules::Leg leg;
+    uint32 const door = DcWalkOutRules::AsksDoor(wayOut.stage, allBots) && ChooseWayOut(bot, leg) ? leg.door : 0;
+    switch (DcWalkOutRules::OnAllCleared(wayOut.stage, allBots, door))
+    {
+        case DcWalkOutRules::AtAllCleared::StartWayOut:
+            leg.stage = DcWalkOutRules::Stage::Walking;
+            leg.sinceMs = std::max<uint32>(getMSTime(), 1u);
+            leg.budgetMs = DcWalkOutRules::LegBudgetMs(leg.routeYd);
+            wayOut = leg;
+            LOG_INFO("playerbots.dungeonclear",
+                     "[DC:{}] all cleared: the party leaves together by exit trigger {} ({:.0f}yd, bound {}s) -> the "
+                     "run goes on to the door",
+                     bot->GetName(), leg.door, leg.routeYd, leg.budgetMs / IN_MILLISECONDS);
+            return true;
+        case DcWalkOutRules::AtAllCleared::Wait:
+            return false;
+        default:
+            break;
+    }
+    uint32 const runDoor = wayOut.door;
+    // Asked here and none found: the members' walk does not ask again
+    bool const chooseDoor = !DcWalkOutRules::AsksDoor(wayOut.stage, allBots);
+    DisableDungeonClear(ownerAI, DcActionShared::kReasonAllCleared, DcRunRowRules::End::Done);
     // The run's end hands every member bot its way out (dungeons WD3a), after the
     // Reset inside DisableDungeonClear, which would clear it.
-    BeginLeaving(bot);
+    BeginLeaving(bot, runDoor, chooseDoor);
     return true;
 }
 
@@ -3071,9 +3183,13 @@ bool DungeonClearLeaveInstanceAction::Execute(Event /*event*/)
     if (!exit)
         return false;
     Map* const map = bot->GetMap();
-    if (!bot->IsAlive() || !map || map->GetId() != exit->map || map->GetInstanceId() != exit->instanceId)
+    // Dead: the way out is kept, so a ghost released outside writes `leave released` (dungeons WD25-i); the trigger
+    // does not tick a dead member.
+    if (!bot->IsAlive())
+        return false;
+    if (!map || map->GetId() != exit->map || map->GetInstanceId() != exit->instanceId)
     {
-        // Died (it releases and writes no row) or stands somewhere else than the run's instance.
+        // Stands somewhere else than the run's instance.
         rs.exit.reset();
         return false;
     }
@@ -3120,11 +3236,15 @@ void DungeonClearLeaveInstanceAction::BuildRoute(DcExitWalk& exit)
     if (DcExitRules::SpendsRouteBuild(exit.foughtSinceBuild))
         ++exit.routeBuilds;
     exit.foughtSinceBuild = false;
-    std::vector<AreaTrigger const*> doors;
-    for (AreaTrigger const& at : DcZoneLine::ExitsOf(exit.map))
-        doors.push_back(&at);
-    std::sort(doors.begin(), doors.end(), [this](AreaTrigger const* a, AreaTrigger const* b)
-              { return bot->GetExactDist(a->x, a->y, a->z) < bot->GetExactDist(b->x, b->y, b->z); });
+    // The party's door when the leader chose one (dungeons WD25-i): no door of the member's own.
+    std::vector<AreaTrigger const*> doors = DoorsByDistance(bot, exit.map);
+    if (exit.runDoor)
+    {
+        uint32 const runDoor = DcWalkOutRules::MemberDoor(exit.runDoor, doors.empty() ? 0 : doors.front()->entry);
+        doors.erase(std::remove_if(doors.begin(), doors.end(),
+                                   [runDoor](AreaTrigger const* at) { return at->entry != runDoor; }),
+                    doors.end());
+    }
 
     exit.path = ChunkedPathfinder::Result{};
     exit.triggerId = 0;

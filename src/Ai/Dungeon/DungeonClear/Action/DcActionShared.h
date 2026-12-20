@@ -209,7 +209,9 @@ namespace DcActionShared
     // The way out begins (dungeons WD3a): every living member bot of the party in the driver's instance gets its exit
     // state, decided and walked on its own tick. Only a party of bots; members on the driver's map only (same map
     // thread). Called after DisableDungeonClear, whose Reset would clear it. Defined with the leave action.
-    void BeginLeaving(Player* driver);
+    // door: the exit trigger the leader chose for the party (the way out's door, dungeons WD25-i); 0: the driver
+    // chooses it here, once, and every member takes it (chooseDoor false: the run's end asked already, none found).
+    void BeginLeaving(Player* driver, uint32 door = 0, bool chooseDoor = true);
 
     // Tear the run down: clears every "dungeon clear *" value and announces the
     // reason. Mode goes disabled. Every run-end path funnels through here, so

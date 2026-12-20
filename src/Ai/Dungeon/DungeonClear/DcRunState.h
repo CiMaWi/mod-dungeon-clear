@@ -28,6 +28,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcSectionRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStuckCombatRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcThrottle.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcWalkOutRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
 
 // The authoritative, leader-owned state of one dungeon-clear RUN — the run's
@@ -290,6 +291,12 @@ struct DcRunState
     // member stands outside. Held by pointer so this header stays light; Reset() and
     // `dc on` clear it, and it is bound to the instance id it was set in.
     std::shared_ptr<DcExitWalk> exit;
+
+    // === the party's way out (owner-owned, dungeons WD25-i, WD.39) ===================
+    // The leg from the last boss to the door the leader chose once: set by DungeonClearDisableOnClearedAction, read
+    // by NextDungeonBossValue (the door's anchor is the run's target while Walking) and by the all-cleared trigger.
+    // Survives a wipe's retry (no Reset there); Reset with the run.
+    DcWalkOutRules::Leg wayOut;
 
     // === a wipe (dungeons WD3b, Util/DcWipeRules.h) ================================
     // `wipe`: this member's way back after its party died, on its own state (a ghost walks on another map's thread

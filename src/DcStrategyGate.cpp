@@ -46,13 +46,14 @@ namespace
         AiObjectContext* ctx = botAI->GetAiObjectContext();
 
         // The `leave` row (dungeons WD3a): a member leaving after a finished run writes
-        // how it left once it stands outside, alive (a dead member released and writes
-        // none). Exactly once per run: the state goes with the row.
+        // how it left once it stands outside; a member that died on its way and was
+        // released outside writes `leave released` (dungeons WD25-i). Exactly once per
+        // run: the state goes with the row.
         DcRunState& run = DcRun::Of(ctx);
         if (run.exit)
         {
-            if (bot->IsAlive() && bot->GetMapId() != run.exit->map)
-                if (char const* word = DcExitRules::LeaveWord(run.exit->way))
+            if (bot->GetMapId() != run.exit->map)
+                if (char const* word = DcWalkOutRules::LeaveRowWord(run.exit->way, bot->IsAlive()))
                     EventLog::DungeonRun(bot, run.exit->map, word);
             run.exit.reset();
         }

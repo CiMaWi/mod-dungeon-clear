@@ -23,6 +23,7 @@ struct DcExitWalk
     uint32 sinceMs = 0;     // when the run's end handed it the way out
 
     DcExitRules::Way way = DcExitRules::Way::None;
+    uint32 runDoor = 0;        // the door the leader chose for the party (DcWalkOutRules::MemberDoor; 0: none)
     uint32 triggerId = 0;      // the exit trigger it walks to (0: none on the map)
     float walkYd = 0.0f;       // the route's length at the decision
     uint32 walkStartMs = 0;    // getMSTime() the walk (or its retry after a failed hearth) began
