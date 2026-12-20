@@ -197,7 +197,12 @@ int main()
     Check(!none.refusal.empty() && Empty(none), "a map without sections is refused with nothing done");
     Check(!DcSectionStartRules::Before(DcSectionRules::Model{}, 3, Pos{}), "no sections: no spawn lies before");
 
-    // Scripted steps: an event is done by its end state where the fixture can set it, else the start is refused.
+    // Scripted steps: an event is done by its end state where the fixture can set it (kills, doors, uses), else by
+    // driving its steps (WD32): the run's own step performer with the leader, the party teleported where the run
+    // walks, kills by the leader's hand, waves by the drive's sweep. Only an escort ended by a later boss is refused.
+    using DcSectionStartRules::Drive;
+    using DcSectionStartRules::DriveAction;
+    using DcSectionStartRules::DriveStep;
     using DcSectionStartRules::Step;
     using DcSectionStartRules::StepKind;
     auto const with = [&events](Event changed)
@@ -209,50 +214,168 @@ int main()
         list.push_back(changed);
         return list;
     };
+    auto const driveOf = [](Plan const& plan, uint32_t id) -> Drive const*
+    {
+        for (Drive const& d : plan.drives)
+            if (d.event == id)
+                return &d;
+        return nullptr;
+    };
+    auto const actions = [](std::vector<DriveStep> const& steps)
+    {
+        std::string out;
+        for (DriveStep const& s : steps)
+            out += "TKCP"[static_cast<int>(s.action)];
+        return out;
+    };
     Event anchored = events[3];  // event 7, the anchor of section 2
     anchored.name = "anchored";
-    anchored.steps = {{StepKind::Travel, 0}, {StepKind::Talk, 0}, {StepKind::Kill, 555}};
+    anchored.steps = {{StepKind::Travel, 0, true}, {StepKind::Talk, 0}, {StepKind::Kill, 555}};
     Plan const talk3 = DcSectionStartRules::PlanFor(model, 3, with(anchored));
-    Check(!talk3.refusal.empty() && talk3.refusal.find("event 7") != std::string::npos && Empty(talk3) &&
-              talk3.killEntries.empty() && talk3.useEvents.empty(),
-          "an earlier event ending after a talk is refused, naming it, with nothing done");
-    Check(DcSectionStartRules::PlanFor(model, 2, with(anchored)).refusal.empty(),
-          "the same event in the section's own part refuses nothing");
+    Check(talk3.refusal.empty() && driveOf(talk3, 7) && Has(talk3.events, 7),
+          "an earlier event ending after a talk is no longer refused: it is driven");
+    Check(talk3.killEntries.empty() && talk3.useEvents.empty(),
+          "a driven event's kill step is not swept ahead (its creature dies at its step) and its uses are the drive's");
+    Check(DcSectionStartRules::PlanFor(model, 2, with(anchored)).drives.empty(),
+          "the same event in the section's own part is left to the run");
     anchored.steps = {{StepKind::Use, 77}, {StepKind::Talk, 0}, {StepKind::Door, 88}, {StepKind::Travel, 0}};
     Plan const door3 = DcSectionStartRules::PlanFor(model, 3, with(anchored));
-    Check(door3.refusal.empty() && Has(door3.useEvents, 7), "an event ending in a door wait is done by its door");
+    Check(door3.refusal.empty() && Has(door3.useEvents, 7) && door3.drives.empty(),
+          "an event ending in a door wait is still done by its door, not driven");
     anchored.steps = {{StepKind::Use, 77}, {StepKind::Kill, 555}, {StepKind::Kill, 0}};
     Plan const kill3 = DcSectionStartRules::PlanFor(model, 3, with(anchored));
-    Check(kill3.refusal.empty() && kill3.killEntries == std::vector<uint32_t>{555} && Has(kill3.useEvents, 7),
+    Check(kill3.refusal.empty() && kill3.killEntries == std::vector<uint32_t>{555} && Has(kill3.useEvents, 7) &&
+              kill3.drives.empty(),
           "uses and kills complete an event; the kill step's creature is killed whatever its flags");
     anchored.steps = {{StepKind::Travel, 0}, {StepKind::Escort, 200}};
     Check(DcSectionStartRules::PlanFor(model, 3, with(anchored)).refusal.empty(),
           "an escort ended by an earlier boss is done");
-    anchored.steps = {{StepKind::Travel, 0}, {StepKind::Escort, 400}};
-    Check(!DcSectionStartRules::PlanFor(model, 3, with(anchored)).refusal.empty(),
-          "an escort ended by a later boss is refused");
+    anchored.steps = {{StepKind::Travel, 0}, {StepKind::Talk, 0}, {StepKind::Escort, 400}};
+    Plan const escort3 = DcSectionStartRules::PlanFor(model, 3, with(anchored));
+    Check(escort3.refusal.find("an escort") != std::string::npos && Empty(escort3) && escort3.drives.empty(),
+          "an escort ended by a later boss stays refused, saying why, whatever else the event holds");
     for (StepKind kind : {StepKind::Cast, StepKind::Spawn, StepKind::Hook, StepKind::Hold})
     {
         anchored.steps = {{kind, 0}, {StepKind::Kill, 0}};
-        Check(!DcSectionStartRules::PlanFor(model, 3, with(anchored)).refusal.empty(),
-              "a cast, a summon wait, a hook or a sequence hold before the end is refused");
+        Plan const one3 = DcSectionStartRules::PlanFor(model, 3, with(anchored));
+        Check(one3.refusal.empty() && driveOf(one3, 7) && !Has(one3.useEvents, 7),
+              "a cast, a summon wait, a hook or a sequence hold before the end is driven");
     }
 
+    // The four kinds WD32's inventory found, modelled (not their dungeons' ids).
+    // A garrison sequence: a guard, an object that starts it, a hold on the waves, two kills, two talks with a wait
+    // between, the last kill.
+    anchored.steps = {{StepKind::Kill, 501}, {StepKind::Use, 77}, {StepKind::Hold, 0, true}};
+    anchored.steps.insert(anchored.steps.end(), {{StepKind::Kill, 502}, {StepKind::Kill, 503}, {StepKind::Talk, 0}});
+    anchored.steps.insert(anchored.steps.end(), {{StepKind::Travel, 0}, {StepKind::Talk, 0}, {StepKind::Kill, 505}});
+    Plan const garrison3 = DcSectionStartRules::PlanFor(model, 3, with(anchored));
+    Drive const* garrison = driveOf(garrison3, 7);
+    Check(garrison3.refusal.empty() && garrison && actions(garrison->steps) == "KPTPKKPPPK",
+          "a garrison sequence ending in a hold's wave fights is driven step by step (got " +
+              (garrison ? actions(garrison->steps) : std::string("none")) + ")");
+    Check(garrison && garrison->steps.front().entry == 501 && garrison->steps.back().entry == 505 &&
+              garrison->steps.back().step == 8,
+          "a drive keeps each step's index and its kill's creature");
+    Check(garrison3.killEntries.empty(), "no creature of a driven event dies before its step");
+    // An arena: the spot, the hook that starts it, the hold until the gauntlet is done.
+    anchored.steps = {{StepKind::Travel, 0, true}, {StepKind::Hook, 0}, {StepKind::Hold, 0, true}};
+    Plan const arena3 = DcSectionStartRules::PlanFor(model, 3, with(anchored));
+    Drive const* arena = driveOf(arena3, 7);
+    Check(arena && actions(arena->steps) == "TPTP", "an event whose last step is a hold is driven to the hold's end");
+    // A keg chain: the spot, the hook that uses the objects.
+    anchored.steps = {{StepKind::Travel, 0, true}, {StepKind::Hook, 0}};
+    Plan const kegs3 = DcSectionStartRules::PlanFor(model, 3, with(anchored));
+    Drive const* kegs = driveOf(kegs3, 7);
+    Check(kegs && actions(kegs->steps) == "TP", "a hook after a move is driven: teleport, then the hook");
+    // A chamber: a conditional event opening the way to an earlier boss, its clear and the hook that confirms it.
     Event leads = Ev(16, true, 300, true, Pos{290.0f, 0.0f, 0.0f});  // opens the way to boss 300 (section 3)
     leads.gatesBoss = true;
     leads.steps = {{StepKind::Kill, 0}, {StepKind::Hook, 0}};
     Plan const leads4 = DcSectionStartRules::PlanFor(model, 4, with(leads));
-    Check(leads4.refusal.empty() && Has(leads4.conditionalDone, 16),
-          "a conditional event opening the way to an earlier boss is done by that boss's death");
-    Check(DcSectionStartRules::PlanFor(model, 3, with(leads)).refusal.empty(),
+    Drive const* chamber = driveOf(leads4, 16);
+    Check(leads4.refusal.empty() && Has(leads4.conditionalDone, 16) && chamber && actions(chamber->steps) == "CP",
+          "a conditional event opening the way to an earlier boss and ending in a hook is driven: clear, then hook");
+    Check(DcSectionStartRules::PlanFor(model, 3, with(leads)).drives.empty(),
           "the event leading to the section's own boss is left to the run");
+    leads.steps = {{StepKind::Kill, 0}, {StepKind::Travel, 0, true}, {StepKind::Use, 77}, {StepKind::Door, 88}};
+    Plan const seal4 = DcSectionStartRules::PlanFor(model, 4, with(leads));
+    Check(seal4.refusal.empty() && Has(seal4.conditionalDone, 16) && seal4.drives.empty(),
+          "a conditional event opening the way to an earlier boss with no hook or hold is done by that boss's death");
+    leads.steps = {{StepKind::Kill, 0}, {StepKind::Hook, 0}};
     leads.gatesBoss = false;  // follows boss 300 instead
-    Check(!DcSectionStartRules::PlanFor(model, 4, with(leads)).refusal.empty(),
-          "a conditional event following an earlier boss and ending in a hook is refused");
+    Plan const follows4 = DcSectionStartRules::PlanFor(model, 4, with(leads));
+    Check(follows4.refusal.empty() && driveOf(follows4, 16),
+          "a conditional event following an earlier boss and ending in a hook is driven");
     leads.repeatable = true;
     Plan const again4 = DcSectionStartRules::PlanFor(model, 4, with(leads));
-    Check(again4.refusal.empty() && !Has(again4.events, 16),
+    Check(again4.refusal.empty() && !Has(again4.events, 16) && again4.drives.empty(),
           "a repeatable conditional event is never done for good and is left out");
+
+    // Order: drives follow `events` (the anchored ones in section order, then the conditional ones).
+    leads.repeatable = false;
+    anchored.steps = {{StepKind::Travel, 0, true}, {StepKind::Hook, 0}};
+    std::vector<Event> both = with(anchored);
+    both.push_back(leads);
+    Plan const both4 = DcSectionStartRules::PlanFor(model, 4, both);
+    Check(both4.drives.size() == 2 && both4.drives[0].event == 7 && both4.drives[1].event == 16,
+          "an anchored drive runs before a conditional one, as the events are listed");
+
+    // Clear order (WD32-ii): a driven anchored event comes before the bosses ordered after its anchor (a keg chain
+    // before the boss it wakes), so those earlier bosses are spared by the first sweep and die after that drive; a
+    // boss ordered before the anchor dies in the first sweep. A drive's named kill is spared until its own drive.
+    Drive const* kegsOrder = driveOf(kegs3, 7);
+    Check(kegsOrder && kegsOrder->after == (std::vector<uint32_t>{200, 201}),
+          "the bosses ordered after a driven anchor die after its drive");
+    Check(!DcSectionStartRules::Spared(kegs3, 0, 100, false),
+          "a boss ordered before the driven anchor dies in the first sweep");
+    Check(DcSectionStartRules::Spared(kegs3, 0, 200, false) && DcSectionStartRules::Spared(kegs3, 0, 201, false),
+          "a boss ordered after the driven anchor is spared while its drive has not run");
+    Check(!DcSectionStartRules::Spared(kegs3, 1, 200, false), "after the drive the boss is the sweep's again");
+    Plan const kegs4 = DcSectionStartRules::PlanFor(model, 4, with(anchored));
+    Drive const* kegsFour = driveOf(kegs4, 7);
+    Check(kegsFour && kegsFour->after == (std::vector<uint32_t>{200, 201, 300}),
+          "every earlier boss ordered after the anchor waits for the drive, in roster order");
+    Plan const twoDrives4 = DcSectionStartRules::PlanFor(model, 4, both);
+    Check(twoDrives4.drives.size() == 2 && twoDrives4.drives[0].after == (std::vector<uint32_t>{200, 201, 300}) &&
+              twoDrives4.drives[1].after.empty(),
+          "a conditional drive has no anchor and holds no boss back");
+    Check(DcSectionStartRules::Spared(garrison3, 0, 501, false) &&
+              DcSectionStartRules::Spared(garrison3, 0, 505, false) &&
+              !DcSectionStartRules::Spared(garrison3, 1, 505, false),
+          "a drive's named kill is spared by the sweep until its drive has run");
+    Check(!DcSectionStartRules::Spared(kegs3, 0, 200, true), "a held boss that fights dies as the party would kill it");
+    Check(DcSectionStartRules::Spared(garrison3, 0, 501, true),
+          "a drive's named kill waits for its step even in a fight");
+    Check(!DcSectionStartRules::Spared(kill3, 0, 555, false) && !DcSectionStartRules::Spared(kill3, 0, 200, false),
+          "an event done by its end state spares nothing");
+
+    // A door wait after a hook (WD32-ii): the script's state is more than the door, so the event is driven; a talk, a
+    // cast, a use or a kill before the door keeps the door rule (the door is that end).
+    anchored.steps = {{StepKind::Travel, 0, true}, {StepKind::Hook, 0}, {StepKind::Door, 88}};
+    Plan const hookDoor3 = DcSectionStartRules::PlanFor(model, 3, with(anchored));
+    Drive const* hookDoor = driveOf(hookDoor3, 7);
+    Check(hookDoor && actions(hookDoor->steps) == "TPP", "a hook before the final door wait makes the event driven");
+    anchored.steps = {{StepKind::Hold, 0, true}, {StepKind::Door, 88}};
+    Check(driveOf(DcSectionStartRules::PlanFor(model, 3, with(anchored)), 7) != nullptr,
+          "a hold before the final door wait makes the event driven");
+    for (StepKind kind : {StepKind::Talk, StepKind::Cast, StepKind::Use, StepKind::Kill})
+    {
+        anchored.steps = {{kind, 77}, {StepKind::Door, 88}};
+        Check(DcSectionStartRules::PlanFor(model, 3, with(anchored)).drives.empty(),
+              "a talk, a cast, a use or a kill before the final door wait keeps the door rule");
+    }
+
+    // The drive's sweep and its step clock.
+    float const reach = DcSectionStartRules::kDriveReach;
+    Check(DcSectionStartRules::DriveKills(true, true, reach), "a hostile summon within reach dies while driving");
+    Check(!DcSectionStartRules::DriveKills(true, true, reach + 1.0f), "a summon beyond reach is left");
+    Check(!DcSectionStartRules::DriveKills(false, true, 1.0f), "a spawned creature is the sections' sweep's");
+    Check(!DcSectionStartRules::DriveKills(true, false, 1.0f), "a friendly summon (a crew, an escort) is left");
+    Check(!DcSectionStartRules::DriveStepTimedOut(59999, 60000) && DcSectionStartRules::DriveStepTimedOut(60000, 60000),
+          "a drive step ends at its own timeout");
+    Check(DcSectionStartRules::DriveStepTimedOut(DcSectionStartRules::kDriveStepMaxMs, 0) &&
+              !DcSectionStartRules::DriveStepTimedOut(DcSectionStartRules::kDriveStepMaxMs - 1, 0),
+          "a drive step without a timeout ends at the cap");
 
     // The settle.
     Check(DcSectionStartRules::Settled(one, 0, 0), "k = 1 starts at once");

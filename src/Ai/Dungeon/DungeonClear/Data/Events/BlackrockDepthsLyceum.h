@@ -26,8 +26,9 @@ namespace DcLyceum
     //     The same hold covers every member while the Emperor's throne room is
     //     pre-cleared and he still sleeps (a pet waking him brings the room).
     //   * TORCHES LOOTED IN COMBAT. A Flame Keeper corpse holding its torch is
-    //     looted by any member standing at it, fight or no fight: the corpse
-    //     decays in 60s and the Reservists can keep the party fighting longer.
+    //     looted by a member with room standing at it, fight or no fight: the
+    //     corpse decays in 60s and the Reservists can keep the party fighting
+    //     longer (who: DcTorchLooterRules).
     void Tick(uint32 diff, bool moduleEnabled);
 }
 

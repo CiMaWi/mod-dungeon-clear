@@ -25,6 +25,13 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcFlightLeg.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLyceumCloseUpDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcOculusPlan.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcExitWalk.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcOwnFight.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcOwnFightRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
+#include "NewRpgAction.h"
+#include "Timer.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPartyWideChain.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSmartRest.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearUtil.h"
@@ -392,10 +399,7 @@ float DungeonClearMultiplier::GetValue(Action* action)
 
     // Wander-style autonomous navigation (grind / rpg / travel). This is what
     // drives the bot around the world on its own.
-    bool const isWander =
-        name.find("grind") != std::string::npos ||
-        name.find("rpg") != std::string::npos ||
-        name == "travel" || name.find("travel ") != std::string::npos;
+    bool const isWander = DcOwnFightRules::IsWander(name);
 
     // Proactive engagement: the bot's OWN target-picking that walks it to a mob
     // and pulls (the grind strategy fires "attack anything"; the pull strategy
@@ -407,10 +411,14 @@ float DungeonClearMultiplier::GetValue(Action* action)
     // engage-trash/engage-boss actions, so the stock pickers must stay suppressed
     // whenever DC owns the bot — active OR paused. Reactive defense (a mob that
     // actually aggros the bot) is combat-engine and untouched here.
-    bool const isProactiveEngage =
-        name == "attack anything" ||
-        name == "move random" ||
-        name == "pull action" || name == "pull start" || name == "reach pull";
+    bool const isProactiveEngage = DcOwnFightRules::IsProactiveEngage(name);
+
+    // A member of a live run (leader or follower, paused or not, its owner away) or one walking out of the instance
+    // after the run opens no fight of its own (dungeons WD23-ii): its questing, grinding and wandering led followers
+    // into packs ahead of the party and members into respawned rooms on the way out. Defending itself is the combat
+    // engine's and untouched. O(1) outside an instance; inside, the owner is resolved only for these actions.
+    if ((isWander || isProactiveEngage) && DcOwnFight::Refuses(botAI))
+        return 0.0f;
 
     // FOLLOWER in advanced-pull camp-hold. Followers never set `enabled`, so this
     // sits above the enabled gate below. In pull mode the party holds and
@@ -675,3 +683,28 @@ float DungeonClearCombatMultiplier::GetValue(Action* action)
 
     return 1.0f;
 }
+
+// The reader of "a member of a dungeon run opens no fight of its own" (Util/DcOwnFight.h, dungeons WD23-ii).
+bool DcOwnFight::Refuses(PlayerbotAI* botAI)
+{
+    Player* const bot = botAI ? botAI->GetBot() : nullptr;
+    Map* const map = bot && bot->IsInWorld() ? bot->GetMap() : nullptr;
+    if (!map || !map->IsDungeon())
+        return false;
+    DcRunState const& run = DcRun::Of(botAI);
+    DcOwnFightRules::Facts facts;
+    facts.inInstance = true;
+    facts.walkingOut = run.exit && run.exit->instanceId == map->GetInstanceId();
+    facts.ownerAway = DcWipeRules::AwayOwnerLive(run.away, map->GetInstanceId(), getMSTime());
+    if (!facts.walkingOut && !facts.ownerAway)
+    {
+        // The owner keeps `enabled` while the run is paused (a wipe's hold, a door); FindRunOwner finds it dead or
+        // alive on the bot's map.
+        Player* const owner = run.enabled ? bot : DcLeaderSignal::FindRunOwner(bot);
+        facts.runLive = owner && owner->GetMap() == map;
+    }
+    return DcOwnFightRules::Refuses(facts);
+}
+
+// Hands mod-playerbots' quest attack door the rule at startup (mod_dungeon_clear_loader.cpp).
+void AddSC_dungeon_clear_own_fight() { NewRpgAttackQuestTargetAction::refusesOwnFight = &DcOwnFight::Refuses; }

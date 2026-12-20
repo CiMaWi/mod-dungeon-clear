@@ -85,11 +85,46 @@
             "success": "dc-room-clear-rules: \\d+ passed, 0 failed"
         },
         {
+            "file": "dc-left-behind-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-left-behind-rules: \\d+ passed, 0 failed"
+        },
+        {
             "file": "dc-stranded-rules-selftest.cpp",
             "includes": [
                 "src"
             ],
             "success": "dc-stranded-rules: \\d+ passed, 0 failed"
+        },
+        {
+            "file": "dc-stuck-combat-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-stuck-combat-rules: \\d+ passed, 0 failed"
+        },
+        {
+            "file": "dc-torch-looter-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-torch-looter-rules: \\d+ passed, 0 failed"
+        },
+        {
+            "file": "dc-own-fight-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-own-fight-rules: \\d+ passed, 0 failed"
+        },
+        {
+            "file": "dc-walk-out-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-walk-out-rules: \\d+ passed, 0 failed"
         }
     ]
 }

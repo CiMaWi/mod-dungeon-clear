@@ -37,6 +37,9 @@ GuidVector DungeonClearRoomTrashValue::Calculate()
     if (!bot)
         return out;
 
+    // An empty set is a verdict on every path but the one below that waits for the tank to examine the room.
+    examined = true;
+
     // Feature master switch. Off -> the room-clear gate/driver never engages and
     // the boss is pulled exactly as before.
     if (!DcSettings::GetBool(bot, "ClearRoomBeforeBoss"))
@@ -49,6 +52,7 @@ GuidVector DungeonClearRoomTrashValue::Calculate()
         seen = {};
         gaveUp = false;
         noteSent = false;
+        examinedLatch = false;
         return out;
     }
 
@@ -59,6 +63,7 @@ GuidVector DungeonClearRoomTrashValue::Calculate()
         seen = {};
         gaveUp = false;
         noteSent = false;
+        examinedLatch = false;
         return out;
     }
 
@@ -70,6 +75,7 @@ GuidVector DungeonClearRoomTrashValue::Calculate()
         seen = {};
         gaveUp = false;
         noteSent = false;
+        examinedLatch = false;
         return out;
     }
 
@@ -82,6 +88,7 @@ GuidVector DungeonClearRoomTrashValue::Calculate()
         seen = {};
         gaveUp = false;
         noteSent = false;
+        examinedLatch = false;
     }
 
     // Already gave up on this room -> report it clear so the boss gate opens and
@@ -110,7 +117,24 @@ GuidVector DungeonClearRoomTrashValue::Calculate()
     // polls it, an unobserved gap); it is no longer re-armed here either: a path
     // estimate that flickers while the tank rounds the boss's sphere re-armed it for
     // ever (DcRoomClearRules.h).
-    if (!DcEngageGeometry::TankReachedRoomByPath(bot, context, *next))
+    //
+    // But "not reached by path" is no "clear" (dungeons WD24): Scholomance's tank stood at the boss's engage range in
+    // sight of it while the forced probe still said "not reached", the empty set opened the at-boss gate, and the
+    // boss pull woke the room before its clear. The room counts as EXAMINED at the engage range too (where the boss
+    // pull would start), and stays so while the tank works inside the room window; until then the set stays empty
+    // and Examined() false, which holds the boss pull (DcRoomClearRules::RoomExamined / BossPullMayStart). The probe
+    // runs only where it ran before: neither at the engage range nor once the room is examined.
+    bool const atBoss = DcTickMemoAccess::AtBossEngage(bot, context, *next);
+    bool const wasExamined = examinedLatch;
+    bool const reached = !atBoss && !examinedLatch && DcEngageGeometry::TankReachedRoomByPath(bot, context, *next);
+    bool const inWindow = atBoss || reached || DcEngageGeometry::WithinRoomClearWindow(bot, context, *next);
+    examined = DcRoomClearRules::RoomExamined(examinedLatch, reached, atBoss, inWindow);
+    if (examined && !wasExamined && !reached && DcLeaderSignal::IsDungeonClearLeader(bot))
+        LOG_INFO("playerbots.dungeonclear",
+                 "[DC:{}] room-trash {}: examined at the boss's engage range (path probe: not reached) -> room "
+                 "clear before the boss pull",
+                 bot->GetName(), next->name);
+    if (!examined)
         return out;
 
     // Units inside the boss's own aggro sphere come with the boss and are

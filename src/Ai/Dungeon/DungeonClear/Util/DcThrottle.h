@@ -119,6 +119,8 @@ enum class DcThrottle : uint8
                          // takes 5s; a re-use mid-ritual is swallowed)
     UbrsStadiumFire,     // floor between two forged AT 2026 fires (Rend's script
                          // takes ~1s to read IN_PROGRESS)
+    BossFightTrace,      // floor between two trace lines of a boss fought from
+                         // the stand spot (dungeons WD23-iii)
 
     Count
 };

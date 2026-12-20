@@ -16,6 +16,7 @@
 #include "PlayerbotAI.h"
 
 #include "EventLog.h"
+#include "Log.h"
 
 #include "Ai/Dungeon/DungeonClear/Action/DcActionShared.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcExitWalk.h"
@@ -45,13 +46,14 @@ namespace
         AiObjectContext* ctx = botAI->GetAiObjectContext();
 
         // The `leave` row (dungeons WD3a): a member leaving after a finished run writes
-        // how it left once it stands outside, alive (a dead member released and writes
-        // none). Exactly once per run: the state goes with the row.
+        // how it left once it stands outside; a member that died on its way and was
+        // released outside writes `leave released` (dungeons WD25-i). Exactly once per
+        // run: the state goes with the row.
         DcRunState& run = DcRun::Of(ctx);
         if (run.exit)
         {
-            if (bot->IsAlive() && bot->GetMapId() != run.exit->map)
-                if (char const* word = DcExitRules::LeaveWord(run.exit->way))
+            if (bot->GetMapId() != run.exit->map)
+                if (char const* word = DcWalkOutRules::LeaveRowWord(run.exit->way, bot->IsAlive()))
                     EventLog::DungeonRun(bot, run.exit->map, word);
             run.exit.reset();
         }
@@ -61,9 +63,23 @@ namespace
         // leaving is out of the recovery.
         if (run.wipe.active && bot->IsAlive())
             run.wipe = DcWipeRecovery{};
-        if (DcRun::Of(ctx).enabled && !run.wipe.active)
+        // A living member leaving waits no more for an owner away on its own way back (dungeons WD19)
+        if (bot->IsAlive())
+            run.away = DcAwayOwner{};
+        bool const wasEnabled = run.enabled;
+        bool const keeps = run.wipe.active;
+        if (wasEnabled && !keeps)
             DcActionShared::DisableDungeonClear(
                 botAI, "Left the dungeon \xe2\x80\x94 dungeon clear disabled.");
+        // The trace of a run's end at a map change (dungeons WD19: who writes `end abandoned`)
+        if (wasEnabled || keeps || !bot->IsAlive())
+            LOG_INFO("playerbots.dungeonclear",
+                     "[DC:{}] strip on leaving the dungeon (now map {}, {}, in world {}): run {}, way back {}{} -> {}",
+                     bot->GetName(), bot->GetMapId(),
+                     bot->IsAlive() ? "alive" : (bot->HasPlayerFlag(PLAYER_FLAGS_GHOST) ? "ghost" : "dead"),
+                     bot->IsInWorld() ? 1 : 0, wasEnabled ? "enabled" : "off", keeps ? "active" : "none",
+                     keeps && run.wipe.alone ? " (own)" : "",
+                     !wasEnabled ? "nothing to end" : (keeps ? "run kept" : "run ends abandoned"));
 
         ObjectGuid& followed =
             ctx->GetValue<ObjectGuid>(DcKey::FollowedTank)->RefGet();

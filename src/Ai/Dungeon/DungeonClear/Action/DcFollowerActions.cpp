@@ -1521,10 +1521,16 @@ bool DungeonClearAssistCampActionBase::Execute(Event /*event*/)
             ? MovementPriority::MOVEMENT_COMBAT
             : MovementPriority::MOVEMENT_NORMAL;
 
+    // A mob beyond the route's end that fights the party is closed on at the route's end, the spot the party fights
+    // it from (dungeons WD17-ii, DcStuckCombatRules::ReachOf): a move to its own spot is refused, and the refusal
+    // gave it up ("no route") while the leader fought it.
+    Position closeOn(target->GetPositionX(), target->GetPositionY(), target->GetPositionZ());
+    bool const fromRouteEnd =
+        DcEngageGeometry::ReachForFight(bot, target, &closeOn) == DcStuckCombatRules::Reach::FromRouteEnd;
     bool const closing =
-        DcMoveTo(target->GetMapId(), target->GetPositionX(), target->GetPositionY(),
-               target->GetPositionZ(), /*idle*/ false, /*react*/ false,
-               /*normal_only*/ false, /*exact_waypoint*/ false, prio);
+        DcMoveTo(target->GetMapId(), closeOn.GetPositionX(), closeOn.GetPositionY(),
+               closeOn.GetPositionZ(), /*idle*/ false, /*react*/ false,
+               /*normal_only*/ false, /*exact_waypoint*/ fromRouteEnd, prio);
 
     DC_PULL_TRACE("[DC:{}] assist camp: no-LOS, closing on mob {} ({:.1f}yd, prio={}, "
                   "moved={})", bot->GetName(), target->GetGUID().ToString(), dist,

@@ -67,6 +67,9 @@
 #include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
 #include "Ai/Dungeon/DungeonClear/Util/NavmeshSnap.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
+#include "Ai/Dungeon/DungeonClear/Util/LongRangePathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Value/DungeonClearLiveBossValue.h"
 
 float DcEngageGeometry::AggroReachYards(float aggroRange, float mobReach,
@@ -1466,6 +1469,113 @@ bool DcEngageGeometry::IsReachable(Player* bot, float x, float y, float z)
     // based stuck detector still catches truly unreachable destinations.
     return ChunkedPathfinder::IsReachable(bot, x, y, z);
 }
+bool DcEngageGeometry::FightsParty(Player* bot, Unit* u)
+{
+    if (!bot || !u || !u->IsAlive() || !u->IsInCombat())
+        return false;
+    Unit* const victim = u->GetVictim();
+    Player* const owner = victim ? victim->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr;
+    return owner && (owner == bot || owner->IsInSameGroupWith(bot));
+}
+
+DcStuckCombatRules::StandSpot* DcEngageGeometry::StandSpotOf(Player* bot)
+{
+    if (!bot)
+        return nullptr;
+    Player* const owner = DcLeaderSignal::FindRunOwner(bot);
+    PlayerbotAI* ownerAI = owner && owner->GetMap() == bot->GetMap() ? GET_PLAYERBOT_AI(owner) : nullptr;
+    if (!ownerAI)
+        ownerAI = GET_PLAYERBOT_AI(bot);
+    return ownerAI ? &DcRun::Of(ownerAI).standSpot : nullptr;
+}
+
+DcStuckCombatRules::Reach DcEngageGeometry::ReachForFight(Player* bot, Unit* u, Position* standAt, ReachProbe* probe,
+                                                          bool searchSpot)
+{
+    using DcStuckCombatRules::Reach;
+    if (!bot || !u || !bot->IsInWorld() || !u->IsInWorld() || bot->GetMap() != u->GetMap())
+        return Reach::None;
+
+    // Complete means the route ends at the creature (within contact); the stock generator can call a route NORMAL
+    // that stops at the nearest polygon a few yards short of a creature off the mesh. A creature on a surface the
+    // party's floor does not join has no stock route at all (NOPATH, DM east): the route toward it is then the route
+    // to the party's stand spot (DcStuckCombatRules::RouteToward, StandSpot), the walkable point nearest it that the
+    // module's own corridor search reaches, searched once per boss by the tank's at-boss engage and only read here.
+    // No mmap (NOT_USING_PATH) walks straight, as IsReachable treats it.
+    using DcStuckCombatRules::kContact;
+    using DcStuckCombatRules::Route;
+    uint32 type = 0;
+    G3D::Vector3 end;
+    Route direct;
+    {
+        PathGenerator gen(bot);
+        gen.CalculatePath(u->GetPositionX(), u->GetPositionY(), u->GetPositionZ(), /*forceDest*/ false);
+        type = gen.GetPathType();
+        bool const straight = (type & PATHFIND_NOT_USING_PATH) != 0;
+        direct.found = straight || (!(type & (PATHFIND_NOPATH | PATHFIND_SHORTCUT)) && !gen.GetPath().empty());
+        end = gen.GetActualEndPosition();
+        direct.endToTarget = direct.found ? u->GetExactDist(end.x, end.y, end.z) : -1.0f;
+        direct.complete =
+            direct.found && (straight || (!(type & PATHFIND_INCOMPLETE) && direct.endToTarget <= kContact));
+    }
+    bool const fightsParty = FightsParty(bot, u);
+    bool const holds = !u->isMoving();
+    Route route = direct;
+    DcStuckCombatRules::StandSpot* const spot = searchSpot || !(direct.found && direct.complete) ? StandSpotOf(bot)
+                                                                                                 : nullptr;
+    uint64 const key = u->GetGUID().GetRawValue();
+    // The search, once per boss, whether the boss moves or not (it steps about its own surface toward its victim):
+    // a stock route that reaches it needs no spot and settles the boss's search as well.
+    if (spot && searchSpot && DcStuckCombatRules::StandSpotDue(*spot, key) && direct.found && direct.complete)
+    {
+        *spot = DcStuckCombatRules::StandSpot{};
+        spot->boss = key;
+    }
+    if (spot && !(direct.found && direct.complete))
+    {
+        if (searchSpot && DcStuckCombatRules::StandSpotDue(*spot, key))
+        {
+            LongRangePathfinder::ReachableEnd const r = LongRangePathfinder::NearestReachable(
+                bot, u->GetPositionX(), u->GetPositionY(), u->GetPositionZ(), DcStuckCombatRules::kRouteEndReach);
+            *spot = DcStuckCombatRules::StandSpot{};
+            spot->boss = key;
+            spot->found = r.found;
+            spot->x = r.end.x;
+            spot->y = r.end.y;
+            spot->z = r.end.z;
+            LOG_INFO("playerbots.dungeonclear",
+                     "[DC:{}] stand spot toward {}: stock route type 0x{:x}; {} ({:.1f},{:.1f},{:.1f}), {:.1f}yd from "
+                     "it, {:.1f}yd from me",
+                     bot->GetName(), u->GetName(), type,
+                     !r.found ? "no corridor" : (r.complete ? "corridor complete" : "corridor partial"), r.end.x,
+                     r.end.y, r.end.z, r.found ? u->GetExactDist(r.end.x, r.end.y, r.end.z) : -1.0f,
+                     r.found ? bot->GetExactDist(r.end.x, r.end.y, r.end.z) : -1.0f);
+        }
+        if (holds && spot->found && spot->boss == key)
+        {
+            Route const toSpot =
+                DcStuckCombatRules::RouteToStandSpot(*spot, key, u->GetExactDist(spot->x, spot->y, spot->z));
+            route = DcStuckCombatRules::RouteToward(direct, toSpot);
+            if (toSpot.found)
+                end = G3D::Vector3(spot->x, spot->y, spot->z);
+        }
+    }
+    Reach const reach = DcStuckCombatRules::ReachOf(route.found, route.complete, route.endToTarget, fightsParty, holds);
+    if (probe)
+    {
+        probe->pathType = type;
+        probe->found = route.found;
+        probe->complete = route.complete;
+        probe->endToTarget = u->GetExactDist(end.x, end.y, end.z);
+        probe->fightsParty = fightsParty;
+        probe->holds = holds;
+        probe->end.Relocate(end.x, end.y, end.z);
+    }
+    if (reach == Reach::FromRouteEnd && standAt)
+        standAt->Relocate(end.x, end.y, end.z);
+    return reach;
+}
+
 bool DcEngageGeometry::IsLevelReachable(Player* bot, Unit* u)
 {
     if (!bot || !u)

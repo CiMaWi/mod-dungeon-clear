@@ -89,37 +89,40 @@ bool DungeonClearStayDeadAction::isUseful()
     // an active run alone: a party death auto-disables a 5-man run (DungeonClearPartyDiedTrigger), so by the time
     // bots are bodies `enabled` is often false already. Read live (not cached) so `.reload config` and per-run
     // overrides take effect without a restart; the "often" cadence makes the lookup negligible.
-    // A wipe of a 5-man party (dungeons WD3b) is marked first, before this body may release, with the hold on or off:
-    // every member then runs back as a ghost instead of taking the spirit healer.
-    if (bot)
-        DcWipe::NoteBody(bot);
+    // The hold applies to a body (not alive, not a ghost) on a dungeon map with PreventBotRelease on
     Map const* map = bot ? bot->GetMap() : nullptr;
-    if (!map || !map->IsDungeon() || !DcSettings::GetBool(bot, "PreventBotRelease"))
-        return AutoReleaseSpiritAction::isUseful();
-
-    // Alive or a ghost: nothing to hold (the stock answer is no)
-    if (!bot->isDead() || bot->HasPlayerFlag(PLAYER_FLAGS_GHOST))
-        return AutoReleaseSpiritAction::isUseful();
-
-    // A body in a wipe's recovery (NoteBody marked it) runs back with the others: a raiser that rises inside waits for
-    // the party there and raises nobody, so a hold for it would last to the bound (dungeons WDL2)
-    if (botAI && DcRun::Of(botAI).wipe.active)
-        return AutoReleaseSpiritAction::isUseful();
-
-    // The body's clock: the first call that sees it dead stands for the death
-    uint32 const now = getMSTime();
-    if (!bodySeen || getMSTimeDiff(lastCallMs, now) > NEW_DEATH_GAP_MS)
-    {
-        bodySeen = true;
-        bodySinceMs = now;
-    }
-    lastCallMs = now;
+    bool const holds = map && map->IsDungeon() && DcSettings::GetBool(bot, "PreventBotRelease") && bot->isDead() &&
+                       !bot->HasPlayerFlag(PLAYER_FLAGS_GHOST);
 
     // Held only while its group can still end the hold, and never past the bound; else the stock release, which
     // keeps a real player's bot waiting for its player
-    if (getMSTimeDiff(bodySinceMs, now) < BODY_HOLD_SECONDS * IN_MILLISECONDS &&
-        (RaiserBeside(bot) || RegroupCanCome(bot)))
-        return false;
+    bool held = false;
+    if (holds)
+    {
+        // The body's clock: the first call that sees it dead stands for the death
+        uint32 const now = getMSTime();
+        if (!bodySeen || getMSTimeDiff(lastCallMs, now) > NEW_DEATH_GAP_MS)
+        {
+            bodySeen = true;
+            bodySinceMs = now;
+        }
+        lastCallMs = now;
+        held = getMSTimeDiff(bodySinceMs, now) < BODY_HOLD_SECONDS * IN_MILLISECONDS &&
+               (RaiserBeside(bot) || RegroupCanCome(bot));
+    }
 
-    return AutoReleaseSpiritAction::isUseful();
+    // A 5-man party's death (dungeons WD3b, WD19) is marked first, before this body may release, with the hold on or
+    // off: a wipe sends every member back as a ghost, a death short of a wipe whose hold has ended sends this body
+    // back on its own way; neither takes the spirit healer. The hold's answer goes in, so a held body is not marked.
+    if (bot)
+        DcWipe::NoteBody(bot, held);
+    if (!holds)
+        return AutoReleaseSpiritAction::isUseful();
+
+    // A body on a way back (NoteBody marked it) runs back: a raiser that rises inside after a wipe waits for the party
+    // there and raises nobody, so a hold for it would last to the bound (dungeons WDL2)
+    if (botAI && DcRun::Of(botAI).wipe.active)
+        return AutoReleaseSpiritAction::isUseful();
+
+    return held ? false : AutoReleaseSpiritAction::isUseful();
 }

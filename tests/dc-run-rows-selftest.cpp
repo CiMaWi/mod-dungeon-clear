@@ -12,6 +12,7 @@
 #include <iostream>
 #include <string>
 
+#include "Ai/Dungeon/DungeonClear/Util/DcLeftBehindRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
 
 namespace
@@ -89,6 +90,15 @@ int main()
 
     // The stuck row (dungeons WD18): an event step that failed after its retry.
     Check(Same(DcRunRowRules::StuckWord(DcRunRowRules::Stuck::Event), "stuck event"), "stuck event");
+    Check(Same(DcRunRowRules::kFixtureFailed, "fixture failed"), "fixture failed");
+    // And a combat force-cleared again and again at one point (dungeons WD17).
+    Check(Same(DcRunRowRules::StuckWord(DcRunRowRules::Stuck::Combat), "stuck combat"), "stuck combat");
+    // How the leader's wait on a member left behind ended (dungeons WD20, world-log.md's `left behind <how>`).
+    Check(Same(DcLeftBehindRules::EndWord(DcLeftBehindRules::End::Resumed), "left behind resumed"),
+          "left behind resumed");
+    Check(Same(DcLeftBehindRules::EndWord(DcLeftBehindRules::End::WalkedBack), "left behind walked_back"),
+          "left behind walked_back");
+    Check(Same(DcLeftBehindRules::EndWord(DcLeftBehindRules::End::Bound), "left behind bound"), "left behind bound");
 
     // Minutes: rounded, 0 for an unknown start, across getMSTime's wrap.
     Check(DcRunRowRules::Minutes(0, 600000) == 0, "unknown start -> 0");

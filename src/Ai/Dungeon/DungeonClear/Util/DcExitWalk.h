@@ -23,6 +23,7 @@ struct DcExitWalk
     uint32 sinceMs = 0;     // when the run's end handed it the way out
 
     DcExitRules::Way way = DcExitRules::Way::None;
+    uint32 runDoor = 0;        // the door the leader chose for the party (DcWalkOutRules::MemberDoor; 0: none)
     uint32 triggerId = 0;      // the exit trigger it walks to (0: none on the map)
     float walkYd = 0.0f;       // the route's length at the decision
     uint32 walkStartMs = 0;    // getMSTime() the walk (or its retry after a failed hearth) began
@@ -33,6 +34,10 @@ struct DcExitWalk
     uint32 hearthCastMs = 0;       // getMSTime() of the cast in flight (0: none)
     uint32 hearthBusySinceMs = 0;  // getMSTime() the stone was first found busy (0: not waiting)
     uint32 routeBuilds = 0;
+    // The member fought (or another action held it) since the route was built: a route lost then spends no build
+    // (DcExitRules::SpendsRouteBuild). lastTickMs: the leave action's last tick, its gap is the fight.
+    bool foughtSinceBuild = false;
+    uint32 lastTickMs = 0;
     uint32 finderTries = 0;
     uint32 finderSentMs = 0;  // getMSTime() of the finder port asked for (0: none)
 

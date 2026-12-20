@@ -385,6 +385,7 @@ public:
             { "cleared", HandleCleared, SEC_GAMEMASTER, Console::Yes },
             { "section", HandleSection, SEC_GAMEMASTER, Console::Yes },
             { "sections", HandleSections, SEC_GAMEMASTER, Console::Yes },
+            { "state", HandleState, SEC_GAMEMASTER, Console::Yes },
             { "test",   dcTestTable },
             { "lab",    dcLabTable },
             { "dungeonqueuefill", dcQueueFillTable },
@@ -499,6 +500,20 @@ public:
         if (!bot->GetGroup() || !DcActionShared::IsAllBotParty(bot))
             return reply("refused: not in a party of bots alone");
         return reply(DcSectionStart::Begin(bot, section, wing ? *wing : ""));
+    }
+
+    // `.dc state <bot> <tag>` (console or GM, test only, dungeons WD32): one `DCSTATE <tag> <bot> ...` line of the
+    // bot's instance (DcSectionStart::State), for the hub's diff of a section fixture against a real clear.
+    static bool HandleState(ChatHandler* handler, std::string botName, std::string tag)
+    {
+        Player* const bot = ObjectAccessor::FindPlayerByName(botName, false);
+        if (!bot || !bot->IsInWorld())
+        {
+            handler->SendSysMessage("DCSTATE " + tag + " " + botName + ": refused: not online");
+            return true;
+        }
+        handler->SendSysMessage(DcSectionStart::State(bot, tag));
+        return true;
     }
 
     // `.dc sections <map|all> [wing]` (console or GM, dungeons WD29): a run's sections (Util/DcSectionRules.h),

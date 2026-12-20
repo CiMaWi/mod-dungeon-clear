@@ -12,6 +12,7 @@ void AddSC_dungeon_clear_addon_hook();
 void AddSC_dungeon_clear_queue_fill();
 void AddSC_dungeon_clear_bg_queue_fill();
 void AddSC_dungeon_clear_lab();
+void AddSC_dungeon_clear_own_fight();
 
 void Addmod_dungeon_clearScripts()
 {
@@ -21,4 +22,5 @@ void Addmod_dungeon_clearScripts()
     AddSC_dungeon_clear_queue_fill();
     AddSC_dungeon_clear_bg_queue_fill();
     AddSC_dungeon_clear_lab();
+    AddSC_dungeon_clear_own_fight();
 }

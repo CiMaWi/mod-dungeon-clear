@@ -4,6 +4,7 @@
  */
 
 #include "DungeonClearTriggers.h"
+#include "Ai/Dungeon/DungeonClear/Action/DcWipeActions.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcBossStandDown.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 
@@ -48,6 +49,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRunStop.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcBreathProvision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStrandedRecovery.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcStuckCombatRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSmartRest.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearMath.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTickMemo.h"
@@ -135,6 +137,18 @@ namespace
         // Memoised within the tick: this strict gate is read by five triggers in
         // one tick and each does a full party walk. See DcTickMemo.
         return DcTickMemoAccess::BetweenPullsReady(bot, context, /*requireNoLoot*/ true);
+    }
+
+    // Does the next boss already fight the party (dungeons WD17, DcStuckCombatRules::BossFightsParty)? Its victim is
+    // a member or a member's pet. O(1): the boss is the at-boss gate's own live lookup.
+    bool BossFightsParty(Player* bot, Creature* boss)
+    {
+        if (!bot || !boss)
+            return false;
+        Unit* const victim = boss->GetVictim();
+        Player* const owner = victim ? victim->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr;
+        bool const victimInParty = owner && (owner == bot || owner->IsInSameGroupWith(bot));
+        return DcStuckCombatRules::BossFightsParty(boss->IsAlive(), boss->IsInCombat(), victimInParty);
     }
 }
 
@@ -288,9 +302,9 @@ bool DungeonClearAtBossTrigger::IsActive()
     // whole room, so HOLD the boss pull while any room trash remains. The
     // room-clear driver (Off/Leeroy) or the pull pipeline (advanced/dynamic)
     // clears it first; the gate reopens the instant the room is clear (or the
-    // RoomClearTimeout valve fires inside the value). Cheap cached read.
-    if (RoomAggroRegistry::Find(bot->GetMapId(), next->entry) &&
-        !AI_VALUE(GuidVector, DcKey::RoomTrashRemaining).empty())
+    // RoomClearTimeout valve fires inside the value). An empty set read before the
+    // room was examined holds too (WD24): it is no "clear". Cheap cached read.
+    if (DcTargeting::RoomHoldsBossPull(bot, context, *next))
         return false;
 
     // A closed door between us and the boss means it's BEYOND it and not actually
@@ -474,16 +488,39 @@ bool DungeonClearAtBossTrigger::IsActive()
     // The engage action still calls the same helper as the action-side half of
     // this guard, the pairing used throughout this module; by then the phase
     // reads Ready and it passes straight through.
-    if (map->IsRaid() && next->kind == DungeonAnchorKind::Boss)
+    //
+    // A BOSS THAT ALREADY FIGHTS THE PARTY IS TAKEN (dungeons WD17, DcStuckCombatRules::EngageAtBoss). The gates
+    // below wait for a pull that has not started. Once the boss fights a member they hold nothing back: the pull
+    // planner leaves the boss to this path, this path waited for the party to be ready, and the party could not be
+    // ready while the fight went on (a dead member's rez waits for the fight's end, members stay in combat and low
+    // on mana). DM east, WD17-i: the boss engaged members at range from its spawn for 20 minutes while the tank held
+    // 20 yd off. Checked first, so a fight already on skips the raid muster's tick and the party walk.
+    bool const bossFights = BossFightsParty(bot, liveBoss);
+    if (bossFights)
     {
-        if (DcRezRecovery::IsPending(bot))
-            return false;
-        return !DcRaidMuster::Holds(bot, botAI, context, *next);
+        DcRunState& run = DcRun::Of(context);
+        if (run.bossFightTakenEntry != next->entry)
+        {
+            run.bossFightTakenEntry = next->entry;
+            LOG_INFO("playerbots.dungeonclear",
+                     "[DC:{}] at-boss: {} already fights the party ({} its victim) -> engaging without the "
+                     "readiness gates",
+                     bot->GetName(), next->name, liveBoss->GetVictim() ? liveBoss->GetVictim()->GetName() : "-");
+        }
     }
-
-    // Don't pull while party is still recovering or tank-side loot is pending.
-    // The idle-trigger's advance action holds the tank in place meanwhile.
-    return IsBetweenPullsReady(bot, context);
+    auto const partyReady = [&]() -> bool
+    {
+        if (map->IsRaid())
+        {
+            if (DcRezRecovery::IsPending(bot))
+                return false;
+            return !DcRaidMuster::Holds(bot, botAI, context, *next);
+        }
+        // Don't pull while party is still recovering or tank-side loot is pending.
+        // The idle-trigger's advance action holds the tank in place meanwhile.
+        return IsBetweenPullsReady(bot, context);
+    };
+    return DcStuckCombatRules::EngageAtBoss(bossFights, !bossFights && partyReady());
 }
 
 bool DungeonClearAtObjectiveTrigger::IsActive()
@@ -876,9 +913,13 @@ bool DungeonClearPartyDiedTrigger::IsActive()
     // rez trigger on every bot is the other, covering a dead leader).
     // Disable runs the classic funnel; Regroup is the raid wipe verdict — the
     // same action routes it to the entrance regroup instead (the run continues).
-    DcRezDecision::Outcome const outcome = DcRezRecovery::Evaluate(bot).verdict.outcome;
-    return outcome == DcRezDecision::Outcome::Disable ||
-           outcome == DcRezDecision::Outcome::Regroup;
+    // A 5-man party of bots with no raiser left (dungeons WD19): the bodies release on their own ways back and rejoin
+    // (DcWipe::NoteBody), so the want of a raiser no longer ends the run.
+    DcRezDecision::Result const verdict = DcRezRecovery::Evaluate(bot).verdict;
+    if (verdict.outcome == DcRezDecision::Outcome::Disable && verdict.reason == DcRezDecision::Reason::NoRezzer &&
+        DcWipe::RunsBack(bot))
+        return false;
+    return verdict.outcome == DcRezDecision::Outcome::Disable || verdict.outcome == DcRezDecision::Outcome::Regroup;
 }
 
 bool DungeonClearRezPartyTrigger::IsActive()
@@ -909,7 +950,8 @@ bool DungeonClearRezPartyTrigger::IsActive()
 
 bool DungeonClearLeaveInstanceTrigger::IsActive()
 {
-    return bot && DcRun::Of(context).exit != nullptr;
+    // A dead member keeps its way out (the strip writes `leave released`) but does not tick (dungeons WD25-i)
+    return bot && DcWalkOutRules::LeaveTicks(DcRun::Of(context).exit != nullptr, bot->IsAlive());
 }
 
 bool DungeonClearAllClearedTrigger::IsActive()
@@ -975,7 +1017,10 @@ bool DungeonClearAllClearedTrigger::IsActive()
         return true;
     }
 
-    std::string const pending = DcLootPolicy::DescribePendingBossLoot(bot, bosses);
+    // Back from the party's way out (dungeons WD25-i): the last boss's loot was dealt with before the party left it
+    std::string const pending = rs.wayOut.stage == DcWalkOutRules::Stage::Ended
+                                    ? std::string()
+                                    : DcLootPolicy::DescribePendingBossLoot(bot, bosses);
     if (pending.empty())
     {
         if (rs.finalLootHoldSinceMs)
@@ -1860,6 +1905,65 @@ bool DungeonClearObjectiveEngageCombatTrigger::IsActive()
                                          c->GetPositionZ());
 }
 
+bool DungeonClearBossStandSpotTrigger::IsActive()
+{
+    // IsEnabled also gates leader-only + live/unpaused run. Combat engine only. The spot is searched once per boss,
+    // by the non-combat at-boss engage or here, whichever meets the boss's fight first (WD17-ii round 4: the tank was
+    // pulled into the boss's adds right after the at-boss gate opened); once searched, the cheap reads end it.
+    if (!IsEnabled(context, bot))
+        return false;
+    if (!bot || bot->isDead() || !bot->IsInCombat())
+        return false;
+    // The boss: the next one when it fights the party; else a dungeon boss among the tank's combat holders that does,
+    // one the route passes before the next (DM east section 1's route passes section 2's boss, which fights the party
+    // from its surface; nobody else takes a boss that is not the next one: the pull planner leaves bosses to the
+    // at-boss path).
+    std::optional<DungeonBossInfo> next = AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);
+    Creature* boss = next.has_value() && next->kind == DungeonAnchorKind::Boss
+                         ? DcTargeting::GetLiveBoss(bot, context, next->entry)
+                         : nullptr;
+    if (boss && !DcEngageGeometry::FightsParty(bot, boss))
+        boss = nullptr;
+    if (!boss)
+    {
+        for (auto const& kv : bot->GetCombatManager().GetPvECombatRefs())
+        {
+            Unit* const other = kv.second ? kv.second->GetOther(bot) : nullptr;
+            Creature* const c = other ? other->ToCreature() : nullptr;
+            if (c && c->IsAlive() && c->GetMap() == bot->GetMap() &&
+                DcTargeting::IsDungeonBossEntry(context, c->GetEntry()) && DcEngageGeometry::FightsParty(bot, c))
+            {
+                boss = c;
+                break;
+            }
+        }
+    }
+    if (!boss)
+        return false;
+    DcStuckCombatRules::StandSpot const& spot = DcRun::Of(context).standSpot;
+    bool const searched = !DcStuckCombatRules::StandSpotDue(spot, boss->GetGUID().GetRawValue());
+    // Trace (dungeons WD23-iii): DM east's section-2 fight drags on until the party dies of the adds, the cause not
+    // read yet. Every 10 s of a fight with a boss that has a stand spot: its health, whether it can reach its victim
+    // (a creature that cannot regains health), and the tank's place.
+    if (searched && spot.found && !DcRun::Of(context).Throttled(DcThrottle::BossFightTrace, 10000))
+    {
+        Unit const* const victim = boss->GetVictim();
+        LOG_INFO("playerbots.dungeonclear",
+                 "[DC:{}] boss fight trace: {} hp {:.0f}% cannotReach={} evading={} victim={} | tank {:.1f}yd from it, "
+                 "{:.1f}yd off the stand spot, melee={}",
+                 bot->GetName(), boss->GetName(), boss->GetHealthPct(), boss->CanNotReachTarget() ? 1 : 0,
+                 boss->IsInEvadeMode() ? 1 : 0, victim ? victim->GetName() : "none", bot->GetExactDist(boss),
+                 bot->GetExactDist(spot.x, spot.y, spot.z), bot->IsWithinMeleeRange(boss) ? 1 : 0);
+    }
+    auto const offSpot = [&]()
+    { return spot.found && bot->GetExactDist(spot.x, spot.y, spot.z) > DcStuckCombatRules::kAtStandSpot; };
+    if (searched && !offSpot())
+        return false;
+    return DcEngageGeometry::ReachForFight(bot, boss, nullptr, nullptr, /*searchSpot*/ true) ==
+               DcStuckCombatRules::Reach::FromRouteEnd &&
+           offSpot();
+}
+
 namespace
 {
     // Is the bot's combat explained by something we must RESPECT (so it is NOT a
@@ -1931,6 +2035,35 @@ namespace
             nearestSeenDist = scan.nearestSeenDist;
         }
         return scan.found;
+    }
+
+    // Is a holder fought from the route's end (dungeons WD17-ii, DcStuckCombatRules::ReachOf)? It stands a few yards
+    // beyond the walkable end of the route, fights a member from its spot and so never closes: the distance and
+    // closing tests read it as phantom, and the force-clear cleared the tank's combat again and again while the boss
+    // took it up again. It is a fight the party takes from the route's end. One path probe per holder in range, asked
+    // only on a tick that would otherwise run the phantom clock.
+    bool HasHolderFoughtFromRouteEnd(Player* bot)
+    {
+        for (auto const& kv : bot->GetCombatManager().GetPvECombatRefs())
+        {
+            Unit* const other = kv.second ? kv.second->GetOther(bot) : nullptr;
+            if (!other || !other->IsAlive() || other->GetMap() != bot->GetMap())
+                continue;
+            // Evading proper (on its way home) ends the fight by itself. The core's no-path evade TIMER does not:
+            // it runs while the creature cannot reach its victim, which is this shape until the tank stands at the
+            // route's end (WD17-ii fix round 3), and the creature still fights the party meanwhile.
+            if (other->GetCombatManager().GetEvadeState() != EVADE_STATE_NONE)
+                continue;
+            if (bot->GetExactDistSq(other) > DC_ENGAGEMENT_RADIUS * DC_ENGAGEMENT_RADIUS)
+                continue;
+            // ReachOf fights from the route's end only a creature that fights the party and holds its spot: the two
+            // cheap reads first, the path probes after.
+            if (other->isMoving() || !DcEngageGeometry::FightsParty(bot, other))
+                continue;
+            if (DcEngageGeometry::ReachForFight(bot, other) == DcStuckCombatRules::Reach::FromRouteEnd)
+                return true;
+        }
+        return false;
     }
 }
 
@@ -2028,7 +2161,8 @@ bool DungeonClearBreakStuckCombatTrigger::IsActive()
     bool const hasHolder =
         hasAttacker || hasVictim ||
         DungeonClearMath::IsHolderProsecutingFight(legitimateHolder, seenHolderDist,
-                                                   DC_ENGAGE_RANGE, closing);
+                                                   DC_ENGAGE_RANGE, closing) ||
+        HasHolderFoughtFromRouteEnd(bot);
 
     bool const phantom =
         DungeonClearMath::IsPhantomCombat(/*inCombat*/ true, hasAttacker, hasVictim, hasHolder);

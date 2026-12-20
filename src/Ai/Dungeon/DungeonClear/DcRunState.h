@@ -20,12 +20,15 @@
 #include "Timer.h"
 
 #include "Ai/Dungeon/DungeonClear/Util/DcChessConductor.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcLeftBehindRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcProgressWatchdog.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunProgress.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSectionRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcStuckCombatRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcThrottle.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcWalkOutRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
 
 // The authoritative, leader-owned state of one dungeon-clear RUN — the run's
@@ -261,6 +264,19 @@ struct DcRunState
     // (DcStrandedDecision::Rearm), for the recovery's line.
     uint32 strandedSinceMs = 0;
     uint8 strandedRearm = 0;
+    // The leader's wait on a member left behind (dungeons WD20, DcLeftBehindRules): one stretch per member, kept by
+    // Util/DcLeftBehind.cpp, ended by the member inside the gate, another stray, or the recovery's bound.
+    DcLeftBehindRules::Stretch leftBehind;
+
+    // === a fight that never ends (dungeons WD17, DcStuckCombatRules) ==============
+    // The party's force-clears at the run's point (any member's, kept on the run's owner): the bound writes one
+    // `stuck combat` row per point. And the boss entry whose fight the at-boss gate last took over an unready party
+    // (0 = none), so its INFO line is written once per boss.
+    DcStuckCombatRules::ForceClears forceClears;
+    uint32 bossFightTakenEntry = 0;
+    // The party's stand spot toward the boss the tank's at-boss engage last searched it for (WD17-ii round 4,
+    // DcStuckCombatRules::StandSpot): once per boss, read by the hatch, the assist and the engage's combat side.
+    DcStuckCombatRules::StandSpot standSpot;
 
     // === final-loot hold (leader-owned) ===========================================
     // getMSTime() the all-cleared trigger first held the run end for pending boss
@@ -276,6 +292,12 @@ struct DcRunState
     // `dc on` clear it, and it is bound to the instance id it was set in.
     std::shared_ptr<DcExitWalk> exit;
 
+    // === the party's way out (owner-owned, dungeons WD25-i, WD.39) ===================
+    // The leg from the last boss to the door the leader chose once: set by DungeonClearDisableOnClearedAction, read
+    // by NextDungeonBossValue (the door's anchor is the run's target while Walking) and by the all-cleared trigger.
+    // Survives a wipe's retry (no Reset there); Reset with the run.
+    DcWalkOutRules::Leg wayOut;
+
     // === a wipe (dungeons WD3b, Util/DcWipeRules.h) ================================
     // `wipe`: this member's way back after its party died, on its own state (a ghost walks on another map's thread
     // than the run's owner). Set by the first body that sees the wipe (DcWipe::NoteBody), read by the "find corpse"
@@ -286,6 +308,10 @@ struct DcRunState
     DcWipeRecovery wipe;
     DcWipeHold wipeHold;
     DcWipeRules::Count wipeCount;
+    // `away` (dungeons WD19): the run's owner away on its own way back (a death short of a wipe), on this member's own
+    // state: stamped by the owner's body on the members on its map before it releases (or by a member risen alone
+    // with no owner inside), cleared by the owner when it rises inside; a member alive inside past its bound leaves.
+    DcAwayOwner away;
 
     // === Blackwing Lair — Razorgore's orb and egg run (leader-owned) =============
     // The one encounter DC orchestrates from INSIDE a raid fight (see

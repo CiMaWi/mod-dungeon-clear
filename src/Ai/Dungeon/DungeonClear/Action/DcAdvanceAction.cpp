@@ -4,6 +4,7 @@
  */
 
 #include "DungeonClearActions.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcLeftBehind.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 
 #include <algorithm>
@@ -636,13 +637,47 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::TryEngageHold(Advance
             // Surface WHY we're holding: the at-boss trigger only pulls once the
             // party is ready and no loot is pending. When it doesn't fire, this
             // is the line that explains the otherwise-silent idle at the boss.
+            // An unready party is named with the gate's own thresholds, as the
+            // advance's yield names it (dungeons WD20: a 15-minute hold here
+            // named nobody).
+            bool const ready = IsBetweenPullsReady(bot, context);
+            DcPartyState::SpreadGate const gate = DcPartyState::GetSpreadGate(bot, context);
+            std::string why;
+            if (!ready)
+            {
+                DcPartyState::RestGate const rest = DcPartyState::GetRestGate(bot, context);
+                why = DcPartyState::DescribePartyNotReady(bot, rest.minHp, rest.minMp, gate.maxSpread, gate.anchor,
+                                                          gate.maxTankGap);
+            }
             LOG_DEBUG("playerbots.dungeonclear",
                       "[DC:{}] within engage range of {} ({:.0f}yd, live={}) -> holding "
-                      "for at-boss [partyReady={} availLoot={} canLoot={}]",
+                      "for at-boss [partyReady={} availLoot={} canLoot={}]{}",
                       bot->GetName(), next->name, engageDist, liveBoss ? 1 : 0,
-                      IsBetweenPullsReady(bot, context) ? 1 : 0,
+                      ready ? 1 : 0,
                       AI_VALUE(bool, DcKey::Stock::HasAvailableLoot) ? 1 : 0,
-                      AI_VALUE(bool, DcKey::Stock::CanLoot) ? 1 : 0);
+                      AI_VALUE(bool, DcKey::Stock::CanLoot) ? 1 : 0,
+                      why.empty() ? "" : (" — " + why));
+            // A member left behind (dungeons WD20, DcLeftBehindRules): the same rule as the advance's yield, as this
+            // is a wait on the same gate; a step back is walked, a step under way is ridden.
+            if (ready)
+                DcLeftBehind::OnReady(bot);
+            else
+            {
+                Position back;
+                switch (DcLeftBehind::OnWait(bot, context, gate, back))
+                {
+                    case DcLeftBehind::Move::Step:
+                        if (DcMoveTo(bot->GetMapId(), back.GetPositionX(), back.GetPositionY(), back.GetPositionZ()))
+                            return Step::ReturnTrue;
+                        LOG_INFO("playerbots.dungeonclear", "[DC:{}] left-behind: the step back was refused",
+                                 bot->GetName());
+                        break;
+                    case DcLeftBehind::Move::Riding:
+                        return Step::ReturnFalse;
+                    default:
+                        break;
+                }
+            }
             DcMovement::StopBot(bot, DcMovement::Stop::Hold);
             ClearStall(context);
             // Parked at the boss waiting for the at-boss pull — not navigating,
@@ -808,6 +843,7 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::TryBetweenPullsRest(A
     if (IsBetweenPullsReady(bot, context))
     {
         appr.partyNotReadyTicks = 0;
+        DcLeftBehind::OnReady(bot);
         return Step::Continue;
     }
 
@@ -854,6 +890,21 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::TryBetweenPullsRest(A
               "[DC:{}] advance yielding after {} ticks: party not ready / resting{}",
               bot->GetName(), appr.partyNotReadyTicks,
               why.empty() ? " (resting)" : (" — waiting on " + why));
+    // A member left behind (dungeons WD20, DcLeftBehindRules): its follow resumed first, then the party walks back to
+    // it a bounded step at a time; a step under way is ridden, not stopped.
+    Position back;
+    switch (DcLeftBehind::OnWait(bot, context, gate, back))
+    {
+        case DcLeftBehind::Move::Step:
+            if (DcMoveTo(bot->GetMapId(), back.GetPositionX(), back.GetPositionY(), back.GetPositionZ()))
+                return Step::ReturnTrue;
+            LOG_INFO("playerbots.dungeonclear", "[DC:{}] left-behind: the step back was refused", bot->GetName());
+            break;
+        case DcLeftBehind::Move::Riding:
+            return Step::ReturnFalse;
+        default:
+            break;
+    }
     DcMovement::StopBot(bot, DcMovement::Stop::Hold);
     return Step::ReturnFalse;
 }

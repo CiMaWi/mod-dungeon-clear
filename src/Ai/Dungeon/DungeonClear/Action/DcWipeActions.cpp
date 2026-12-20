@@ -48,9 +48,8 @@ namespace
     constexpr uint32 kRefusalsToRebuild = 5;
     constexpr uint32 kMaxRouteBuilds = 3;
 
-    // Every online member of the bot's group is a bot (no player decides for it) and none is alive: a released
-    // ghost on another map counts as dead. A solo bot is no party.
-    bool PartyWiped(Player* bot)
+    // Every online member of the bot's group is a bot (no player decides for it). A solo bot is no party.
+    bool AllBots(Player* bot)
     {
         Group* const group = bot->GetGroup();
         if (!group)
@@ -58,12 +57,107 @@ namespace
         for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
         {
             Player* const member = ref->GetSource();
-            if (!member)
-                continue;
-            if (!GET_PLAYERBOT_AI(member) || DcPlayerbotCompat::IsSelfBot(member) || member->IsAlive())
+            if (member && (!GET_PLAYERBOT_AI(member) || DcPlayerbotCompat::IsSelfBot(member)))
                 return false;
         }
         return true;
+    }
+
+    // The other members in the bot's instance (the same map object: the same thread) as the wipe rules read them; a
+    // released ghost is on another map and counts dead.
+    std::vector<DcWipeRules::Inside> OthersInside(Player* bot)
+    {
+        std::vector<DcWipeRules::Inside> others;
+        Group* const group = bot->GetGroup();
+        if (!group)
+            return others;
+        Map const* const map = bot->GetMap();
+        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+        {
+            Player* const member = ref->GetSource();
+            if (!member || member == bot || !member->IsInWorld() || member->GetMap() != map)
+                continue;
+            PlayerbotAI* const memberAI = GET_PLAYERBOT_AI(member);
+            DcWipeRules::Inside inside;
+            inside.alive = member->IsAlive();
+            inside.marked = memberAI && DcRun::Of(memberAI).away.wiped;
+            inside.wayOpen = memberAI && DcRun::Of(memberAI).wipe.active;
+            others.push_back(inside);
+        }
+        return others;
+    }
+
+    // Another member stands alive in the bot's instance. `vouching`: only one that can vouch the party lived on while
+    // the owner was away (DcWipeRules::AliveInside).
+    bool MemberAliveInside(Player* bot, bool vouching) { return DcWipeRules::AliveInside(OthersInside(bot), vouching); }
+
+    // Every member bot on the bot's map gets its way back after the party's wipe (bodies: none released yet).
+    // `wiped`: the owner is away, so each also learns that the party died while it was away. The count marked.
+    uint32 MarkWays(Player* bot, Map* map, bool leaveAfter, uint32 now, bool wiped)
+    {
+        uint32 marked = 0;
+        for (GroupReference* ref = bot->GetGroup()->GetFirstMember(); ref; ref = ref->next())
+        {
+            Player* const member = ref->GetSource();
+            PlayerbotAI* const memberAI = member ? GET_PLAYERBOT_AI(member) : nullptr;
+            if (!memberAI || member->GetMap() != map)
+                continue;
+            DcRunState& state = DcRun::Of(memberAI);
+            DcWipeRecovery& way = state.wipe;
+            way = DcWipeRecovery{};
+            way.active = true;
+            way.leaveAfter = leaveAfter;
+            way.map = map->GetId();
+            way.instanceId = map->GetInstanceId();
+            way.sinceMs = now;
+            if (wiped)
+                state.away.wiped = true;
+            ++marked;
+        }
+        return marked;
+    }
+
+    // The owner, risen inside: the away markers on the members on its map are over (same map, same thread).
+    void ClearAway(Player* owner)
+    {
+        Group* const group = owner->GetGroup();
+        if (!group)
+            return;
+        Map const* const map = owner->GetMap();
+        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+        {
+            Player* const member = ref->GetSource();
+            PlayerbotAI* const memberAI = member ? GET_PLAYERBOT_AI(member) : nullptr;
+            if (memberAI && member->GetMap() == map)
+                DcRun::Of(memberAI).away = DcAwayOwner{};
+        }
+    }
+
+    // The owner back inside: the boss credits the members on its map kept while it was away (DcWipeRules::
+    // MissedCredits), each written once, in the order the bosses fell, as the credit would have written them. Read
+    // before ClearAway clears the markers; same map, same thread.
+    void WriteMissedBossRows(Player* owner, PlayerbotAI* ownerAI, Map* map)
+    {
+        Group* const group = owner->GetGroup();
+        if (!group)
+            return;
+        std::vector<DcAwayOwner const*> markers;
+        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+        {
+            Player* const member = ref->GetSource();
+            PlayerbotAI* const memberAI = member ? GET_PLAYERBOT_AI(member) : nullptr;
+            if (memberAI && member != owner && member->GetMap() == map)
+                markers.push_back(&DcRun::Of(memberAI).away);
+        }
+        std::vector<DcAwayCredit> const missed = DcWipeRules::MissedCredits(markers, map->GetInstanceId());
+        if (missed.empty())
+            return;
+        std::list<DungeonEncounter const*> const* encounters =
+            sObjectMgr->GetDungeonEncounterList(map->GetId(), map->GetDifficulty());
+        for (DcAwayCredit const& credit : missed)
+            DcActionShared::WriteRunBossRow(owner, ownerAI, map, credit.completedMask, encounters, credit.bits);
+        LOG_INFO("playerbots.dungeonclear", "[DC:{}] back inside: {} boss credit(s) of its absence written",
+                 owner->GetName(), missed.size());
     }
 
     // Every online member stands alive in the owner's instance (the same map object). A member on another map is
@@ -84,7 +178,13 @@ namespace
     }
 }
 
-void DcWipe::NoteBody(Player* bot)
+bool DcWipe::RunsBack(Player* bot)
+{
+    Map const* const map = bot ? bot->GetMap() : nullptr;
+    return map && map->IsDungeon() && !map->IsRaid() && map->GetId() != DcOculus::MAP_ID && AllBots(bot);
+}
+
+void DcWipe::NoteBody(Player* bot, bool heldForRaiser)
 {
     Map* const map = bot ? bot->GetMap() : nullptr;
     // A raid's wipe (and the Oculus') is the entrance regroup's (DcRezRecovery::RegroupAtEntrance): one owner.
@@ -94,29 +194,83 @@ void DcWipe::NoteBody(Player* bot)
     if (!botAI || bot->IsAlive() || bot->HasPlayerFlag(PLAYER_FLAGS_GHOST))
         return;
 
-    // Marked already: the first body hands every member on the map its way back with the wipe's stamp.
-    DcWipeRecovery const& own = DcRun::Of(botAI).wipe;
+    // Marked already: the first body hands every member on the map its way back with the wipe's stamp; a body on
+    // its own way back has its stamp too.
+    DcRunState& self = DcRun::Of(botAI);
+    DcWipeRecovery const& own = self.wipe;
     uint32 const now = Now();
     if (own.active && own.instanceId == map->GetInstanceId() &&
         !DcWipeRules::Overdue(own.sinceMs, now, DcWipeRules::kRecoveryMs))
         return;
-    if (!PartyWiped(bot))
+    if (!AllBots(bot))
         return;
 
-    // The run's owner on this map (dead too, so on this thread). No live run: the stock way (spirit healer).
+    // The run's owner on this map (dead too or alive: either way on this thread), or away on its own way back (the
+    // marker its body left here). No live run: the stock way (spirit healer).
     Player* const owner = DcLeaderSignal::FindRunOwner(bot);
     PlayerbotAI* const ownerAI = owner ? GET_PLAYERBOT_AI(owner) : nullptr;
-    if (!ownerAI || owner->GetMap() != map)
+    bool const ownerHere = ownerAI && owner->GetMap() == map && DcRun::Of(ownerAI).enabled;
+    bool const awayLive = DcWipeRules::AwayOwnerLive(self.away, map->GetInstanceId(), now);
+    switch (DcWipeRules::OnBody(ownerHere || awayLive, MemberAliveInside(bot, false), heldForRaiser))
+    {
+        case DcWipeRules::Death::Stock:
+        case DcWipeRules::Death::Held:
+            return;
+        case DcWipeRules::Death::Alone:
+        {
+            // Its own way back: no row, no hold; the run goes on. The owner's body tells the members on its map that
+            // the run waits for it (same map, same thread), so their bodies and the strip keep the run.
+            DcWipeRecovery& way = self.wipe;
+            way = DcWipeRecovery{};
+            way.active = true;
+            way.alone = true;
+            way.map = map->GetId();
+            way.instanceId = map->GetInstanceId();
+            way.sinceMs = now;
+            bool const isOwner = ownerHere && owner == bot;
+            if (isOwner)
+            {
+                // The run waits for its owner, paused: no rung of the driver runs meanwhile (the terminal rungs read
+                // the owner's values, and an owner in its teleport back in reads as a finished dungeon).
+                self.paused = true;
+                self.pauseReason = "waiting for the run's owner to come back";
+                self.pausedDoor = ObjectGuid::Empty;
+                for (GroupReference* ref = bot->GetGroup()->GetFirstMember(); ref; ref = ref->next())
+                {
+                    Player* const member = ref->GetSource();
+                    PlayerbotAI* const memberAI = member ? GET_PLAYERBOT_AI(member) : nullptr;
+                    if (memberAI && member != bot && member->GetMap() == map)
+                        DcRun::Of(memberAI).away = DcAwayOwner{map->GetInstanceId(), now, false};
+                }
+            }
+            LOG_INFO("playerbots.dungeonclear", "[DC:{}] died short of a wipe: releases on its own way back{}",
+                     bot->GetName(), isOwner ? " (the run's owner: the members inside wait for it)" : "");
+            return;
+        }
+        case DcWipeRules::Death::Wipe:
+            break;
+    }
+
+    if (!ownerHere)
+    {
+        // The party died while its owner was away: the ways back only; the owner decides the wipe when it rises.
+        uint32 const marked = MarkWays(bot, map, false, now, true);
+        LOG_INFO("playerbots.dungeonclear",
+                 "[DC:{}] party died while the run's owner was away: {} member(s) run back, the owner decides",
+                 bot->GetName(), marked);
         return;
+    }
     DcRunState& run = DcRun::Of(ownerAI);
-    if (!run.enabled)
-        return;
 
     // The place, the wipe row, the decision. A wipe while the party still holds for its retry counts at the same
     // place, so it ends the run.
     uint32 const point = DcActionShared::RunPoint(ownerAI, map);
     DcWipeRules::Next const next = DcWipeRules::OnWipe(run.wipeCount, point);
-    bool const end = next == DcWipeRules::Next::End;
+    // The run's ending wipe: the party regroups, then leaves together (WD.39, DcWalkOutRules *After a wipe*)
+    DcWalkOutRules::AtWipe const atWipe =
+        DcWalkOutRules::OnWipeDecided(next == DcWipeRules::Next::End, run.wipeHold.active && run.wipeHold.endsRun,
+                                      run.wayOut.stage, DcActionShared::IsAllBotParty(owner));
+    bool const end = atWipe == DcWalkOutRules::AtWipe::EndNow;
     uint32 const wipesThere = run.wipeCount.wipes;  // read before the end's reset clears it
     EventLog::DungeonRun(owner, run.runMap ? run.runMap : map->GetId(),
                          DcRunRowRules::WipeWord(DcRezDecision::Reason::Wipe), point);
@@ -136,27 +290,15 @@ void DcWipe::NoteBody(Player* bot)
         run.wipeHold.active = true;
         run.wipeHold.point = point;
         run.wipeHold.sinceMs = now;
+        run.wipeHold.endsRun = atWipe == DcWalkOutRules::AtWipe::HoldThenLeave;
     }
 
     // Every member on this map (every body: the first one to tick marks before any released) gets its way back.
-    uint32 marked = 0;
-    for (GroupReference* ref = bot->GetGroup()->GetFirstMember(); ref; ref = ref->next())
-    {
-        Player* const member = ref->GetSource();
-        PlayerbotAI* const memberAI = member ? GET_PLAYERBOT_AI(member) : nullptr;
-        if (!memberAI || member->GetMap() != map)
-            continue;
-        DcWipeRecovery& way = DcRun::Of(memberAI).wipe;
-        way = DcWipeRecovery{};
-        way.active = true;
-        way.leaveAfter = end;
-        way.map = map->GetId();
-        way.instanceId = map->GetInstanceId();
-        way.sinceMs = now;
-        ++marked;
-    }
+    uint32 const marked = MarkWays(bot, map, end, now, false);
     LOG_INFO("playerbots.dungeonclear", "[DC:{}] party wiped at place {} (wipe {} there) -> {}; {} member(s) run back",
-             owner->GetName(), point, wipesThere, end ? "run ends wiped out, members leave after" : "retry",
+             owner->GetName(), point, wipesThere,
+             end ? "run ends wiped out, members leave after"
+                 : (run.wipeHold.endsRun ? "the party regroups, then leaves together" : "retry"),
              marked);
 }
 
@@ -179,15 +321,22 @@ bool DungeonClearFindCorpseAction::Execute(Event event)
 bool DungeonClearFindCorpseAction::GiveUp(char const* why)
 {
     DcRunState& run = DcRun::Of(botAI);
-    LOG_INFO("playerbots.dungeonclear", "[DC:{}] wiped: gives up the run back ({}), takes the spirit healer",
-             bot->GetName(), why);
-    run.wipe = DcWipeRecovery{};
+    LOG_INFO("playerbots.dungeonclear", "[DC:{}] {}: gives up the run back ({}), takes the spirit healer",
+             bot->GetName(), run.wipe.alone ? "own way back" : "wiped", why);
     // The owner's own run (only the owner's is enabled): it cannot come back, so the run ends here, on its thread.
-    if (run.enabled)
+    // After its own way back the members inside leave at their away marker's bound (dungeons WD19).
+    DcWipeRules::GiveUp const giveUp = DcWipeRules::OnGiveUp(run.enabled, run.wipe.alone);
+    run.wipe = DcWipeRecovery{};
+    if (giveUp == DcWipeRules::GiveUp::EndWipedOut)
         DcActionShared::DisableDungeonClear(botAI,
                                             "Couldn't get back into the dungeon after the wipe \xe2\x80\x94 dungeon "
                                             "clear ended.",
                                             DcRunRowRules::End::WipedOut);
+    else if (giveUp == DcWipeRules::GiveUp::EndFailed)
+        DcActionShared::DisableDungeonClear(botAI,
+                                            "Couldn't get back into the dungeon after dying \xe2\x80\x94 dungeon "
+                                            "clear ended.",
+                                            DcRunRowRules::End::Failed);
     return false;
 }
 
@@ -349,7 +498,107 @@ bool DungeonClearWipeRecoveryTrigger::IsActive()
     if (!bot || !bot->IsAlive())
         return false;
     DcRunState const& run = DcRun::Of(context);
-    return run.wipe.active || (run.enabled && run.wipeHold.active);
+    return run.wipe.active || (run.enabled && run.wipeHold.active) || run.away.sinceMs != 0;
+}
+
+void DungeonClearWipeRecoveryAction::Risen(DcWipeRecovery const& way, Map* map, uint32 now)
+{
+    DcRunState& run = DcRun::Of(context);
+    bool const owner = run.enabled;
+    uint32 const seconds = (now - way.sinceMs) / IN_MILLISECONDS;
+    // The run is live for the owner (its own flag); a member cannot see an owner away on another map, so it keeps to
+    // the run and its away marker's bound decides. The owner counts only members that did not die while it was away.
+    switch (DcWipeRules::OnRisen(owner, way.alone, true, way.leaveAfter, MemberAliveInside(bot, owner)))
+    {
+        case DcWipeRules::Rise::Leave:
+            // The run ended at this wipe: WD3a's way out (the leave rung decides the way, the strip writes `leave`).
+            LOG_INFO("playerbots.dungeonclear", "[DC:{}] wiped: risen inside after {}s, leaves the instance",
+                     bot->GetName(), seconds);
+            if (!run.exit)
+            {
+                auto exit = std::make_shared<DcExitWalk>();
+                exit->map = map->GetId();
+                exit->instanceId = map->GetInstanceId();
+                exit->sinceMs = now;
+                run.exit = std::move(exit);
+            }
+            return;
+        case DcWipeRules::Rise::Hold:
+            LOG_INFO("playerbots.dungeonclear", "[DC:{}] wiped: risen inside after {}s", bot->GetName(), seconds);
+            return;
+        case DcWipeRules::Rise::Rejoin:
+        {
+            Player* const runOwner = owner ? bot : DcLeaderSignal::FindRunOwner(bot);
+            PlayerbotAI* const ownerAI = runOwner ? GET_PLAYERBOT_AI(runOwner) : nullptr;
+            bool const ownerHere = ownerAI && runOwner->GetMap() == map && DcRun::Of(ownerAI).enabled;
+            // Back: an owner whose ghost has just come in, or risen but its rise not handled yet, still decides the
+            // wipe as it rises (dungeons WD23-ii)
+            bool const ownerInside =
+                ownerHere && DcWipeRules::OwnerBackInside(runOwner->IsAlive(), DcRun::Of(ownerAI).wipe.active);
+            uint32 const point = ownerHere ? DcActionShared::RunPoint(ownerAI, map) : 0;
+            // The bosses the members killed meanwhile get their rows first (they fell before this row).
+            if (owner)
+                WriteMissedBossRows(bot, botAI, map);
+            EventLog::DungeonRun(bot, owner && run.runMap ? run.runMap : way.map, DcWipeRules::BackWord(), point);
+            if (owner)
+            {
+                // The members inside stop waiting; the run goes on from where the party stands.
+                ClearAway(bot);
+                run.OnResume();
+                DcRezRecovery::ResetRunCursors(botAI);
+            }
+            else if (!ownerInside)
+            {
+                // No owner inside: wait for it (bounded from this member's death), and keep for the owner that the
+                // party died meanwhile when nobody alive inside can vouch that it lived on (dungeons WD23-ii).
+                if (!run.away.sinceMs || run.away.instanceId != map->GetInstanceId())
+                    run.away = DcAwayOwner{map->GetInstanceId(), way.sinceMs, false};
+                if (DcWipeRules::PartyDiedMeanwhile(OthersInside(bot)))
+                    run.away.wiped = true;
+            }
+            LOG_INFO("playerbots.dungeonclear", "[DC:{}] own way back: risen inside after {}s -> back{}",
+                     bot->GetName(), seconds, owner || ownerInside ? "" : " (waits for the run's owner)");
+            return;
+        }
+        case DcWipeRules::Rise::Wipe:
+        {
+            // The party died while the owner was away: the wipe is decided now, on the owner's own thread.
+            // A boss the members killed before they died gets its rows first.
+            WriteMissedBossRows(bot, botAI, map);
+            uint32 const point = DcActionShared::RunPoint(botAI, map);
+            DcWalkOutRules::AtWipe const atWipe = DcWalkOutRules::OnWipeDecided(
+                DcWipeRules::OnWipe(run.wipeCount, point) == DcWipeRules::Next::End,
+                run.wipeHold.active && run.wipeHold.endsRun, run.wayOut.stage, DcActionShared::IsAllBotParty(bot));
+            bool const end = atWipe == DcWalkOutRules::AtWipe::EndNow;
+            EventLog::DungeonRun(bot, run.runMap ? run.runMap : map->GetId(),
+                                 DcRunRowRules::WipeWord(DcRezDecision::Reason::Wipe), point);
+            ClearAway(bot);
+            LOG_INFO(
+                "playerbots.dungeonclear",
+                "[DC:{}] own way back: risen inside after {}s, the party died meanwhile at place {} -> {}",
+                bot->GetName(), seconds, point,
+                end ? "run ends wiped out"
+                    : (atWipe == DcWalkOutRules::AtWipe::HoldThenLeave ? "regroup, then leave together" : "retry"));
+            if (end)
+            {
+                DcActionShared::DisableDungeonClear(botAI,
+                                                    "The party wiped twice at the same place \xe2\x80\x94 dungeon "
+                                                    "clear ended. Type 'dc on' when ready to try again.",
+                                                    DcRunRowRules::End::WipedOut);
+                DcActionShared::BeginLeaving(bot);
+                return;
+            }
+            run.paused = true;
+            run.pauseReason = "regrouping after a wipe";
+            run.pausedDoor = ObjectGuid::Empty;
+            run.wipeHold = DcWipeHold{};
+            run.wipeHold.active = true;
+            run.wipeHold.point = point;
+            run.wipeHold.sinceMs = now;
+            run.wipeHold.endsRun = atWipe == DcWalkOutRules::AtWipe::HoldThenLeave;
+            return;
+        }
+    }
 }
 
 bool DungeonClearWipeRecoveryAction::Execute(Event /*event*/)
@@ -364,20 +613,35 @@ bool DungeonClearWipeRecoveryAction::Execute(Event /*event*/)
     // the leave rung decides the way and the strip writes the `leave` row).
     if (run.wipe.active)
     {
-        bool const inside = map->GetId() == run.wipe.map && map->GetInstanceId() == run.wipe.instanceId;
-        bool const leave = inside && run.wipe.leaveAfter;
-        if (inside)
-            LOG_INFO("playerbots.dungeonclear", "[DC:{}] wiped: risen inside after {}s{}", bot->GetName(),
-                     (now - run.wipe.sinceMs) / IN_MILLISECONDS, leave ? ", leaves the instance" : "");
+        DcWipeRecovery const way = run.wipe;
+        bool const inside = map->GetId() == way.map && map->GetInstanceId() == way.instanceId;
         // Alive anywhere else: the way back is over (risen by the healer, or in another instance).
         run.wipe = DcWipeRecovery{};
-        if (leave && !run.exit)
+        if (inside)
+            Risen(way, map, now);
+    }
+
+    // A member alive inside while its run's owner is away on its own way back: the owner back inside ends the wait;
+    // past the bound (the owner gave up: the run failed) the member leaves (WD.23's walk out).
+    if (run.away.sinceMs && !run.enabled)
+    {
+        Player* const owner = DcLeaderSignal::FindRunOwner(bot);
+        PlayerbotAI* const ownerAI = owner ? GET_PLAYERBOT_AI(owner) : nullptr;
+        // Back once its rise is handled: the marks stay for that rise to read (dungeons WD23-ii)
+        if (ownerAI && owner->GetMap() == map &&
+            DcWipeRules::OwnerBackInside(owner->IsAlive(), DcRun::Of(ownerAI).wipe.active))
+            DcWipeRules::EndAwayWait(run.away);  // kept boss credits stay for the owner's rise to write
+        else if (!DcWipeRules::AwayOwnerLive(run.away, map->GetInstanceId(), now))
         {
-            auto exit = std::make_shared<DcExitWalk>();
-            exit->map = map->GetId();
-            exit->instanceId = map->GetInstanceId();
-            exit->sinceMs = now;
-            run.exit = std::move(exit);
+            bool const inside = map->GetInstanceId() == run.away.instanceId;
+            run.away = DcAwayOwner{};
+            if (inside)
+            {
+                LOG_INFO("playerbots.dungeonclear", "[DC:{}] the run's owner never came back: leaves the instance",
+                         bot->GetName());
+                DcActionShared::BeginLeaving(bot);
+                return true;
+            }
         }
     }
 
@@ -393,9 +657,29 @@ bool DungeonClearWipeRecoveryAction::Execute(Event /*event*/)
     uint32 const waitMs = DcSettings::GetUInt(bot, "WipeRetrySeconds") * IN_MILLISECONDS;
     uint32 const point = run.wipeHold.point;
     uint32 const runMap = run.runMap ? run.runMap : map->GetId();
-    switch (DcWipeRules::HoldStep(allBack, run.wipeHold.allBackSinceMs, run.wipeHold.sinceMs, now, waitMs))
+    DcWipeRules::Hold const step =
+        DcWipeRules::HoldStep(allBack, run.wipeHold.allBackSinceMs, run.wipeHold.sinceMs, now, waitMs);
+    // The run ends at this hold (its wipe ended it, or members stayed missing): the party leaves together when the
+    // leader finds a door (WD.39, DcWalkOutRules *After a wipe*)
+    bool const retryDue = step == DcWipeRules::Hold::Retry;
+    bool const missing = step == DcWipeRules::Hold::End;
+    bool const allBots = DcActionShared::IsAllBotParty(bot);
+    DcWalkOutRules::Leg leg;
+    bool const asked =
+        DcWalkOutRules::AsksDoorAfterHold(retryDue, missing, run.wipeHold.endsRun, run.wayOut.stage, allBots);
+    uint32 const door = asked && DcActionShared::ChoosePartyDoor(bot, leg) ? leg.door : 0;
+    switch (DcWalkOutRules::OnHoldStep(retryDue, missing, run.wipeHold.endsRun, run.wayOut.stage, allBots, door))
     {
-        case DcWipeRules::Hold::Retry:
+        case DcWalkOutRules::AfterHold::LeaveTogether:
+            LOG_INFO("playerbots.dungeonclear",
+                     "[DC:{}] wiped: {} after {}s -> the run ends, the party leaves together", bot->GetName(),
+                     missing ? "members still missing" : "all back", (now - run.wipeHold.sinceMs) / IN_MILLISECONDS);
+            run.wipeHold = DcWipeHold{};
+            run.OnResume();
+            DcRezRecovery::ResetRunCursors(botAI);
+            DcActionShared::BeginWayOut(botAI, leg, DcWalkOutRules::LegEnd::WipedOut);
+            return true;
+        case DcWalkOutRules::AfterHold::Retry:
             LOG_INFO("playerbots.dungeonclear", "[DC:{}] wiped: all back after {}s -> retry at place {}",
                      bot->GetName(), (now - run.wipeHold.sinceMs) / IN_MILLISECONDS, point);
             run.wipeHold = DcWipeHold{};
@@ -403,15 +687,19 @@ bool DungeonClearWipeRecoveryAction::Execute(Event /*event*/)
             DcRezRecovery::ResetRunCursors(botAI);
             EventLog::DungeonRun(bot, runMap, DcWipeRules::RetryWord(), point);
             return true;
-        case DcWipeRules::Hold::End:
-            LOG_INFO("playerbots.dungeonclear", "[DC:{}] wiped: members still missing after {}s -> run ends",
-                     bot->GetName(), (now - run.wipeHold.sinceMs) / IN_MILLISECONDS);
+        case DcWalkOutRules::AfterHold::End:
+            LOG_INFO("playerbots.dungeonclear", "[DC:{}] wiped: {} after {}s -> run ends", bot->GetName(),
+                     missing ? "members still missing" : "all back, no way out of the party's",
+                     (now - run.wipeHold.sinceMs) / IN_MILLISECONDS);
             run.wipeHold = DcWipeHold{};
             DcActionShared::DisableDungeonClear(botAI,
-                                                "Not everyone made it back after the wipe \xe2\x80\x94 dungeon clear "
-                                                "ended.",
+                                                missing ? "Not everyone made it back after the wipe \xe2\x80\x94 "
+                                                          "dungeon clear ended."
+                                                        : "The party wiped twice at the same place \xe2\x80\x94 "
+                                                          "dungeon clear ended. Type 'dc on' when ready to try again.",
                                                 DcRunRowRules::End::WipedOut);
-            DcActionShared::BeginLeaving(bot);
+            // Asked at this hold and none found: the members' walk does not ask again
+            DcActionShared::BeginLeaving(bot, 0, !asked);
             return true;
         default:
             return false;

@@ -14,6 +14,7 @@
 #include "Position.h"
 #include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearMath.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcStuckCombatRules.h"
 
 class Player;
 class Unit;
@@ -619,6 +620,32 @@ public:
     // cheaper and more precise here than the strided boss pathfinder behind
     // IsReachable.
     static bool IsLevelReachable(Player* bot, Unit* u);
+
+    // Does `u` fight `bot`'s party: alive, in combat, its victim a member or a member's pet?
+    static bool FightsParty(Player* bot, Unit* u);
+
+    // The one reach rule for a creature the party fights (DcStuckCombatRules::ReachOf, dungeons WD17-ii), shared by
+    // the at-boss engage (both engines), the stuck-combat hatch and the members' assist: one PathGenerator probe from
+    // the bot; when it does not reach the creature, the party's stand spot toward it (StandSpotOf) is the route's
+    // end. `searchSpot` (the tank's at-boss engage only) searches that spot once per boss when it is due.
+    // FromRouteEnd sets `standAt` to the route's walkable end, the spot to fight it from.
+    // What one ReachForFight probe saw, for the trace that reads a verdict (the stuck-combat force-clear's line).
+    struct ReachProbe
+    {
+        uint32 pathType = 0;
+        bool found = false;
+        bool complete = false;
+        float endToTarget = -1.0f;
+        bool fightsParty = false;
+        bool holds = false;
+        Position end;
+    };
+    static DcStuckCombatRules::Reach ReachForFight(Player* bot, Unit* u, Position* standAt = nullptr,
+                                                   ReachProbe* probe = nullptr, bool searchSpot = false);
+
+    // The party's stand spot (DcStuckCombatRules::StandSpot), kept on the run's owner: `bot`'s own when it owns the
+    // run or no owner is on its map. Null without a bot AI.
+    static DcStuckCombatRules::StandSpot* StandSpotOf(Player* bot);
 
     // The same question about a bare POINT rather than a creature, with no
     // same-level fast path and no detour bound: is there a complete

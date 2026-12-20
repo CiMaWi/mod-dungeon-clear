@@ -24,6 +24,7 @@ public:
         creators["dungeon clear engage boss"] = &DungeonClearActionContext::engage_boss;
         creators["dungeon clear objective arrive"] = &DungeonClearActionContext::objective_arrive;
         creators["dungeon clear objective engage combat"] = &DungeonClearActionContext::objective_engage_combat;
+        creators["dungeon clear boss stand spot"] = &DungeonClearActionContext::boss_stand_spot;
         creators["dungeon clear run event"] = &DungeonClearActionContext::run_event;
         creators["dungeon clear run event combat"] = &DungeonClearActionContext::run_event_combat;
         creators["dungeon clear room clear"] = &DungeonClearActionContext::room_clear;
@@ -106,6 +107,7 @@ private:
     static Action* engage_boss(PlayerbotAI* ai) { return new DungeonClearEngageBossAction(ai); }
     static Action* objective_arrive(PlayerbotAI* ai) { return new DcObjectiveArriveAction(ai); }
     static Action* objective_engage_combat(PlayerbotAI* ai) { return new DcObjectiveEngageCombatAction(ai); }
+    static Action* boss_stand_spot(PlayerbotAI* ai) { return new DcBossStandSpotAction(ai); }
     static Action* run_event(PlayerbotAI* ai) { return new DcRunEventAction(ai); }
     static Action* run_event_combat(PlayerbotAI* ai) { return new DcRunEventCombatAction(ai); }
     static Action* room_clear(PlayerbotAI* ai) { return new DungeonClearRoomClearAction(ai); }

@@ -273,6 +273,29 @@ int main()
         Check(strayModel.route.size() == 3, "a hint of a boss outside the roster is no route point");
     }
 
+    // An authored start (WD23-iii) names the boss its section follows: only that section starts there, and it is no
+    // route point.
+    {
+        std::vector<Point> const points = {Boss(75, 0, 100, 0), Boss(76, 1, 200, 0), Boss(77, 2, 300, 0)};
+        DcSectionRules::Hint start;
+        start.bossEntry = 76;
+        start.x = 210;
+        start.y = 5;
+        start.z = 1;
+        Model const model = Build(points, arrival, {}, {start});
+        Check(model.sections[2].start.x == 210 && model.sections[2].start.y == 5 && model.sections[2].start.z == 1,
+              "the section after boss 76 starts at its authored start");
+        Check(model.sections[1].start.x == 100 && model.sections[0].start.x == arrival.x,
+              "the other sections start at the previous boss and the arrival");
+        Check(model.route.size() == 4, "an authored start is no route point");
+        DcSectionRules::Hint first;
+        first.bossEntry = 75;
+        first.x = 50;
+        Model const firstModel = Build(points, arrival, {}, {first});
+        Check(firstModel.sections[1].start.x == 50 && firstModel.sections[2].start.x == 200,
+              "a start after boss 1 moves section 2's start only");
+    }
+
     // No bosses: no sections, and no spawn has one.
     {
         Model const model = Build({Anchor(80, 0, 10, 0)}, arrival, {});

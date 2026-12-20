@@ -39,6 +39,11 @@ public:
     // Kills among the room's trash seen for the current boss (DcRoomClearRules::Seen::kills), as of the last
     // calculation; reset with the boss. Moves only on a kill, unlike the value's own size.
     uint32 Kills() const { return seen.kills; }
+    // As of the last Calculate (read after Get()): whether an empty set is a verdict ("the room is clear", nothing
+    // to measure, the feature off) rather than "not examined yet", and whether the valve gave up on the room.
+    // DcRoomClearRules::BossPullMayStart takes both (DcTargeting::RoomHoldsBossPull).
+    bool Examined() const { return examined; }
+    bool GaveUp() const { return gaveUp; }
 
 protected:
     GuidVector Calculate() override;
@@ -51,6 +56,8 @@ private:
     DcRoomClearRules::Seen seen;
     bool   gaveUp = false;
     bool   noteSent = false;
+    bool   examinedLatch = false;  // DcRoomClearRules::RoomExamined's latch, reset with the boss
+    bool   examined = true;
     // Last kept-count we emitted the exclusion-breakdown diagnostic for; the log
     // fires only on a change. SIZE_MAX so the first computation always logs.
     size_t lastLoggedKept = static_cast<size_t>(-1);

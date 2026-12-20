@@ -140,14 +140,20 @@ namespace DcRunRowRules
     }
 
     // What kept the run from going on (plan section 3.2's `stuck` row): an event step that failed after its retry
-    // (dungeons WD18, DcEventStallRules). The row's amount is the run's place.
+    // (dungeons WD18, DcEventStallRules); a member's combat force-cleared again and again at one point (dungeons WD17,
+    // DcStuckCombatRules). The row's amount is the run's place.
     enum class Stuck : uint8_t
     {
         Event,
+        Combat,
     };
 
     // The stuck row's word.
-    inline char const* StuckWord(Stuck /*stuck*/) { return "stuck event"; }
+    inline char const* StuckWord(Stuck stuck) { return stuck == Stuck::Combat ? "stuck combat" : "stuck event"; }
+
+    // The section fixture's row (dungeons WD32, test only): a drive of an earlier scripted event failed at a step,
+    // so the party does not start; index the event's id, value the step's index.
+    inline constexpr char const* kFixtureFailed = "fixture failed";
 
     // A run's whole minutes, rounded, from its start stamp to now (getMSTime values; the difference wraps like
     // getMSTimeDiff). 0 when the start is unknown (stamp 0).

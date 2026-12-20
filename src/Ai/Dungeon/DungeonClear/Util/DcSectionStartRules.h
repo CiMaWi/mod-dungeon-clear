@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "DcSectionRules.h"
@@ -34,12 +35,24 @@
 //   doors (set to the state the event waits for) and object uses (the fixture uses the object as the leader would).
 //   An event whose last step other than travel is a door wait is complete with that door, whatever came before it (a
 //   talk or a cast that opens it). Otherwise a talk, a cast or item use, a wait for a summon, a scripted hook or a
-//   hold on a scripted sequence leaves a state the fixture cannot set: the start is refused, naming the event. An
-//   escort is complete when the creature that ends it is an earlier boss. A conditional event its author placed
-//   before a boss (PanelBeforeBoss) is over, in a clear, before that boss dies: with that boss among the earlier ones
-//   it is taken as done, its kills made by the sweep. Its predicate still reads live state, so a state the sweep did
-//   not reproduce fires it again; the run then logs it as a `run-event` of an earlier section. A repeatable
-//   conditional event is never done for good (its predicate fires it again when due) and is left out.
+//   hold on a scripted sequence leaves a state only the script's own code makes, so the fixture drives the event
+//   (WD32, Driven/DriveFor): after the sweep, the uses and the kill bits it runs the event's steps in order with the
+//   leader, as the run would, through the run's own step performer (the script's handlers do the rest); the party is
+//   teleported where the run walks, a named kill dies by the leader's hand at its step (never ahead), a clear kills
+//   around its place, and summons the script sends at the party die while the drive runs (DriveKills). Each step
+//   ends at its own gate or its timeout (DriveStepTimedOut); a step that times out stops the fixture, naming the
+//   event and the step. A driven anchored event starts with the party at its anchor (where the run starts it); an
+//   earlier boss ordered after a driven anchor (a keg chain before the boss it wakes, a talk before the boss it turns
+//   hostile) is spared by the sweep until that drive has run, unless it fights (HoldBackBosses, Spared); a drive's
+//   named kill is the leader's (WD30's kill rule KillSelf leaves no corpse loot, which a later step of the same event
+//   can need). An event ending in a door wait after a hook or a hold is driven too (the script's state is more than
+//   the door). An escort is complete when the creature that ends it is an earlier boss; one ended by a
+//   later boss is the only refusal left. A conditional event its author placed before a boss (PanelBeforeBoss) is
+//   over, in a clear, before that boss dies: with that boss among the earlier ones it is taken as done, its kills
+//   made by the sweep, unless it holds a hook or a hold, which is driven (the hook confirms what the deaths left).
+//   Its predicate still reads live state, so a state the sweep did not reproduce fires it again; the run then logs
+//   it as a `run-event` of an earlier section. A repeatable conditional event is never done for good (its predicate
+//   fires it again when due) and is left out.
 // - A refused k plans nothing, and every refusal names its reason.
 // - The party starts once no creature of an earlier section died for kQuietMs (a death can start a timed sequence
 //   that summons more), the fixture sweeping every kSweepEveryMs, and at the latest after kSettleMaxMs; k = 1 starts
@@ -72,7 +85,40 @@ namespace DcSectionStartRules
     {
         StepKind kind = StepKind::Travel;
         uint32_t entry = 0;
+        bool placed = false;  // the step names a place (a move, a hold's spot, a jump's landing)
     };
+
+    // What the fixture does for one step of a driven event, in the step's order.
+    enum class DriveAction : uint8_t
+    {
+        Teleport,  // the party to the step's place (the run would walk there)
+        Kill,      // the step's creature dies by the leader's hand (loot and credit as a party's kill)
+        Clear,     // the unfriendly creatures within the step's radius of its place die
+        Perform,   // the run's own step performer with the leader, until the step reports done
+    };
+
+    struct DriveStep
+    {
+        DriveAction action = DriveAction::Perform;
+        uint32_t step = 0;   // the index of the event's step
+        uint32_t entry = 0;  // Kill: the creature
+    };
+
+    // An earlier event the fixture completes by driving its steps (dungeons WD32).
+    struct Drive
+    {
+        uint32_t event = 0;
+        std::vector<DriveStep> steps;
+        std::vector<uint32_t> after;  // earlier bosses ordered after its anchor: they die once it has run
+    };
+
+    // While a drive runs, a summoned creature unfriendly to the party within this many yards of the leader dies: the
+    // waves a script sends at the party, wherever their summon point lies.
+    inline constexpr float kDriveReach = 100.0f;
+    // A drive step without a timeout of its own ends after this long.
+    inline constexpr uint32_t kDriveStepMaxMs = 120000;
+    // A drive whose script asks for a restart more often than this fails (every wait ends).
+    inline constexpr uint32_t kDriveRestartsMax = 3;
 
     // A scripted event of the map as the fixture reads it.
     struct Event
@@ -101,7 +147,52 @@ namespace DcSectionStartRules
         std::vector<uint32_t> conditionalDone;   // the conditional ones among them (latched by their key)
         std::vector<uint32_t> killEntries;       // the kill steps' creatures of the events done: die whatever flags
         std::vector<uint32_t> useEvents;         // the anchored events done whose object uses the fixture makes
+        std::vector<Drive> drives;               // the events done by driving their steps, in `events` order
     };
+
+    // The steps of `event` as the fixture drives them, in order: a placed move teleports the party, a hold teleports
+    // it to its spot and then waits on the hold's own gate, a named kill is the leader's, a clear kills around its
+    // place, everything else (an object use, a door wait, a talk, a cast, a summon wait, a hook, a plain wait) is the
+    // run's own step performer.
+    inline std::vector<DriveStep> DriveFor(Event const& event)
+    {
+        std::vector<DriveStep> out;
+        for (uint32_t i = 0; i < event.steps.size(); ++i)
+        {
+            Step const& step = event.steps[i];
+            switch (step.kind)
+            {
+                case StepKind::Travel:
+                    out.push_back({step.placed ? DriveAction::Teleport : DriveAction::Perform, i, 0});
+                    break;
+                case StepKind::Kill:
+                    out.push_back({step.entry ? DriveAction::Kill : DriveAction::Clear, i, step.entry});
+                    break;
+                case StepKind::Hold:
+                    if (step.placed)
+                        out.push_back({DriveAction::Teleport, i, 0});
+                    out.push_back({DriveAction::Perform, i, 0});
+                    break;
+                default:
+                    out.push_back({DriveAction::Perform, i, step.entry});
+                    break;
+            }
+        }
+        return out;
+    }
+
+    // A creature the drive's sweep kills besides the earlier sections' own: a summon, unfriendly to the party, within
+    // kDriveReach of the leader.
+    inline bool DriveKills(bool summoned, bool unfriendly, float distance)
+    {
+        return summoned && unfriendly && distance <= kDriveReach;
+    }
+
+    // A drive step has run out of time: its own timeout, else kDriveStepMaxMs.
+    inline bool DriveStepTimedOut(uint32_t elapsedMs, uint32_t stepTimeoutMs)
+    {
+        return elapsedMs >= (stepTimeoutMs ? stepTimeoutMs : kDriveStepMaxMs);
+    }
 
     // True when `at` lies in a section before k.
     inline bool Before(Model const& model, uint32_t k, Pos const& at)
@@ -133,38 +224,87 @@ namespace DcSectionStartRules
         return std::find(list.begin(), list.end(), value) != list.end();
     }
 
-    // Why the fixture cannot leave `event` as its end leaves it with `bossesBefore` dead; empty when it can.
+    // Why the fixture cannot complete `event` with `bossesBefore` dead, by its end state or by a drive; empty when it
+    // can. Only an escort ended by a later boss is left: the escorted creature walks with the party, which a drive
+    // that teleports cannot do.
     inline std::string Unfinishable(Event const& event, std::vector<uint32_t> const& bossesBefore)
     {
+        for (Step const& step : event.steps)
+            if (step.kind == StepKind::Escort && !Holds(bossesBefore, step.entry))
+                return "an escort the fixture cannot walk";
+        return "";
+    }
+
+    // True when the fixture completes `event` by driving its steps rather than by its end state: its end holds a step
+    // whose effect only the script's own code makes (a talk, a cast, a summon wait, a hook, a hold), with the last
+    // step other than travel not a door wait (the door is that end). A conditional event opening the way to an
+    // earlier boss is done by that boss's death unless it holds a hook or a hold (its hook confirms what the deaths
+    // left: a chamber's confirmation).
+    inline bool Driven(Event const& event, std::vector<uint32_t> const& bossesBefore)
+    {
+        bool hookOrHold = false;
+        for (Step const& step : event.steps)
+            hookOrHold = hookOrHold || step.kind == StepKind::Hook || step.kind == StepKind::Hold;
         if (event.conditional && event.gatesBoss && Holds(bossesBefore, event.bossEntry))
-            return "";
+            return hookOrHold;
         Step const* last = nullptr;
         for (Step const& step : event.steps)
             if (step.kind != StepKind::Travel)
                 last = &step;
-        if (!last || last->kind == StepKind::Door)
-            return "";
+        if (!last)
+            return false;
+        if (last->kind == StepKind::Door)
+            return hookOrHold;
         for (Step const& step : event.steps)
             switch (step.kind)
             {
                 case StepKind::Talk:
-                    return "a talk";
                 case StepKind::Cast:
-                    return "a cast or item use";
                 case StepKind::Spawn:
-                    return "a wait for a summon";
                 case StepKind::Hook:
-                    return "a scripted hook";
                 case StepKind::Hold:
-                    return "a hold on a scripted sequence";
-                case StepKind::Escort:
-                    if (!Holds(bossesBefore, step.entry))
-                        return "an escort";
-                    break;
+                    return true;
                 default:
                     break;
             }
-        return "";
+        return false;
+    }
+
+    // Clear order: a driven anchored event comes, in a clear, before the bosses ordered after its anchor (a keg chain
+    // before the boss it wakes, a talk before the boss it turns hostile), so each earlier boss ordered after a driven
+    // anchor dies after the drive of the latest such anchor ordered below it (Drive::after, in roster order). A
+    // conditional drive has no anchor and holds nothing back.
+    inline void HoldBackBosses(Model const& model, uint32_t k, Plan& plan)
+    {
+        std::vector<std::pair<uint32_t, uint32_t>> anchorOrder;  // drive index, its anchor's orderKey
+        for (uint32_t d = 0; d < plan.drives.size(); ++d)
+            for (uint32_t i = 0; i + 1 < k; ++i)
+                for (DcSectionRules::Point const& anchor : model.sections[i].anchors)
+                    if (anchor.eventId && anchor.eventId == plan.drives[d].event &&
+                        !Holds(plan.conditionalDone, anchor.eventId))
+                        anchorOrder.emplace_back(d, anchor.orderKey);
+        if (anchorOrder.empty())
+            return;
+        std::vector<DcSectionRules::Point> bosses;
+        for (uint32_t i = 0; i + 1 < k; ++i)
+            for (DcSectionRules::Point const& boss : model.sections[i].bosses)
+                bosses.push_back(boss);
+        std::stable_sort(bosses.begin(), bosses.end(),
+                         [](DcSectionRules::Point const& a, DcSectionRules::Point const& b)
+                         { return a.orderKey < b.orderKey; });
+        for (DcSectionRules::Point const& boss : bosses)
+        {
+            int32_t chosen = -1;
+            uint32_t chosenOrder = 0;
+            for (auto const& [drive, order] : anchorOrder)
+                if (order < boss.orderKey && (chosen < 0 || order >= chosenOrder))
+                {
+                    chosen = static_cast<int32_t>(drive);
+                    chosenOrder = order;
+                }
+            if (chosen >= 0 && !Holds(plan.drives[chosen].after, boss.entry))
+                plan.drives[chosen].after.push_back(boss.entry);
+        }
     }
 
     inline Plan PlanFor(Model const& model, uint32_t k, std::vector<Event> const& events)
@@ -214,8 +354,13 @@ namespace DcSectionStartRules
                     refused.section = k;
                     refused.count = plan.count;
                     refused.refusal = "event " + std::to_string(id) + " '" + event.name + "' before section " +
-                                      std::to_string(k) + " ends in " + why + ", a state the fixture cannot set";
+                                      std::to_string(k) + " holds " + why;
                     return refused;
+                }
+                if (Driven(event, plan.bossEntries))
+                {
+                    plan.drives.push_back({id, DriveFor(event), {}});
+                    continue;
                 }
                 for (Step const& step : event.steps)
                     if (step.kind == StepKind::Kill && step.entry && !Holds(plan.killEntries, step.entry))
@@ -223,7 +368,26 @@ namespace DcSectionStartRules
                 if (!event.conditional)
                     plan.useEvents.push_back(id);
             }
+        HoldBackBosses(model, k, plan);
         return plan;
+    }
+
+    // True when the fixture's sweep leaves `entry` alive while `drivesDone` of the plan's drives have run: a named
+    // kill of a drive still to run (it dies at its step, by the leader's hand), or an earlier boss that dies after a
+    // drive still to run (Drive::after) while it is not `fighting` (one the script sent at the party, or that met it,
+    // dies as the party would kill it).
+    inline bool Spared(Plan const& plan, uint32_t drivesDone, uint32_t entry, bool fighting)
+    {
+        for (uint32_t i = drivesDone; i < plan.drives.size(); ++i)
+        {
+            Drive const& drive = plan.drives[i];
+            if (!fighting && Holds(drive.after, entry))
+                return true;
+            for (DriveStep const& step : drive.steps)
+                if (step.action == DriveAction::Kill && step.entry == entry)
+                    return true;
+        }
+        return false;
     }
 
     // The party may start: `elapsedMs` since the fixture began, `quietMs` since its last kill.

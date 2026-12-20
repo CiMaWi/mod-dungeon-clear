@@ -1,0 +1,52 @@
+/*
+ * Copyright (C) 2016+ AzerothCore <www.azerothcore.org>, released under GNU AGPL v3 license, you may redistribute it
+ * and/or modify it under version 3 of the License, or (at your option), any later version.
+ */
+
+#ifndef _PLAYERBOT_DCOWNFIGHTRULES_H
+#define _PLAYERBOT_DCOWNFIGHTRULES_H
+
+#include <string_view>
+
+// The game-free half of "a member of a dungeon run opens no fight of its own" (dungeons WD23-ii): inside the run's
+// instance the run decides every pull, so the bot's own pickers (questing, grinding, wandering, the stock pulls) stay
+// off for every member while the run is live, paused or its owner away, and while the member walks out after the
+// run. Defending itself (the combat engine against what attacks it) is untouched. The reader
+// (DcOwnFight::Refuses, Util/DcOwnFight.h, defined in Multiplier/DungeonClearMultiplier.cpp) gathers the facts;
+// pinned by tests/dc-own-fight-rules-selftest.cpp.
+namespace DcOwnFightRules
+{
+    // Wander-style autonomous navigation (grind, rpg, travel): what drives a bot around the world on its own, and
+    // through the rpg executors the quest and gather attacks.
+    inline bool IsWander(std::string_view name)
+    {
+        return name.find("grind") != std::string_view::npos || name.find("rpg") != std::string_view::npos ||
+               name == "travel" || name.find("travel ") != std::string_view::npos;
+    }
+
+    // The stock proactive engagement: the bot's own target picking that walks it to a creature and pulls.
+    inline bool IsProactiveEngage(std::string_view name)
+    {
+        return name == "attack anything" || name == "move random" || name == "pull action" || name == "pull start" ||
+               name == "reach pull";
+    }
+
+    // An action through which the bot would open a fight of its own.
+    inline bool IsOwnFightPicker(std::string_view name) { return IsWander(name) || IsProactiveEngage(name); }
+
+    struct Facts
+    {
+        bool inInstance = false;  // the bot stands in a dungeon or raid instance
+        bool runLive = false;     // its party's run owner stands in this instance with the run enabled (paused or not)
+        bool ownerAway = false;   // the run's owner is away on its own way back (the member's live away marker)
+        bool walkingOut = false;  // the member walks out of this instance after the run (its exit walk)
+    };
+
+    // The bot opens no fight of its own.
+    inline bool Refuses(Facts const& facts)
+    {
+        return facts.inInstance && (facts.runLive || facts.ownerAway || facts.walkingOut);
+    }
+}
+
+#endif

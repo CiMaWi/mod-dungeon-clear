@@ -91,6 +91,29 @@ int main()
     Retry fresh = {};
     Check(fresh.step == -1, "a cleared retry holds no step");
 
+    // A lost resource (WD23-iii): one rewind per activation, then the step fails, and the retry ends the event. The
+    // invariant: however often the resource is lost, the hunt is rewound once and the losing step tried twice.
+    uint8_t taken = 0;
+    Check(DcEventStallRules::TakeLostRewind(taken), "the first loss rewinds");
+    Check(!DcEventStallRules::TakeLostRewind(taken), "the second loss does not rewind");
+    Check(!DcEventStallRules::TakeLostRewind(taken), "nor any later one");
+    Retry lost;
+    uint8_t lostTaken = 0;
+    int rewinds = 0;
+    int losses = 0;
+    for (int round = 0; round < 10; ++round)
+    {
+        ++losses;
+        if (DcEventStallRules::TakeLostRewind(lostTaken))
+        {
+            ++rewinds;
+            continue;
+        }
+        if (DcEventStallRules::OnFailed(lost, 3, true) != Next::Retry)
+            break;
+    }
+    Check(rewinds == 1 && losses == 3, "a resource lost every time: one rewind, two failures, then the end");
+
     std::cout << "dc-event-stall-rules: " << passed << " passed, " << failed << " failed\n";
     return failed ? 1 : 0;
 }

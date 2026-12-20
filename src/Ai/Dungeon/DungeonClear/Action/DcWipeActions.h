@@ -12,8 +12,10 @@
 #include "ReviveFromCorpseAction.h"
 #include "Trigger.h"
 
+class Map;
 class Player;
 struct AreaTrigger;
+struct DcWipeRecovery;
 class PlayerbotAI;
 
 // A wipe in a 5-man run (dungeons WD3b, PLAN §3.7; rules in Util/DcWipeRules.h). The whole party of bots is dead:
@@ -29,10 +31,17 @@ class PlayerbotAI;
 namespace DcWipe
 {
     // A dead body (not a ghost) on a dungeon map, called by the auto release override before it lets the body
-    // release, also with PreventBotRelease off: when every member of its all-bot party is dead and the run is live,
-    // writes `wipe all` on the run's owner, decides the wipe (recover or end) and hands every member on the map its
-    // way back. Once per wipe; O(party).
-    void NoteBody(Player* bot);
+    // release, also with PreventBotRelease off; `heldForRaiser`: the override's hold still waits for a raiser. By
+    // DcWipeRules::OnBody: nobody of its all-bot party alive inside and the run live -> the wipe: with the owner here,
+    // `wipe all` on the owner, the wipe decided (recover or end) and every member on the map its way back; with the
+    // owner away on its own way back, the ways only (the owner decides the wipe when it rises). A member alive inside
+    // and no raiser coming -> the body's own way back (`alone`; the owner's body also marks itself away on the members
+    // on its map). Once per death; O(party).
+    void NoteBody(Player* bot, bool heldForRaiser);
+
+    // The bot's death is this rule's (a 5-man dungeon, not the Oculus, a party of bots only): a release there runs
+    // back and rejoins, so the death funnel does not end the run for want of a raiser (dungeons WD19). O(party).
+    bool RunsBack(Player* bot);
 }
 
 // The ghost's way back after a wipe. Overrides mod-playerbots' "find corpse" (the same last-registration seam as
@@ -70,7 +79,8 @@ private:
     uint32 refusedSteps_ = 0;
 };
 
-// A member risen after a wipe, or the run's owner holding for the retry. One state read.
+// A member risen after a wipe or its own way back, the run's owner holding for the retry, or a member that waits for
+// its owner's way back. One state read.
 class DungeonClearWipeRecoveryTrigger : public Trigger
 {
 public:
@@ -82,13 +92,19 @@ public:
 // A member risen in its run's instance drops its way back (or, when the run ended at this wipe, takes WD3a's way
 // out). The owner, risen, holds the run paused until every member stands alive inside and the retry wait passed:
 // then the run's cursors reset and it writes `retry`; members still missing at the recovery's deadline end the run
-// `wiped_out` and the ones inside leave.
+// `wiped_out` and the ones inside leave. After its own way back (dungeons WD19, DcWipeRules::OnRisen) a member writes
+// `back` and goes on with the run; the owner also resets the run's cursors, or, finding nobody alive inside, decides
+// the wipe that happened while it was away. A member alive inside whose owner is away leaves past the bound.
 class DungeonClearWipeRecoveryAction : public Action
 {
 public:
     DungeonClearWipeRecoveryAction(PlayerbotAI* botAI) : Action(botAI, "dungeon clear wipe recovery") {}
 
     bool Execute(Event event) override;
+
+private:
+    // Risen inside the run's instance at the end of `way` (DcWipeRules::OnRisen): leave, hold, rejoin or the wipe.
+    void Risen(DcWipeRecovery const& way, Map* map, uint32 now);
 };
 
 #endif

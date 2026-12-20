@@ -89,6 +89,50 @@ std::optional<DungeonBossInfo> NextDungeonBossValue::Calculate()
     // panel clears even while DC is off; see DcTargeting::ResetCompletionLatches…
     DcTargeting::ResetCompletionLatchesForNewInstance(bot, context);
 
+    // The party's way out (dungeons WD25-i, WD.39): after the last boss the run's owner targets the door the leader
+    // chose, a travel objective at its route's end, so the run's own advance, clearing, camps and rez take the party
+    // there together. Latched on arrival (DcObjectiveArriveAction) or past its bound: the roster's empty answer then
+    // ends the run at the all-cleared tick.
+    if (DcWalkOutRules::Leg& leg = DcRun::Of(context).wayOut; leg.stage == DcWalkOutRules::Stage::Walking)
+    {
+        bool const latched =
+            AI_VALUE(std::unordered_set<uint32>&, DcKey::ClearedAnchors).count(DcWalkOutRules::kAnchorEntry) > 0;
+        uint32 const elapsedMs = getMSTimeDiff(leg.sinceMs, getMSTime());
+        switch (DcWalkOutRules::OnNextTarget(leg.stage, latched, elapsedMs, leg.budgetMs))
+        {
+            case DcWalkOutRules::Target::Anchor:
+            {
+                DungeonBossInfo info;
+                info.entry = DcWalkOutRules::kAnchorEntry;
+                info.name = "the way out";
+                info.mapId = map->GetId();
+                info.x = leg.x;
+                info.y = leg.y;
+                info.z = leg.z;
+                info.kind = DungeonAnchorKind::Objective;
+                info.arriveRadius = DcWalkOutRules::kArriveYd;
+                return info;
+            }
+            case DcWalkOutRules::Target::Reached:
+                LOG_INFO("playerbots.dungeonclear", "[DC:{}] way out: the party is at exit trigger {} after {}s",
+                         bot->GetName(), leg.door, elapsedMs / IN_MILLISECONDS);
+                leg.stage = DcWalkOutRules::Stage::Ended;
+                break;
+            case DcWalkOutRules::Target::Overdue:
+                LOG_INFO("playerbots.dungeonclear",
+                         "[DC:{}] way out: overdue after {}s, {:.0f}yd from its anchor -> the run ends here, members "
+                         "leave on their own",
+                         bot->GetName(), elapsedMs / IN_MILLISECONDS, bot->GetExactDist(leg.x, leg.y, leg.z));
+                leg.stage = DcWalkOutRules::Stage::Ended;
+                break;
+            default:
+                break;
+        }
+    }
+    // A wiped run's way out ended: the run ends at the door (DcWalkOutRules, *After a wipe*)
+    if (DcWalkOutRules::Leg const& leg = DcRun::Of(context).wayOut; DcWalkOutRules::RosterDone(leg.stage, leg.end))
+        return std::nullopt;
+
     std::vector<DungeonBossInfo> const& bosses =
         AI_VALUE(std::vector<DungeonBossInfo>, DcKey::DungeonBosses);
 
