@@ -6,6 +6,7 @@
 #ifndef _PLAYERBOT_DCWALKOUTRULES_H
 #define _PLAYERBOT_DCWALKOUTRULES_H
 
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -42,10 +43,48 @@ namespace DcWalkOutRules
     // A route reaches its door when it is complete, or when the navmesh ends beside the trigger: within the trigger's
     // radius plus the anchor's arrival radius of its centre (WD25-i round 2: an entrance trigger 11 yd from a party
     // risen after a wipe had a partial 3 yd route, so the party walked 860 yd to the other door). The members' walk
-    // steps from the route's end into the trigger.
-    inline bool ReachesDoor(bool complete, bool reachable, float endToDoorYd, float triggerRadiusYd)
+    // steps from the route's end into the trigger. A route that passes a shut door the party cannot open (the
+    // run's door rule: a key, a script's seal) reaches nothing, whatever its end (WD25-ii: end-90's complete route to
+    // the back door crossed a keyed door; the party paused there until its leg went overdue).
+    inline bool ReachesDoor(bool complete, bool reachable, float endToDoorYd, float triggerRadiusYd,
+                            bool shutDoorOnRoute)
     {
+        if (shutDoorOnRoute)
+            return false;
         return complete || (reachable && endToDoorYd <= triggerRadiusYd + kArriveYd);
+    }
+
+    // A shut door lies on the route when it stands within this many yards (plan view) of one of its legs, on that
+    // leg's floor (DC_DOOR_Z_BAND): a doorway is a few yards wide and the route runs through its middle.
+    inline constexpr float kDoorOnRouteYd = 5.0f;
+
+    // One zone line (an area trigger that teleports off the map) of the run's map.
+    struct ZoneLine
+    {
+        bool nearArrival = false;   // within DcZoneLine's ExitNearArrival of where a teleport onto this map lands
+        bool intoInstance = false;  // its teleport lands in another dungeon or raid, not in the open world
+    };
+
+    // The run's doors among its map's zone lines (DcZoneLine::ExitsOf, read by the party's door and each member's
+    // own walk): the lines that lead out into the open world, and of those the ones beside an arrival (an entrance's
+    // two triggers lie together; a jump-down exit far from every arrival is no door to walk to). A line into another
+    // instance is never a door (WD25-ii: 229's trigger into a raid lies beside the arrival from that raid, and the
+    // party walked 860-2331 yd through closed doors to it). No line leads out: the old choice among all of them, so
+    // no map loses its doors.
+    inline std::vector<size_t> DoorsOf(std::vector<ZoneLine> const& lines)
+    {
+        std::vector<size_t> out;
+        for (size_t i = 0; i < lines.size(); ++i)
+            if (!lines[i].intoInstance)
+                out.push_back(i);
+        if (out.empty())
+            for (size_t i = 0; i < lines.size(); ++i)
+                out.push_back(i);
+        std::vector<size_t> doors;
+        for (size_t const i : out)
+            if (lines[i].nearArrival)
+                doors.push_back(i);
+        return doors.empty() ? out : doors;
     }
 
     // The leader's one choice: the shortest complete route among the doors tried. None complete: 0, the party has no

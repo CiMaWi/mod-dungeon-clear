@@ -5,9 +5,11 @@
 
 #include "DcZoneLine.h"
 
+#include "DcWalkOutRules.h"
 #include "DungeonClearMath.h"
 #include "DungeonClearTuning.h"
 
+#include "DBCStores.h"
 #include "G3D/Vector3.h"
 #include "ObjectMgr.h"
 #include "Player.h"
@@ -184,25 +186,32 @@ std::vector<AreaTrigger> const& DcZoneLine::ExitsOf(uint32 mapId)
         for (auto const& [triggerId, teleport] : sObjectMgr->GetAllAreaTriggerTeleports())
             arrivals[teleport.target_mapId].emplace_back(teleport.target_X, teleport.target_Y, teleport.target_Z);
 
+        // The doors are DcWalkOutRules::DoorsOf's: the lines into the open world, of those the ones beside an
+        // arrival (WD25-ii: a line into another instance, a raid's entrance, is no way out).
         ExitIndex built;
         for (auto const& [map, lines] : Index())
         {
-            std::vector<AreaTrigger>& doors = built[map];
             auto const landed = arrivals.find(map);
+            std::vector<DcWalkOutRules::ZoneLine> facts;
             for (AreaTrigger const& at : lines)
             {
-                if (landed == arrivals.end())
-                    break;
+                DcWalkOutRules::ZoneLine line;
                 G3D::Vector3 const centre(at.x, at.y, at.z);
-                for (G3D::Vector3 const& arrival : landed->second)
-                    if ((arrival - centre).length() <= ExitNearArrival)
-                    {
-                        doors.push_back(at);
-                        break;
-                    }
+                if (landed != arrivals.end())
+                    for (G3D::Vector3 const& arrival : landed->second)
+                        if ((arrival - centre).length() <= ExitNearArrival)
+                        {
+                            line.nearArrival = true;
+                            break;
+                        }
+                AreaTriggerTeleport const* const teleport = sObjectMgr->GetAreaTriggerTeleport(at.entry);
+                MapEntry const* const target = teleport ? sMapStore.LookupEntry(teleport->target_mapId) : nullptr;
+                line.intoInstance = target && target->Instanceable();
+                facts.push_back(line);
             }
-            if (doors.empty())
-                doors = lines;
+            std::vector<AreaTrigger>& doors = built[map];
+            for (size_t const i : DcWalkOutRules::DoorsOf(facts))
+                doors.push_back(lines[i]);
         }
         return built;
     }();

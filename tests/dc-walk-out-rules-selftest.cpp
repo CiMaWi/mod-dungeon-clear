@@ -47,12 +47,32 @@ void Units()
     Check(ChooseDoor({{11, false, 100.0f}, {22, false, 50.0f}}) == 0, "no complete route: no way out of the party's");
     Check(ChooseDoor({}) == 0, "no door on the map");
     Check(AsksMembers(0) && !AsksMembers(22), "the members' routes only while no door is found");
-    Check(ReachesDoor(true, true, 500.0f, 0.0f), "a complete route reaches its door");
-    Check(ReachesDoor(false, true, 9.0f, 10.0f) && ReachesDoor(false, true, 9.0f, 0.0f),
+    Check(ReachesDoor(true, true, 500.0f, 0.0f, false), "a complete route reaches its door");
+    Check(ReachesDoor(false, true, 9.0f, 10.0f, false) && ReachesDoor(false, true, 9.0f, 0.0f, false),
           "a partial route ending beside the trigger reaches it");
-    Check(!ReachesDoor(false, true, 185.0f, 10.0f) && !ReachesDoor(false, true, 21.0f, 10.0f),
+    Check(!ReachesDoor(false, true, 185.0f, 10.0f, false) && !ReachesDoor(false, true, 21.0f, 10.0f, false),
           "a partial route ending away from the trigger does not");
-    Check(!ReachesDoor(false, false, 0.0f, 10.0f), "no route at all does not");
+    Check(!ReachesDoor(false, false, 0.0f, 10.0f, false), "no route at all does not");
+    // WD25-ii: a route through a shut door the party cannot open reaches nothing (end-90: the complete 560 yd route
+    // to the back door crossed a keyed door; the 1432 yd route to the front door is the party's way out).
+    Check(!ReachesDoor(true, true, 0.0f, 12.0f, true) && !ReachesDoor(false, true, 3.0f, 10.0f, true),
+          "a route through a door the party cannot open does not reach its door");
+    Check(ChooseDoor({{525, ReachesDoor(true, true, 0.0f, 12.0f, true), 560.0f},
+                      {322, ReachesDoor(true, true, 0.0f, 14.0f, false), 1432.0f}}) == 322,
+          "the door behind a shut door loses to the longer open way");
+
+    // WD25-ii: the run's doors are the zone lines that lead out of instances (229: the trigger into a raid lies near
+    // an arrival from that raid and was taken as the party's door, 860-2331 yd through closed doors).
+    using Lines = std::vector<ZoneLine>;
+    using Picks = std::vector<size_t>;
+    Check(DoorsOf(Lines{{true, false}, {true, true}, {false, false}}) == Picks{0},
+          "a line into another instance is no door; one far from every arrival neither");
+    Check(DoorsOf(Lines{{false, false}, {true, true}}) == Picks{0},
+          "none leading out lies near an arrival: every line leading out");
+    Check(DoorsOf(Lines{{true, true}, {false, true}}) == Picks{0},
+          "only lines into instances: those near an arrival (no door lost)");
+    Check(DoorsOf(Lines{{false, false}, {false, false}}) == (Picks{0, 1}), "none near an arrival: all");
+    Check(DoorsOf(Lines{}).empty(), "no zone line on the map");
 
     // The run's end: the way out first for an all-bot party with a door, the end at the door.
     Check(OnAllCleared(Stage::NotStarted, true, 22) == AtAllCleared::StartWayOut, "the way out begins");

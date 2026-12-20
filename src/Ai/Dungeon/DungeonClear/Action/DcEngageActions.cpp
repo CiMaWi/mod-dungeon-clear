@@ -70,6 +70,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcExitRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcExitWalk.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcDoorIndex.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcZoneLine.h"
 #include "ObjectMgr.h"
 #include "TestConstraints.h"
@@ -3050,6 +3051,41 @@ namespace
         return doors;
     }
 
+    // A shut door on the route that this member cannot open as a player would (dungeons WD25-ii,
+    // DcWalkOutRules::ReachesDoor): a closed door of the map's door list within kDoorOnRouteYd of one of the route's
+    // legs, on that leg's floor, that BotCanOpenDoorLikePlayer refuses. Once per door asked, at the run's end.
+    GameObject* ShutDoorOnRoute(Player* from, ChunkedPathfinder::Result const& route)
+    {
+        Map* const map = from->GetMap();
+        if (!map || route.segments.empty())
+            return nullptr;
+        float const bandSq = DcWalkOutRules::kDoorOnRouteYd * DcWalkOutRules::kDoorOnRouteYd;
+        for (ObjectGuid const guid : DcDoorIndex::Get(map))
+        {
+            GameObject* const go = map->GetGameObject(guid);
+            if (!DcEngageGeometry::IsDoorClosed(go) || BotCanOpenDoorLikePlayer(from, go))
+                continue;
+            G3D::Vector3 last(from->GetPositionX(), from->GetPositionY(), from->GetPositionZ());
+            for (PathSegment const& seg : route.segments)
+            {
+                std::vector<G3D::Vector3> const ends =
+                    seg.polyline.empty() ? std::vector<G3D::Vector3>{G3D::Vector3(seg.ex, seg.ey, seg.ez)}
+                                         : seg.polyline;
+                for (G3D::Vector3 const& point : ends)
+                {
+                    float const gz = go->GetPositionZ();
+                    bool const onFloor = gz >= std::min(last.z, point.z) - DC_DOOR_Z_BAND &&
+                                         gz <= std::max(last.z, point.z) + DC_DOOR_Z_BAND;
+                    if (onFloor && DungeonClearMath::DistSqToSegment2D(go->GetPositionX(), go->GetPositionY(), last.x,
+                                                                       last.y, point.x, point.y) <= bandSq)
+                        return go;
+                    last = point;
+                }
+            }
+        }
+        return nullptr;
+    }
+
     // The doors' routes from one member of the party: the nearest doors (straight line) first.
     bool WayOutFrom(Player* from, DcWalkOutRules::Leg& leg)
     {
@@ -3064,15 +3100,17 @@ namespace
             ChunkedPathfinder::Result const& route = routes.back();
             float const endYd =
                 route.segments.empty() ? 0.0f : (RouteEnd(route) - G3D::Vector3(at->x, at->y, at->z)).length();
+            GameObject const* const shut = route.reachable ? ShutDoorOnRoute(from, route) : nullptr;
             bool const reaches = DcWalkOutRules::ReachesDoor(route.complete, route.reachable && !route.segments.empty(),
-                                                             endYd, at->radius);
+                                                             endYd, at->radius, shut != nullptr);
             tried.push_back({at->entry, reaches, route.reachable ? RouteYards(from, route) : 0.0f});
             LOG_INFO("playerbots.dungeonclear",
                      "[DC:{}] way out: exit trigger {} {:.0f}yd away, route {} {:.0f}yd, its end {:.0f}yd from the "
-                     "trigger{}",
+                     "trigger{}{}",
                      from->GetName(), at->entry, from->GetExactDist(at->x, at->y, at->z),
                      route.complete ? "complete" : (route.reachable ? "partial" : "none"), tried.back().routeYd, endYd,
-                     reaches && !route.complete ? " (beside it: reaches the door)" : "");
+                     reaches && !route.complete ? " (beside it: reaches the door)" : "",
+                     shut ? fmt::format(" (through shut door {} it cannot open: no way)", shut->GetEntry()) : "");
         }
         uint32 const door = DcWalkOutRules::ChooseDoor(tried);
         for (size_t i = 0; door && i < tried.size(); ++i)
