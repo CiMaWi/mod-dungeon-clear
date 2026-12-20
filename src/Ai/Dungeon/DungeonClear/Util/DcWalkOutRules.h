@@ -54,6 +54,22 @@ namespace DcWalkOutRules
         return complete || (reachable && endToDoorYd <= triggerRadiusYd + kArriveYd);
     }
 
+    // A member's last yards (WD25-iii): past its route's end (or with its route lost) beside the trigger, within the
+    // trigger's radius plus the anchor's arrival radius of its centre, with no complete route, the member steps
+    // straight in on its own floor (no path search), as ReachesDoor assumes (ws-229lbrs-7-r3: the mesh ended 9-12 yd
+    // short of a trigger whose centre stands 2.6 yd above the floor; the pathed step was refused and the member stood
+    // until its walk went overdue). Only when a step on its own floor ends inside the trigger (the height gap below
+    // the radius): a trigger on another floor, or a box trigger (no radius), keeps the pathed step. Bounded by the
+    // walk's deadline as before.
+    inline bool StepsStraight(bool routeComplete, float toTriggerYd, float heightGapYd, float triggerRadiusYd)
+    {
+        if (routeComplete || triggerRadiusYd <= 0.0f)
+            return false;
+        if (heightGapYd < 0.0f)
+            heightGapYd = -heightGapYd;
+        return heightGapYd < triggerRadiusYd && toTriggerYd <= triggerRadiusYd + kArriveYd;
+    }
+
     // A shut door lies on the route when it stands within this many yards (plan view) of one of its legs, on that
     // leg's floor (DC_DOOR_Z_BAND): a doorway is a few yards wide and the route runs through its middle.
     inline constexpr float kDoorOnRouteYd = 5.0f;

@@ -3480,7 +3480,23 @@ bool DungeonClearLeaveInstanceAction::Walk(DcRunState& rs, DcExitWalk& exit, uin
             exit.path = ChunkedPathfinder::Result{};
         }
     }
-    // The route's end (as close as the navmesh goes) or no route: step for the trigger itself.
+    // The route's end (as close as the navmesh goes) or no route: step for the trigger itself. Beside it with no
+    // complete route, straight in on the member's own floor (DcWalkOutRules::StepsStraight, WD25-iii): the pathed
+    // step to a centre above the floor is refused and the member would stand until its walk is overdue.
+    if (DcWalkOutRules::StepsStraight(exit.path.complete, bot->GetExactDist(at->x, at->y, at->z),
+                                      at->z - bot->GetPositionZ(), at->radius))
+    {
+        if (exit.path.reachable)
+        {
+            // Once: the partial route is done with (its end is behind the member).
+            LOG_INFO("playerbots.dungeonclear",
+                     "[DC:{}] leaving the instance: {:.0f}yd from exit trigger {}, no complete route -> straight in",
+                     bot->GetName(), bot->GetExactDist(at->x, at->y, at->z), exit.triggerId);
+            exit.path = ChunkedPathfinder::Result{};
+        }
+        DcMoveTo(exit.map, at->x, at->y, bot->GetPositionZ(), false, false, false, /*exact_waypoint*/ true);
+        return true;
+    }
     DcMoveTo(exit.map, at->x, at->y, at->z);
     return true;
 }

@@ -61,6 +61,16 @@ void Units()
                       {322, ReachesDoor(true, true, 0.0f, 14.0f, false), 1432.0f}}) == 322,
           "the door behind a shut door loses to the longer open way");
 
+    // WD25-iii: a member's last yards. Beside the trigger with no complete route (ws-229lbrs-7-r3: the mesh ended
+    // 9-12 yd short of trigger 1470, radius 10, its centre 2.6 yd above the floor; the pathed step was refused and the
+    // member stood until its walk went overdue) the member steps straight in on its own floor.
+    Check(StepsStraight(false, 12.0f, 2.6f, 10.0f), "a partial route 12 yd from a 10 yd trigger: straight in");
+    Check(StepsStraight(false, 20.0f, 0.0f, 10.0f), "the radius plus the arrival radius: straight in");
+    Check(!StepsStraight(false, 21.0f, 0.0f, 10.0f), "farther than that: the pathed step");
+    Check(!StepsStraight(true, 12.0f, 2.6f, 10.0f), "a complete route: the route goes in");
+    Check(!StepsStraight(false, 15.0f, 12.0f, 10.0f), "another floor (a step on its own floor stays outside): pathed");
+    Check(!StepsStraight(false, 5.0f, 0.0f, 0.0f), "a box trigger (no radius): the pathed step");
+
     // WD25-ii: the run's doors are the zone lines that lead out of instances (229: the trigger into a raid lies near
     // an arrival from that raid and was taken as the party's door, 860-2331 yd through closed doors).
     using Lines = std::vector<ZoneLine>;
