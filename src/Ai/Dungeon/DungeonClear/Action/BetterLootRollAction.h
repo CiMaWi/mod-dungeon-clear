@@ -50,11 +50,11 @@
 #ifndef _DUNGEONCLEAR_BETTERLOOTROLLACTION_H
 #define _DUNGEONCLEAR_BETTERLOOTROLLACTION_H
 
+#include "Group.h"
 #include "LootRollAction.h"
 
 class PlayerbotAI;
 class Player;
-class Roll;
 
 // The ONE predicate for "this bot has a vote on this roll that the core will
 // actually record". Both the per-tick trigger and the action loop above call
@@ -82,18 +82,17 @@ class Roll;
 // which is why the guard now lives in one place instead of two.
 namespace DcLootRoll
 {
-    // Mirrors Group::CountRollVote's accept conditions, in ITS dependency order:
-    //   * the roll is still valid — CountRollVote resolves it through
-    //     Group::GetRoll, which requires isValid() (Group.cpp:2680), and an
-    //     invalidated roll stays in the group's list looking answerable, and
+    // Mirrors Group::CountRollVote's accept conditions:
+    //   * the roll is Countable — the core's snapshot says, under the roll
+    //     lock, that the roll is still valid (CountRollVote resolves it through
+    //     Group::GetRoll, which requires isValid(), and an invalidated roll
+    //     stays in the group's list looking answerable) and that its loot
+    //     object, IF it has one, still holds items, and
     //   * the bot is a voter on this roll and has not voted yet, and
-    //   * the roll's loot object, IF it has one, still holds items, and
     //   * the item template resolves (the action skips the roll otherwise).
-    // A null Loot* on a VALID roll is deliberately votable — CountRollVote only
-    // rejects a loot object that exists and is empty. On an invalidated roll a
-    // null Loot* means something else entirely, which is why validity is tested
-    // first rather than inferred from the pointer.
-    bool IsVotablePendingRoll(Roll const* roll, Player* bot);
+    // The snapshot is a copy (map-chunks MC34c): a vote on another thread can
+    // finish and delete the roll itself at any time.
+    bool IsVotablePendingRoll(Group::RollSnapshot const& roll, Player* bot);
 }
 
 class DungeonClearBetterLootRollAction : public LootRollAction
