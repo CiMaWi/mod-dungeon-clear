@@ -3139,6 +3139,25 @@ namespace
     }
 }
 
+bool DcActionShared::ChoosePartyDoor(Player* driver, DcWalkOutRules::Leg& leg)
+{
+    return driver && ChooseWayOut(driver, leg);
+}
+
+void DcActionShared::BeginWayOut(PlayerbotAI* ownerAI, DcWalkOutRules::Leg leg, DcWalkOutRules::LegEnd end)
+{
+    leg.stage = DcWalkOutRules::Stage::Walking;
+    leg.end = end;
+    leg.sinceMs = std::max<uint32>(getMSTime(), 1u);
+    leg.budgetMs = DcWalkOutRules::LegBudgetMs(leg.routeYd);
+    DcRun::Of(ownerAI).wayOut = leg;
+    LOG_INFO("playerbots.dungeonclear",
+             "[DC:{}] {}: the party leaves together by exit trigger {} ({:.0f}yd, bound {}s) -> the run goes on to "
+             "the door",
+             ownerAI->GetBot()->GetName(), end == DcWalkOutRules::LegEnd::WipedOut ? "wiped out" : "all cleared",
+             leg.door, leg.routeYd, leg.budgetMs / IN_MILLISECONDS);
+}
+
 bool DungeonClearDisableOnClearedAction::Execute(Event /*event*/)
 {
     // The party's way out (dungeons WD25-i, WD.39): an all-bot party does not end its run at the last boss. The
@@ -3152,14 +3171,7 @@ bool DungeonClearDisableOnClearedAction::Execute(Event /*event*/)
     switch (DcWalkOutRules::OnAllCleared(wayOut.stage, allBots, door))
     {
         case DcWalkOutRules::AtAllCleared::StartWayOut:
-            leg.stage = DcWalkOutRules::Stage::Walking;
-            leg.sinceMs = std::max<uint32>(getMSTime(), 1u);
-            leg.budgetMs = DcWalkOutRules::LegBudgetMs(leg.routeYd);
-            wayOut = leg;
-            LOG_INFO("playerbots.dungeonclear",
-                     "[DC:{}] all cleared: the party leaves together by exit trigger {} ({:.0f}yd, bound {}s) -> the "
-                     "run goes on to the door",
-                     bot->GetName(), leg.door, leg.routeYd, leg.budgetMs / IN_MILLISECONDS);
+            BeginWayOut(ownerAI, leg, DcWalkOutRules::LegEnd::Done);
             return true;
         case DcWalkOutRules::AtAllCleared::Wait:
             return false;
@@ -3169,7 +3181,14 @@ bool DungeonClearDisableOnClearedAction::Execute(Event /*event*/)
     uint32 const runDoor = wayOut.door;
     // Asked here and none found: the members' walk does not ask again
     bool const chooseDoor = !DcWalkOutRules::AsksDoor(wayOut.stage, allBots);
-    DisableDungeonClear(ownerAI, DcActionShared::kReasonAllCleared, DcRunRowRules::End::Done);
+    // A run that ended at a wipe and left together (DcWalkOutRules, *After a wipe*) writes its end at the door
+    if (wayOut.end == DcWalkOutRules::LegEnd::WipedOut)
+        DisableDungeonClear(ownerAI,
+                            "The party wiped and left the instance together \xe2\x80\x94 dungeon clear ended. Type 'dc "
+                            "on' when ready to try again.",
+                            DcRunRowRules::End::WipedOut);
+    else
+        DisableDungeonClear(ownerAI, DcActionShared::kReasonAllCleared, DcRunRowRules::End::Done);
     // The run's end hands every member bot its way out (dungeons WD3a), after the
     // Reset inside DisableDungeonClear, which would clear it.
     BeginLeaving(bot, runDoor, chooseDoor);

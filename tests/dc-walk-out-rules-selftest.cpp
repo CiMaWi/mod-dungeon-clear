@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "Ai/Dungeon/DungeonClear/Util/DcWalkOutRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
 
 namespace
 {
@@ -238,12 +239,187 @@ void Orderings()
     }
     Check(runs > 1000, "enough generated runs reached their end");
 }
+
+// === After a wipe that ends the run (WD25-i round 2) ===
+void WipeUnits()
+{
+    Check(OnWipeDecided(false, false, Stage::NotStarted, true) == AtWipe::Retry, "a first wipe: the hold, the retry");
+    Check(OnWipeDecided(false, false, Stage::Walking, true) == AtWipe::Retry, "a first wipe on a leg: a retry too");
+    Check(OnWipeDecided(true, false, Stage::NotStarted, true) == AtWipe::HoldThenLeave,
+          "the run's ending wipe: the party regroups, then leaves together");
+    Check(OnWipeDecided(true, true, Stage::NotStarted, true) == AtWipe::EndNow &&
+              OnWipeDecided(false, true, Stage::NotStarted, true) == AtWipe::EndNow,
+          "any wipe in the ending hold: the run ends now");
+    Check(OnWipeDecided(true, false, Stage::Walking, true) == AtWipe::EndNow, "an ending wipe on a leg: ends now");
+    Check(OnWipeDecided(true, false, Stage::NotStarted, false) == AtWipe::EndNow, "a player in the party decides");
+
+    Check(OnHoldStep(false, false, true, Stage::NotStarted, true, 0) == AfterHold::Wait, "regrouping: wait");
+    Check(OnHoldStep(true, false, false, Stage::NotStarted, true, 22) == AfterHold::Retry, "all back: the retry");
+    Check(OnHoldStep(true, false, true, Stage::NotStarted, true, 22) == AfterHold::LeaveTogether,
+          "all back after the ending wipe: the way out");
+    Check(OnHoldStep(false, true, false, Stage::NotStarted, true, 22) == AfterHold::LeaveTogether,
+          "members missing past the deadline: those inside leave together");
+    Check(OnHoldStep(true, false, true, Stage::NotStarted, true, 0) == AfterHold::End, "no door: the run ends there");
+    Check(OnHoldStep(false, true, false, Stage::Walking, true, 22) == AfterHold::End,
+          "members missing in a hold on a leg: the run ends, no second leg");
+    Check(AsksDoorAfterHold(true, false, true, Stage::NotStarted, true) &&
+              !AsksDoorAfterHold(true, false, false, Stage::NotStarted, true) &&
+              !AsksDoorAfterHold(false, false, true, Stage::NotStarted, true) &&
+              !AsksDoorAfterHold(false, true, false, Stage::Walking, true),
+          "the door is asked only when the run ends at the hold, before any leg");
+    Check(RosterDone(Stage::Ended, LegEnd::WipedOut) && !RosterDone(Stage::Walking, LegEnd::WipedOut) &&
+              !RosterDone(Stage::Ended, LegEnd::Done),
+          "a wiped run's leg ended: the roster answers none, the all-cleared tick ends the run");
+}
+
+// A model of the wiring (DcWipeActions' wipe decision and hold, DungeonClearDisableOnClearedAction,
+// NextDungeonBossValue): wipes at one of two places (DcWipeRules::OnWipe), hold steps, the roster cleared, arrival and
+// overdue, in generated order. Invariants: the run ends once; at most one leg; a leg after a wipe only from a hold
+// whose wipe ended the run or whose members stayed missing; a run whose ending wipe found a door ends at the door with
+// `wiped_out`; once the events stop (all back, at the door) the run has ended whenever a wipe ended it.
+void WipeOrderings()
+{
+    std::mt19937 rng(20261220u);
+    int runs = 0;
+    for (int trial = 0; trial < 4000; ++trial)
+    {
+        bool const allBots = (rng() % 5) != 0;
+        uint32_t const doorFound = (rng() % 4) ? 22u : 0u;
+        DcWipeRules::Count count;
+        Stage stage = Stage::NotStarted;
+        LegEnd legEnd = LegEnd::Done;
+        bool hold = false;
+        bool holdEndsRun = false;
+        bool endingWipeSeen = false;
+        int ends = 0;
+        int legs = 0;
+        int wipedLegs = 0;
+        bool endedWiped = false;
+        bool cleared = false;
+        auto endRun = [&](bool wiped)
+        {
+            ++ends;
+            endedWiped = wiped;
+            hold = false;
+        };
+        auto holdStep = [&](bool retryDue, bool missing)
+        {
+            uint32_t const door = AsksDoorAfterHold(retryDue, missing, holdEndsRun, stage, allBots) ? doorFound : 0u;
+            switch (OnHoldStep(retryDue, missing, holdEndsRun, stage, allBots, door))
+            {
+                case AfterHold::Retry:
+                    hold = false;
+                    break;
+                case AfterHold::LeaveTogether:
+                    Check(holdEndsRun || missing, "a leg after a wipe only when the run ends there");
+                    hold = false;
+                    stage = Stage::Walking;
+                    legEnd = LegEnd::WipedOut;
+                    ++legs;
+                    ++wipedLegs;
+                    break;
+                case AfterHold::End:
+                    endRun(true);
+                    break;
+                default:
+                    break;
+            }
+        };
+        auto allClearedTick = [&]()
+        {
+            // the trigger fires when the roster answers none: cleared, or a wiped run's leg ended
+            bool const rosterNone = (cleared && stage != Stage::Walking) || RosterDone(stage, legEnd);
+            if (!rosterNone || hold)
+                return;
+            uint32_t const door = AsksDoor(stage, allBots) ? doorFound : 0u;
+            switch (OnAllCleared(stage, allBots, door))
+            {
+                case AtAllCleared::StartWayOut:
+                    stage = Stage::Walking;
+                    legEnd = LegEnd::Done;
+                    ++legs;
+                    break;
+                case AtAllCleared::End:
+                    endRun(legEnd == LegEnd::WipedOut);
+                    break;
+                default:
+                    break;
+            }
+        };
+        for (int step = 0; step < 30 && ends == 0; ++step)
+        {
+            switch (rng() % 6)
+            {
+                case 0:
+                {
+                    bool const end = DcWipeRules::OnWipe(count, 1 + rng() % 2) == DcWipeRules::Next::End;
+                    switch (OnWipeDecided(end, hold && holdEndsRun, stage, allBots))
+                    {
+                        case AtWipe::Retry:
+                            hold = true;
+                            holdEndsRun = false;
+                            break;
+                        case AtWipe::HoldThenLeave:
+                            endingWipeSeen = true;
+                            hold = true;
+                            holdEndsRun = true;
+                            break;
+                        case AtWipe::EndNow:
+                            Check((hold && holdEndsRun) || (end && (stage != Stage::NotStarted || !allBots)),
+                                  "a wipe ends the run at once only in the ending hold, on a leg or with a player");
+                            endRun(true);
+                            break;
+                    }
+                    break;
+                }
+                case 1:
+                    if (hold)
+                        holdStep(true, false);
+                    break;
+                case 2:
+                    if (hold)
+                        holdStep(false, (rng() % 3) == 0);
+                    break;
+                case 3:
+                    if (!hold && stage == Stage::NotStarted && (rng() % 3) == 0)
+                        cleared = true;
+                    break;
+                default:
+                    if (!hold && stage == Stage::Walking)
+                        stage = Stage::Ended;  // reached or overdue
+                    break;
+            }
+            if (ends == 0)
+                allClearedTick();
+        }
+        // The events stop: everyone back, the party at its door.
+        for (int settle = 0; settle < 4 && ends == 0; ++settle)
+        {
+            if (hold)
+                holdStep(true, false);
+            if (stage == Stage::Walking)
+                stage = Stage::Ended;
+            allClearedTick();
+        }
+        Check(ends <= 1, "the run ends once");
+        Check(legs <= 1, "at most one leg");
+        Check(wipedLegs == 0 || endedWiped || ends == 0, "a wiped run's leg ends the run wiped out");
+        if (endingWipeSeen)
+            Check(ends == 1, "a run whose wipe ended it has ended once the party is back and at its door");
+        if (endingWipeSeen && allBots && doorFound && wipedLegs == 1)
+            Check(endedWiped, "the ending wipe's way out ends `wiped_out` at the door");
+        ++runs;
+    }
+    Check(runs == 4000, "every generated ordering ran");
+}
 }  // namespace
 
 int main()
 {
     Units();
     Orderings();
+    WipeUnits();
+    WipeOrderings();
     std::cout << "dc-walk-out-rules: " << passed << " passed, " << failed << " failed\n";
     return failed ? 1 : 0;
 }

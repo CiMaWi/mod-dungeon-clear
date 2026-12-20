@@ -129,6 +129,9 @@ std::optional<DungeonBossInfo> NextDungeonBossValue::Calculate()
                 break;
         }
     }
+    // A wiped run's way out ended: the run ends at the door (DcWalkOutRules, *After a wipe*)
+    if (DcWalkOutRules::Leg const& leg = DcRun::Of(context).wayOut; DcWalkOutRules::RosterDone(leg.stage, leg.end))
+        return std::nullopt;
 
     std::vector<DungeonBossInfo> const& bosses =
         AI_VALUE(std::vector<DungeonBossInfo>, DcKey::DungeonBosses);

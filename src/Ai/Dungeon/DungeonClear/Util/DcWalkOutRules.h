@@ -62,9 +62,17 @@ namespace DcWalkOutRules
         Ended,    // reached, or overdue: the run ends at its next all-cleared tick
     };
 
+    // How the run whose way out this is ended: its roster cleared, or at a wipe (*After a wipe*, below).
+    enum class LegEnd : uint8_t
+    {
+        Done,
+        WipedOut,
+    };
+
     struct Leg
     {
         Stage stage = Stage::NotStarted;
+        LegEnd end = LegEnd::Done;
         uint32_t door = 0;  // the exit trigger
         float x = 0.0f;     // the anchor: the route's end
         float y = 0.0f;
@@ -129,6 +137,65 @@ namespace DcWalkOutRules
             return Target::Overdue;
         return Target::Anchor;
     }
+
+    // === After a wipe that ends the run (WD.39; WD25-i round 2) ===
+    // A run that ends at a wipe (a second wipe at one place, or members still missing past the regroup's deadline)
+    // leaves together too: the party regroups in the wipe hold as before a retry (every member risen inside and
+    // rested), then goes to the leader's door as the run's last leg; the run's `end wiped_out` row is written at the
+    // door. Bound: a wipe while such a hold or any leg is going ends the run at once, each member on its own way.
+
+    // The wipe's decision (DcWipeRules::OnWipe said `ends`). `holdEndsRun`: the hold that is going already ends the
+    // run. allBots: no player in the party (a player decides when to leave).
+    enum class AtWipe : uint8_t
+    {
+        Retry,          // the hold, then the retry (unchanged)
+        HoldThenLeave,  // the hold, then the way out
+        EndNow,         // the run ends here; each member leaves on its own (DcExitRules)
+    };
+
+    inline AtWipe OnWipeDecided(bool ends, bool holdEndsRun, Stage stage, bool allBots)
+    {
+        if (holdEndsRun)
+            return AtWipe::EndNow;  // any wipe while the party regroups to leave
+        if (!ends)
+            return AtWipe::Retry;
+        if (stage != Stage::NotStarted || !allBots)
+            return AtWipe::EndNow;
+        return AtWipe::HoldThenLeave;
+    }
+
+    // The hold's step. `retryDue`: all back and rested (DcWipeRules::Hold::Retry); `missingOverdue`: members missing
+    // past the regroup's deadline (Hold::End). `endsRun`: the wipe that began the hold ends the run. The door is asked
+    // (two path builds, once) only when the run ends here: AsksDoorAfterHold.
+    enum class AfterHold : uint8_t
+    {
+        Wait,
+        Retry,
+        LeaveTogether,  // the way out starts, LegEnd::WipedOut
+        End,            // the run ends here; each member leaves on its own
+    };
+
+    inline bool RunEndsAfterHold(bool retryDue, bool missingOverdue, bool endsRun)
+    {
+        return missingOverdue || (retryDue && endsRun);
+    }
+
+    inline bool AsksDoorAfterHold(bool retryDue, bool missingOverdue, bool endsRun, Stage stage, bool allBots)
+    {
+        return RunEndsAfterHold(retryDue, missingOverdue, endsRun) && AsksDoor(stage, allBots);
+    }
+
+    inline AfterHold OnHoldStep(bool retryDue, bool missingOverdue, bool endsRun, Stage stage, bool allBots,
+                                uint32_t door)
+    {
+        if (!RunEndsAfterHold(retryDue, missingOverdue, endsRun))
+            return retryDue ? AfterHold::Retry : AfterHold::Wait;
+        return stage == Stage::NotStarted && allBots && door ? AfterHold::LeaveTogether : AfterHold::End;
+    }
+
+    // The roster's answer once a wiped run's way out ended (reached or overdue): none, so the all-cleared tick ends
+    // the run at the door with the leg's end (a done run's roster is empty anyway).
+    inline bool RosterDone(Stage stage, LegEnd end) { return stage == Stage::Ended && end != LegEnd::Done; }
 
     // A member's door: the leader's choice when the run made one, else the member's own nearest (DcExitRules' walk).
     inline uint32_t MemberDoor(uint32_t runDoor, uint32_t ownNearest) { return runDoor ? runDoor : ownNearest; }

@@ -20,6 +20,7 @@
 
 #include "Define.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcWalkOutRules.h"
 
 class Map;
 class PlayerbotAI;
@@ -212,6 +213,12 @@ namespace DcActionShared
     // door: the exit trigger the leader chose for the party (the way out's door, dungeons WD25-i); 0: the driver
     // chooses it here, once, and every member takes it (chooseDoor false: the run's end asked already, none found).
     void BeginLeaving(Player* driver, uint32 door = 0, bool chooseDoor = true);
+
+    // The party's way out as the run's last leg (dungeons WD25-i, WD.39; DcWalkOutRules). ChoosePartyDoor: the
+    // leader's one choice of the door (routes to the nearest doors, from the driver, else from each living member);
+    // false: no route reaches one. BeginWayOut: the run goes on to that door, ending there with `end`.
+    bool ChoosePartyDoor(Player* driver, DcWalkOutRules::Leg& leg);
+    void BeginWayOut(PlayerbotAI* ownerAI, DcWalkOutRules::Leg leg, DcWalkOutRules::LegEnd end);
 
     // Tear the run down: clears every "dungeon clear *" value and announces the
     // reason. Mode goes disabled. Every run-end path funnels through here, so

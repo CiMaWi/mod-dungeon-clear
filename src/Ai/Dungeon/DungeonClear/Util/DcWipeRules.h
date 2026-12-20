@@ -309,6 +309,7 @@ struct DcWipeHold
     uint32_t point = 0;           // the place the party wiped at (the `retry` row's index)
     uint32_t sinceMs = 0;         // getMSTime() of the wipe (never 0)
     uint32_t allBackSinceMs = 0;  // getMSTime() when all members first stood alive inside (0: not yet)
+    bool endsRun = false;         // the wipe ended the run: the party leaves together after it (DcWalkOutRules)
 };
 
 #endif
