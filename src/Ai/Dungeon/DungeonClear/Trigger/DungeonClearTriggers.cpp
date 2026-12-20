@@ -2454,12 +2454,12 @@ bool DungeonClearLootRollPendingTrigger::IsActive()
     // mistaken for an empty window.
     std::uint64_t signature = 14695981039346656037ull;
     uint32 votable = 0;
-    for (Roll const* roll : group->GetRolls())
+    for (Group::RollSnapshot const& roll : group->GetRollSnapshots())
     {
         if (!DcLootRoll::IsVotablePendingRoll(roll, bot))
             continue;
         ++votable;
-        signature = (signature ^ roll->itemGUID.GetRawValue()) * 1099511628211ull;
+        signature = (signature ^ roll.ItemGuid.GetRawValue()) * 1099511628211ull;
     }
 
     // Starvation bound — see DungeonClearMath::LootRollRungMayFire.

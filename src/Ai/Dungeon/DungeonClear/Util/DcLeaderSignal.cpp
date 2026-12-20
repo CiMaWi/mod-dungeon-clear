@@ -50,6 +50,7 @@
 #include "Playerbots.h"
 #include "PlayerbotAI.h"
 #include "Chat.h"
+#include "ReachRule.h"
 #include "ServerFacade.h"
 #include "StringFormat.h"
 #include "Timer.h"
@@ -153,7 +154,7 @@ namespace
     {
         if (guid.IsEmpty())
             return nullptr;
-        Player* leader = ObjectAccessor::FindPlayer(guid);
+        Player* leader = ObjectAccessor::GetPlayer(*reference, guid);
         if (!leader || !leader->IsAlive())
             return nullptr;
         if (leader->GetMap() != reference->GetMap())
@@ -371,7 +372,8 @@ Player* DcLeaderSignal::FindLeaderTank(Player* reference)
         if (!member || !member->IsAlive())
             continue;
         // Same Map OBJECT, not merely the same map id — see ValidateCachedLeader.
-        if (member->GetMap() != reference->GetMap())
+        // Inside a chunk task only a member within the reach (map chunks MC29), as ValidateCachedLeader's GetPlayer
+        if (member->GetMap() != reference->GetMap() || !ReachRule::InReach(reference, member))
             continue;
         if (!PlayerbotAI::IsTank(member))
             continue;
