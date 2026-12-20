@@ -3032,6 +3032,13 @@ namespace
         return yards;
     }
 
+    // The route's last point (it is not empty).
+    G3D::Vector3 RouteEnd(ChunkedPathfinder::Result const& path)
+    {
+        PathSegment const& last = path.segments.back();
+        return last.polyline.empty() ? G3D::Vector3(last.ex, last.ey, last.ez) : last.polyline.back();
+    }
+
     // The doors of the run's map, nearest (straight line) to the bot first.
     std::vector<AreaTrigger const*> DoorsByDistance(Player* bot, uint32 mapId)
     {
@@ -3055,19 +3062,24 @@ namespace
             AreaTrigger const* const at = doors[i];
             routes.push_back(ChunkedPathfinder::Build(from, mapId, 0, at->x, at->y, at->z));
             ChunkedPathfinder::Result const& route = routes.back();
-            tried.push_back({at->entry, route.complete, route.reachable ? RouteYards(from, route) : 0.0f});
-            LOG_INFO("playerbots.dungeonclear", "[DC:{}] way out: exit trigger {} {:.0f}yd away, route {} {:.0f}yd",
+            float const endYd =
+                route.segments.empty() ? 0.0f : (RouteEnd(route) - G3D::Vector3(at->x, at->y, at->z)).length();
+            bool const reaches = DcWalkOutRules::ReachesDoor(route.complete, route.reachable && !route.segments.empty(),
+                                                             endYd, at->radius);
+            tried.push_back({at->entry, reaches, route.reachable ? RouteYards(from, route) : 0.0f});
+            LOG_INFO("playerbots.dungeonclear",
+                     "[DC:{}] way out: exit trigger {} {:.0f}yd away, route {} {:.0f}yd, its end {:.0f}yd from the "
+                     "trigger{}",
                      from->GetName(), at->entry, from->GetExactDist(at->x, at->y, at->z),
-                     route.complete ? "complete" : (route.reachable ? "partial" : "none"), tried.back().routeYd);
+                     route.complete ? "complete" : (route.reachable ? "partial" : "none"), tried.back().routeYd, endYd,
+                     reaches && !route.complete ? " (beside it: reaches the door)" : "");
         }
         uint32 const door = DcWalkOutRules::ChooseDoor(tried);
         for (size_t i = 0; door && i < tried.size(); ++i)
         {
             if (tried[i].trigger != door || routes[i].segments.empty())
                 continue;
-            PathSegment const& last = routes[i].segments.back();
-            G3D::Vector3 const end = last.polyline.empty() ? G3D::Vector3(last.ex, last.ey, last.ez)
-                                                           : last.polyline.back();
+            G3D::Vector3 const end = RouteEnd(routes[i]);
             leg.door = door;
             leg.x = end.x;
             leg.y = end.y;

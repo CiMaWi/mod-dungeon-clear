@@ -47,6 +47,12 @@ void Units()
     Check(ChooseDoor({{11, false, 100.0f}, {22, false, 50.0f}}) == 0, "no complete route: no way out of the party's");
     Check(ChooseDoor({}) == 0, "no door on the map");
     Check(AsksMembers(0) && !AsksMembers(22), "the members' routes only while no door is found");
+    Check(ReachesDoor(true, true, 500.0f, 0.0f), "a complete route reaches its door");
+    Check(ReachesDoor(false, true, 9.0f, 10.0f) && ReachesDoor(false, true, 9.0f, 0.0f),
+          "a partial route ending beside the trigger reaches it");
+    Check(!ReachesDoor(false, true, 185.0f, 10.0f) && !ReachesDoor(false, true, 21.0f, 10.0f),
+          "a partial route ending away from the trigger does not");
+    Check(!ReachesDoor(false, false, 0.0f, 10.0f), "no route at all does not");
 
     // The run's end: the way out first for an all-bot party with a door, the end at the door.
     Check(OnAllCleared(Stage::NotStarted, true, 22) == AtAllCleared::StartWayOut, "the way out begins");

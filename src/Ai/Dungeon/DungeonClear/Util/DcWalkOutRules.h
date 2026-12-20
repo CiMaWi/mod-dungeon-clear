@@ -35,9 +35,18 @@ namespace DcWalkOutRules
     struct Door
     {
         uint32_t trigger = 0;
-        bool complete = false;  // the route reaches the door
+        bool complete = false;  // the route reaches the door (ReachesDoor)
         float routeYd = 0.0f;
     };
+
+    // A route reaches its door when it is complete, or when the navmesh ends beside the trigger: within the trigger's
+    // radius plus the anchor's arrival radius of its centre (WD25-i round 2: an entrance trigger 11 yd from a party
+    // risen after a wipe had a partial 3 yd route, so the party walked 860 yd to the other door). The members' walk
+    // steps from the route's end into the trigger.
+    inline bool ReachesDoor(bool complete, bool reachable, float endToDoorYd, float triggerRadiusYd)
+    {
+        return complete || (reachable && endToDoorYd <= triggerRadiusYd + kArriveYd);
+    }
 
     // The leader's one choice: the shortest complete route among the doors tried. None complete: 0, the party has no
     // way out of its own (each member leaves as before: DcExitRules).
