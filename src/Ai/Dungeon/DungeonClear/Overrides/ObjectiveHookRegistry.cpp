@@ -35,7 +35,7 @@
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFormGate.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcGrantRow.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcGrantItem.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRaidMuster.h"
@@ -148,8 +148,7 @@ namespace
         return static_cast<int32>(result);
     }
 
-    ObjectiveArriveResult FireDefiasCannon(Player* bot, AiObjectContext* /*context*/,
-                                           DungeonBossInfo const& /*info*/)
+    ObjectiveArriveResult FireDefiasCannon(Player* bot, AiObjectContext* context, DungeonBossInfo const& /*info*/)
     {
         using DcEventStallRules::Reason;
 
@@ -187,16 +186,23 @@ namespace
         // cannon: the item is the OPEN_LOCK key, so the spell hits and the
         // cannon's SmartAI fires.
         Item* gunpowder = bot->GetItemByEntry(DM_ITEM_GUNPOWDER);
+        DcThrottleSlot& fired = DcRun::Of(context).throttles[static_cast<std::size_t>(DcThrottle::DmCannonFire)];
         if (!gunpowder)
         {
-            bot->AddItem(DM_ITEM_GUNPOWDER, 1);
-            gunpowder = bot->GetItemByEntry(DM_ITEM_GUNPOWDER);
+            // The gunpowder is spent at the cast's end and the cannon's script opens the door half a second later:
+            // a spent gunpowder right after a started cast is a cannon that fired, not one to fire again (WE14).
+            if (DcEventStallRules::AwaitCastEffect(fired.ms != 0, fired.ms ? GetMSTimeDiffToNow(fired.ms) : 0))
+            {
+                ObjectiveHookRegistry::NoteReason(Reason::CastStarted, static_cast<int32>(cannon->GetGoState()));
+                return ObjectiveArriveResult::Running;  // the door-state gate above confirms it
+            }
+            if (DcGrantItem::Grant(bot, DM_ITEM_GUNPOWDER))
+                gunpowder = bot->GetItemByEntry(DM_ITEM_GUNPOWDER);
             if (!gunpowder)
             {
                 ObjectiveHookRegistry::NoteReason(Reason::BagsFull);
-                return ObjectiveArriveResult::Running;  // bags full this tick
+                return ObjectiveArriveResult::Running;  // bags full, no junk to make room
             }
-            RecordGrant(bot, DcRunRowRules::Grant::Item, DM_ITEM_GUNPOWDER);
         }
 
         // Feral-form druids can't cast the item spell at all — shift back first
@@ -208,7 +214,10 @@ namespace
         // The call returns nothing: a cast in flight now is the one it started; none is a refusal, whose result the
         // core's own check names (the detail; SPELL_CAST_OK there means the check passed and the start failed later).
         if (bot->IsNonMeleeSpellCast(false))
+        {
+            DcRunState::StampThrottle(fired);
             ObjectiveHookRegistry::NoteReason(Reason::CastStarted, static_cast<int32>(cannon->GetGoState()));
+        }
         else
             ObjectiveHookRegistry::NoteReason(Reason::CastRefused, ItemCastCheck(bot, gunpowder, targets));
         return ObjectiveArriveResult::Running;  // door-state gate confirms it
@@ -716,10 +725,8 @@ namespace
     {
         if (bot->GetItemByEntry(OH_ITEM_INCENDIARY_BOMBS))
             return ObjectiveArriveResult::Done;
-        bot->AddItem(OH_ITEM_INCENDIARY_BOMBS, 1);
-        if (!bot->GetItemByEntry(OH_ITEM_INCENDIARY_BOMBS))
-            return ObjectiveArriveResult::Running;  // bags full this tick — retry
-        RecordGrant(bot, DcRunRowRules::Grant::Item, OH_ITEM_INCENDIARY_BOMBS);
+        if (!DcGrantItem::Grant(bot, OH_ITEM_INCENDIARY_BOMBS))
+            return ObjectiveArriveResult::Running;  // bags full, no junk to make room — retry
         return ObjectiveArriveResult::Done;
     }
 
@@ -827,11 +834,10 @@ namespace
         Item* key = bot->GetItemByEntry(MECH_ITEM_CACHE_KEY);
         if (!key)
         {
-            bot->AddItem(MECH_ITEM_CACHE_KEY, 1);
-            key = bot->GetItemByEntry(MECH_ITEM_CACHE_KEY);
+            if (DcGrantItem::Grant(bot, MECH_ITEM_CACHE_KEY))
+                key = bot->GetItemByEntry(MECH_ITEM_CACHE_KEY);
             if (!key)
-                return ObjectiveArriveResult::Running;  // bags full this tick — retry
-            RecordGrant(bot, DcRunRowRules::Grant::Item, MECH_ITEM_CACHE_KEY);
+                return ObjectiveArriveResult::Running;  // bags full, no junk to make room — retry
         }
 
         // Close the final yards if the objective anchor left us just outside the

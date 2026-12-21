@@ -147,6 +147,17 @@ namespace DcEventStallRules
     }
 
     inline char const* CauseWord(Cause cause) { return ReasonWord(FailReason(Reason::None, cause)); }
+
+    // A hook's item cast that started (dungeons WE14): the item is spent at the cast's end and its effect (a scripted
+    // object's answer) comes a moment later, so for kCastSettleMs after the cast's start a spent item means the cast
+    // worked: the hook waits (reason cast_started) instead of granting and casting again. Past it the cast missed and
+    // the hook grants and casts once more, well inside the step's timeout.
+    constexpr uint32_t kCastSettleMs = 5000;
+
+    inline bool AwaitCastEffect(bool castStarted, uint32_t sinceCastMs)
+    {
+        return castStarted && sinceCastMs < kCastSettleMs;
+    }
 }  // namespace DcEventStallRules
 
 #endif

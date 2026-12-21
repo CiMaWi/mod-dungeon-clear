@@ -25,6 +25,7 @@
 #include "ModelIgnoreFlags.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcBossStandDown.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFormGate.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcGrantItem.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcGrantRow.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
 #include "Log.h"
@@ -809,10 +810,8 @@ StepResult DungeonEventExecutor::RunStep(Player* bot, AiObjectContext* context,
             // Blackened Urn under mod-individual-progression). Grant it first.
             if (step.itemId && !bot->HasItemCount(step.itemId, 1))
             {
-                bot->AddItem(step.itemId, 1);
-                if (!bot->HasItemCount(step.itemId, 1))
-                    return StepResult::Running;  // bags full this tick — retry
-                RecordGrant(bot, DcRunRowRules::Grant::Item, step.itemId);
+                if (!DcGrantItem::Grant(bot, step.itemId))
+                    return StepResult::Running;  // bags full, no junk to make room — retry
                 LOG_INFO("playerbots.dungeonclear",
                          "[DC:{}] event-step Use GO '{}': granted carried item {}",
                          bot->GetName(), go->GetName(), step.itemId);
@@ -1250,11 +1249,10 @@ StepResult DungeonEventExecutor::RunStep(Player* bot, AiObjectContext* context,
             Item* item = bot->GetItemByEntry(step.itemId);
             if (!item)
             {
-                bot->AddItem(step.itemId, 1);
-                item = bot->GetItemByEntry(step.itemId);
+                if (DcGrantItem::Grant(bot, step.itemId))
+                    item = bot->GetItemByEntry(step.itemId);
                 if (!item)
-                    return StepResult::Running;  // bags full this tick — retry
-                RecordGrant(bot, DcRunRowRules::Grant::Item, step.itemId);
+                    return StepResult::Running;  // bags full, no junk to make room — retry
             }
             LOG_INFO("playerbots.dungeonclear",
                      "[dungeon-clear] {} event-step UseItem {} (encounter trigger)",
@@ -1353,15 +1351,10 @@ StepResult DungeonEventExecutor::RunStep(Player* bot, AiObjectContext* context,
             // that awards it) and USE it on the GO — the item-use cast supplies the
             // lock's key context, the spell hits, and the SmartAI SPELLHIT counts it.
             Item* item = step.itemId ? bot->GetItemByEntry(step.itemId) : nullptr;
-            if (step.itemId && !item)
-            {
-                bot->AddItem(step.itemId, 1);
+            if (step.itemId && !item && DcGrantItem::Grant(bot, step.itemId))
                 item = bot->GetItemByEntry(step.itemId);
-                if (item)
-                    RecordGrant(bot, DcRunRowRules::Grant::Item, step.itemId);
-            }
             if (!item)
-                return StepResult::Running;  // bags full this tick — retry
+                return StepResult::Running;  // bags full, no junk to make room — retry
             LOG_INFO("playerbots.dungeonclear",
                      "[dungeon-clear] {} event-step UseItemOnGO: use item {} (spell {}) "
                      "on GO {} '{}' (dist {:.1f})",
@@ -1430,11 +1423,10 @@ StepResult DungeonEventExecutor::RunStep(Player* bot, AiObjectContext* context,
             Item* item = bot->GetItemByEntry(step.itemId);
             if (!item)
             {
-                bot->AddItem(step.itemId, 1);
-                item = bot->GetItemByEntry(step.itemId);
+                if (DcGrantItem::Grant(bot, step.itemId))
+                    item = bot->GetItemByEntry(step.itemId);
                 if (!item)
-                    return StepResult::Running;  // bags full this tick — retry
-                RecordGrant(bot, DcRunRowRules::Grant::Item, step.itemId);
+                    return StepResult::Running;  // bags full, no junk to make room — retry
             }
 
             // 4. WAIT OUT THE ITEM'S OWN COOLDOWN. 37888 carries a 10s

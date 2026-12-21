@@ -45,6 +45,7 @@ enum class DcThrottle : uint8
     BmTravelIssue,       // BmTravelTo — the Black Morass arena
     RazorgoreOrbIssue,   // the BWL egg runner's walk between eggs
     DtkCampIssue,        // the Drak'Tharon camp-return point move (time only)
+    DmCannonFire,        // the Deadmines cannon hook's started cast: its settle (DcEventStallRules::AwaitCastEffect)
     HosTravelIssue,      // HosTravelTo — the Halls of Stone Tribunal arena
     HorStayAheadIssue,   // the HoR escape's per-follower forward step
     IronHallHopIssue,    // the BRD Iron Hall's hop to a fire-free stop

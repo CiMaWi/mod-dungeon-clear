@@ -152,6 +152,7 @@ namespace DcRunRowRules
         TpFall,      // a fall on a scripted crossing: back to its start or on to its end
         TpWipe,      // the raid regroup at the entrance after a wipe
         TpSeat,      // put on a seat at a scripted board
+        Room,        // a junk item destroyed to make room for an item grant (dungeons WE14, DcBagRoomRules)
     };
 
     // The grant row's word.
@@ -177,6 +178,8 @@ namespace DcRunRowRules
                 return "grant tp_fall";
             case Grant::TpWipe:
                 return "grant tp_wipe";
+            case Grant::Room:
+                return "grant room";
             default:
                 return "grant tp_seat";
         }

@@ -25,6 +25,7 @@
 #include "Ai/Dungeon/DungeonClear/DcRunState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcBreathSource.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFormGate.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcGrantItem.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcGrantRow.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPartyWideChain.h"
@@ -86,11 +87,10 @@ namespace
         Item* elixir = p->GetItemByEntry(DcBreathSource::ITEM_ELIXIR_OF_WATER_BREATHING);
         if (!elixir)
         {
-            p->AddItem(DcBreathSource::ITEM_ELIXIR_OF_WATER_BREATHING, 1);
-            elixir = p->GetItemByEntry(DcBreathSource::ITEM_ELIXIR_OF_WATER_BREATHING);
+            if (DcGrantItem::Grant(p, DcBreathSource::ITEM_ELIXIR_OF_WATER_BREATHING))
+                elixir = p->GetItemByEntry(DcBreathSource::ITEM_ELIXIR_OF_WATER_BREATHING);
             if (!elixir)
-                return false;  // bags full this tick — retry
-            RecordGrant(p, DcRunRowRules::Grant::Item, DcBreathSource::ITEM_ELIXIR_OF_WATER_BREATHING);
+                return false;  // bags full, no junk to make room — retry
             LOG_INFO("playerbots.dungeonclear",
                      "[DC:{}] water breathing: granted an Elixir of Water Breathing (no shaman or "
                      "warlock to buff)",

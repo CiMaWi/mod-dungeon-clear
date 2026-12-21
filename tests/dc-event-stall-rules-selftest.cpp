@@ -170,6 +170,20 @@ int main()
               "the cause words are the reason words of a step that named none");
     }
 
+    // A hook's item cast that started (dungeons WE14): its effect lands at the cast's end plus the script's delay, so
+    // until kCastSettleMs after it a spent item is a cast that worked, not one to repeat (the second fire).
+    {
+        using DcEventStallRules::AwaitCastEffect;
+        using DcEventStallRules::kCastSettleMs;
+        Check(!AwaitCastEffect(false, 0), "no cast started: grant and cast");
+        Check(AwaitCastEffect(true, 0), "the tick of the cast: wait");
+        Check(AwaitCastEffect(true, 2100), "the first tick after a 2 s cast, the effect not yet in: wait");
+        Check(AwaitCastEffect(true, kCastSettleMs - 1), "just inside the settle: wait");
+        Check(!AwaitCastEffect(true, kCastSettleMs), "the settle passed: the cast missed, grant and cast again");
+        Check(kCastSettleMs >= 2500 && kCastSettleMs <= 10000,
+              "the settle covers a 2 s cast and a 0.5 s scripted delay, and leaves the 30 s step room to retry");
+    }
+
     std::cout << "dc-event-stall-rules: " << passed << " passed, " << failed << " failed\n";
     return failed ? 1 : 0;
 }
