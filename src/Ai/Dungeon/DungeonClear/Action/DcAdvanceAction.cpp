@@ -21,6 +21,7 @@
 #include "Creature.h"
 #include "DBCStores.h"
 #include "DisableMgr.h"
+#include "EventLog.h"
 #include "GameObject.h"
 #include "Group.h"
 #include "Log.h"
@@ -759,41 +760,42 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::TryLootYield(AdvanceS
     // can burn the full yield timeout below; followers do the same in their
     // follow-tank yield, which is what actually shortens IsAnyPartyMemberLooting.
     DcLootPolicy::MaybeGiveUpCampedLoot(botAI, DC_LOOT_CAMP_TIMEOUT_MS, DC_LOOT_GIVEUP_TTL_MS);
-    uint32& lootYieldStart =
-        context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get().lootYieldStartMs;
-    bool const lootYield =
-        AI_VALUE(bool, DcKey::Stock::HasAvailableLoot) || AI_VALUE(bool, DcKey::Stock::CanLoot) ||
-        DcPartyState::IsAnyPartyMemberLooting(bot);
-    if (lootYield)
+    DcLootClockRules::Clock& lootClock = context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get().lootClock;
+    bool const lootYield = AI_VALUE(bool, DcKey::Stock::HasAvailableLoot) || AI_VALUE(bool, DcKey::Stock::CanLoot) ||
+                           DcPartyState::IsAnyPartyMemberLooting(bot);
+    uint32 const now = getMSTime();
+    // The clock arms at the first waiting tick and re-arms after a fight (DcLootClockRules).
+    DcLootClockRules::Result const clock = DcLootClockRules::Step(lootClock, now, lootYield, DC_LOOT_YIELD_TIMEOUT_MS);
+    if (clock == DcLootClockRules::Result::Waiting)
     {
-        uint32 const now = getMSTime();
-        if (lootYieldStart == 0)
-            lootYieldStart = now;
-
-        if (now - lootYieldStart >= DC_LOOT_YIELD_TIMEOUT_MS)
-        {
-            // Waited long enough — give up on THIS corpse so we stop re-arming
-            // the yield on it (the corpse<->path ping-pong), then advance past.
-            // GiveUpCurrentLoot blacklists our committed loot; StripSkippedLoot
-            // next tick removes it so the flags clear. Don't reset lootYieldStart
-            // here: keep it expired so we keep advancing until the flags drop.
-            DcLootPolicy::GiveUpCurrentLoot(botAI, DC_LOOT_GIVEUP_TTL_MS);
-            LOG_INFO("playerbots.dungeonclear",
-                     "[DC:{}] loot-yield timed out after {}ms -> giving up on corpse, advancing",
-                     bot->GetName(), now - lootYieldStart);
-        }
-        else
-        {
-            LOG_DEBUG("playerbots.dungeonclear",
-                      "[DC:{}] advance yielding: loot in progress ({}ms)",
-                      bot->GetName(), now - lootYieldStart);
-            DcMovement::StopBot(bot, DcMovement::Stop::Hold);
-            return Step::ReturnFalse;
-        }
+        LOG_DEBUG("playerbots.dungeonclear", "[DC:{}] advance yielding: loot in progress ({}ms)", bot->GetName(),
+                  DcLootClockRules::Age(lootClock, now));
+        DcMovement::StopBot(bot, DcMovement::Stop::Hold);
+        return Step::ReturnFalse;
     }
-    else
+    if (clock == DcLootClockRules::Result::TimedOut || clock == DcLootClockRules::Result::Expired)
     {
-        lootYieldStart = 0;  // not looting -> reset the commit timer
+        // Waited long enough — give up on THIS corpse so we stop re-arming
+        // the yield on it (the corpse<->path ping-pong), then advance past.
+        // GiveUpCurrentLoot blacklists our committed loot; StripSkippedLoot
+        // next tick removes it so the flags clear. The clock stays expired (no
+        // new log or row) until the flags drop.
+        DcLootPolicy::GiveUpCurrentLoot(botAI, DC_LOOT_GIVEUP_TTL_MS);
+        if (clock == DcLootClockRules::Result::TimedOut)
+        {
+            uint32 const waited = DcLootClockRules::Age(lootClock, now);
+            LOG_INFO("playerbots.dungeonclear",
+                     "[DC:{}] loot-yield timed out after {}ms -> giving up on corpse, advancing", bot->GetName(),
+                     waited);
+            // The row: a hold that reached its timeout (the run's owner writes; DcLeftBehind's pattern).
+            Map* const map = bot->GetMap();
+            if (map)
+            {
+                DcRunState const& run = DcRun::Of(botAI);
+                EventLog::DungeonRun(bot, run.runMap ? run.runMap : map->GetId(), "loot_hold",
+                                     DcActionShared::RunPoint(botAI, map), waited);
+            }
+        }
     }
     return Step::Continue;
 }
@@ -806,8 +808,7 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::TryHandInWait(Advance
 {
     if (!DcPartyState::IsAnyPartyMemberHandingIn(bot))
         return Step::Continue;
-    LOG_DEBUG("playerbots.dungeonclear", "[DC:{}] advance yielding: a member is handing in a quest",
-              bot->GetName());
+    LOG_DEBUG("playerbots.dungeonclear", "[DC:{}] advance yielding: a member is handing in a quest", bot->GetName());
     DcMovement::StopBot(bot, DcMovement::Stop::Hold);
     return Step::ReturnFalse;
 }
@@ -819,8 +820,7 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::TryBetweenPullsRest(A
     // From the context, NOT st.appr: this gate runs in the PRE-ROUTE part of the
     // ladder, well before Execute fills st.appr, so st.appr is still null here
     // (TryLootYield above reaches its own state the same way).
-    DcApproachState& appr =
-        context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get();
+    DcApproachState& appr = context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get();
 
     // Scripted-stage muster: the pull trigger is standing down while the party
     // drinks to the MUSTER floors — but the ordinary floors here are lower, so
