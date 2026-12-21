@@ -425,7 +425,8 @@ namespace DcActionShared
         return BossIndexOf(ownerAI, map, script ? script->GetCompletedEncounterMask() : 0u, roster);
     }
 
-    void DisableDungeonClear(PlayerbotAI* botAI, std::string const& reason, DcRunRowRules::End end)
+    void DisableDungeonClear(PlayerbotAI* botAI, std::string const& reason, DcRunRowRules::End end,
+                             char const* cause)
     {
         AiObjectContext* ctx = botAI->GetAiObjectContext();
         Player* bot = botAI->GetBot();
@@ -442,13 +443,17 @@ namespace DcActionShared
         DcRun::Of(ctx).Reset();
         if (bot && wasEnabled)
         {
-            if (char const* word = DcRunRowRules::EndWord(end))
+            if (DcRunRowRules::NeedsCause(end) && !(cause && *cause))
+                LOG_ERROR("playerbots.dungeonclear", "[DC:{}] a run end without its cause ({}): the row says {}",
+                          bot->GetName(), reason, DcRunRowRules::kCauseUnnamed);
+            std::string const word = DcRunRowRules::EndRowWord(end, cause);
+            if (!word.empty())
             {
                 // A fight the end cut short (a second wipe, a failed end) gets its row first (dungeons WD9d)
                 DcRunRowRules::FightRow row;
                 if (DcRunRowRules::ObserveFight(fight, getMSTime(), false, 0, false, row))
                     EventLog::DungeonRun(bot, runMap ? runMap : bot->GetMapId(), row.word, row.entry, row.seconds);
-                EventLog::DungeonRun(bot, runMap ? runMap : bot->GetMapId(), word, 0,
+                EventLog::DungeonRun(bot, runMap ? runMap : bot->GetMapId(), word.c_str(), 0,
                                      DcRunRowRules::Minutes(startMs, getMSTime()));
             }
             // The party's dungeon purpose hears how its run ended (dungeons WD5c); a group without one ignores it.

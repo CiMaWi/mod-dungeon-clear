@@ -332,7 +332,8 @@ void DcLabJob::TickStaging()
     if (PlayerbotAI* ai = GET_PLAYERBOT_AI(tank))
     {
         if (DcRun::Of(ai).enabled)
-            DcActionShared::DisableDungeonClear(ai, "lab restage");
+            DcActionShared::DisableDungeonClear(ai, "lab restage", DcRunRowRules::End::Abandoned,
+                                                DcRunRowRules::kCauseLab);
         DcSettings::ClearRun(tank->GetGUID());
     }
     if (_puppet)
@@ -1082,7 +1083,8 @@ void DcLabJob::Score(std::string const& end)
     if (Player* tank = Tank())
         if (PlayerbotAI* ai = GET_PLAYERBOT_AI(tank))
             if (DcRun::Of(ai).enabled)
-                DcActionShared::DisableDungeonClear(ai, "lab run scored");
+                DcActionShared::DisableDungeonClear(ai, "lab run scored", DcRunRowRules::End::Abandoned,
+                                                    DcRunRowRules::kCauseLab);
     _run.reset();
 }
 
@@ -1124,7 +1126,8 @@ void DcLabJob::Abandon(std::string const& why)
     if (Player* tank = Tank())
         if (PlayerbotAI* ai = GET_PLAYERBOT_AI(tank))
             if (DcRun::Of(ai).enabled)
-                DcActionShared::DisableDungeonClear(ai, "lab run abandoned");
+                DcActionShared::DisableDungeonClear(ai, "lab run abandoned", DcRunRowRules::End::Abandoned,
+                                                    DcRunRowRules::kCauseLab);
     Enter(Stage::Idle);
 }
 

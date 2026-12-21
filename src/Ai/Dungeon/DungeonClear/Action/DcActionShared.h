@@ -225,10 +225,13 @@ namespace DcActionShared
     // this is also where the `.dc test` harness observes the run ending (see
     // DcTestRunManager::OnRunDisabled — a no-op outside a monitored test run).
     //
-    // `end` is how the run ends for its DungeonRun end row (DcRunRowRules::EndWord), written once, when a run was
-    // enabled: Done for all cleared, the death funnel's wipe or failure, None where the run moves to another tank.
-    void DisableDungeonClear(PlayerbotAI* botAI, std::string const& reason,
-                             DcRunRowRules::End end = DcRunRowRules::End::Abandoned);
+    // `end` is how the run ends for its DungeonRun end row (DcRunRowRules::EndRowWord), written once, when a run was
+    // enabled: Done for all cleared, the death funnel's wipe or failure, Abandoned for a run switched off, skipped to
+    // its end or left, None where the run moves to another tank. Every caller names it (dungeons-2 WE1), and an
+    // Abandoned or Failed end names its `cause` too (DcRunRowRules::kCause*, DeathCause): `end abandoned left_map`.
+    // Every end but None tells the party's dungeon purpose (DcRunRowRules::OutcomeOf).
+    void DisableDungeonClear(PlayerbotAI* botAI, std::string const& reason, DcRunRowRules::End end,
+                             char const* cause = nullptr);
 
     // Mode stays enabled; set a stall reason the fallback trigger / `dc status`
     // read, announced once per reason change.

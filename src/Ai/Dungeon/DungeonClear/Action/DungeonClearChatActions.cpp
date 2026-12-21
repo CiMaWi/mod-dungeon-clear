@@ -492,7 +492,8 @@ bool DcOffAction::Execute(Event event)
     // which all route through DisableDungeonClear. This closes the drift where
     // those paths never revoked the leader's daze immunity. The same "CHAT\t<reason>"
     // addon line and `dc status` refresh are emitted inside it.
-    DcActionShared::DisableDungeonClear(botAI, "Dungeon clear disabled.");
+    DcActionShared::DisableDungeonClear(botAI, "Dungeon clear disabled.", DcRunRowRules::End::Abandoned,
+                                        DcRunRowRules::kCauseDcOff);
 
     // dc-off-only extras the shared teardown doesn't cover: clear the fallback
     // target, then hard-stop any in-flight advance/engage spline so the bot visibly
@@ -582,9 +583,12 @@ bool DcSkipAction::Execute(Event event)
     }
     else
     {
-        DcStatusPublisher::SendAddonMessage(botAI, "CHAT\tSkipped " + current->name + ". No bosses left \xe2\x80\x94 disabling.");
-        DcRun::Of(context).enabled = false;
-        DcStatusPublisher::UnmarkActiveTank(bot->GetGUID());
+        // The last boss skipped ends the run through the one door every end takes (dungeons-2 WE1): its row, the
+        // purpose's failed end, the tank unmarked.
+        DcActionShared::DisableDungeonClear(botAI,
+                                            "Skipped " + current->name +
+                                                ". No bosses left \xe2\x80\x94 dungeon clear disabled.",
+                                            DcRunRowRules::End::Abandoned, DcRunRowRules::kCauseSkipped);
     }
 
     // Trigger instant status addon message update

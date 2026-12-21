@@ -2288,7 +2288,7 @@ namespace
             return;
         DisableDungeonClear(ownerAI,
                             "I couldn't get the event '" + name + "' done, twice \xe2\x80\x94 dungeon clear ended.",
-                            DcRunRowRules::End::Failed);
+                            DcRunRowRules::End::Failed, DcRunRowRules::kCauseStuckEvent);
         DcActionShared::BeginLeaving(owner);
     }
 }  // namespace
@@ -2941,7 +2941,8 @@ bool DungeonClearDisableOnDeathAction::Execute(Event /*event*/)
             break;
     }
 
-    DisableDungeonClear(ownerAI, reason, DcRunRowRules::EndOfDeath(plan.verdict.reason));
+    DisableDungeonClear(ownerAI, reason, DcRunRowRules::EndOfDeath(plan.verdict.reason),
+                        DcRunRowRules::DeathCause(plan.verdict.reason));
     return true;
 }
 

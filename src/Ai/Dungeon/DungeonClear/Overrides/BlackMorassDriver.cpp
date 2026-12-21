@@ -660,7 +660,7 @@ namespace
         {
             if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot))
                 DcActionShared::DisableDungeonClear(botAI, "Medivh's shield hit 0 — the Dark Portal event failed",
-                                                    DcRunRowRules::End::Failed);
+                                                    DcRunRowRules::End::Failed, DcRunRowRules::kCauseEventFailed);
             return ObjectiveArriveResult::Done;
         }
 

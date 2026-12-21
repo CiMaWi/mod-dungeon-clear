@@ -47,6 +47,90 @@ int main()
     Check(Same(DcRunRowRules::EndWord(End::Abandoned), "end abandoned"), "Abandoned -> end abandoned");
     Check(DcRunRowRules::EndWord(End::None) == nullptr, "None -> no row");
 
+    // Every end names its cause (dungeons-2 WE1): abandoned and failed ends after their word, one token each.
+    Check(DcRunRowRules::NeedsCause(End::Abandoned) && DcRunRowRules::NeedsCause(End::Failed),
+          "abandoned and failed need a cause");
+    Check(!DcRunRowRules::NeedsCause(End::Done) && !DcRunRowRules::NeedsCause(End::WipedOut) &&
+              !DcRunRowRules::NeedsCause(End::None),
+          "done, wiped out and none need none");
+    char const* const causes[] = {DcRunRowRules::kCauseLeftMap,      DcRunRowRules::kCauseDcOff,
+                                  DcRunRowRules::kCauseSkipped,      DcRunRowRules::kCauseTestTeardown,
+                                  DcRunRowRules::kCauseLab,          DcRunRowRules::kCauseStuckEvent,
+                                  DcRunRowRules::kCauseEventFailed,  DcRunRowRules::kCauseNoWayBack,
+                                  DcRunRowRules::kCauseUnnamed};
+    for (char const* cause : causes)
+    {
+        std::string const c = cause;
+        Check(!c.empty() && c.find(' ') == std::string::npos, "one token: " + c);
+    }
+    Check(DcRunRowRules::EndRowWord(End::Abandoned, "left_map") == "end abandoned left_map", "end abandoned left_map");
+    Check(DcRunRowRules::EndRowWord(End::Abandoned, "dc_off") == "end abandoned dc_off", "end abandoned dc_off");
+    Check(DcRunRowRules::EndRowWord(End::Abandoned, "skipped") == "end abandoned skipped", "end abandoned skipped");
+    Check(DcRunRowRules::EndRowWord(End::Abandoned, "test_teardown") == "end abandoned test_teardown",
+          "end abandoned test_teardown");
+    Check(DcRunRowRules::EndRowWord(End::Abandoned, "lab") == "end abandoned lab", "end abandoned lab");
+    Check(DcRunRowRules::EndRowWord(End::Failed, "stuck_event") == "end failed stuck_event", "end failed stuck_event");
+    Check(DcRunRowRules::EndRowWord(End::Done, nullptr) == "end done", "end done keeps its word");
+    Check(DcRunRowRules::EndRowWord(End::WipedOut, nullptr) == "end wiped_out", "end wiped_out keeps its word");
+    Check(DcRunRowRules::EndRowWord(End::WipedOut, "all") == "end wiped_out", "a wipe's cause is not written");
+    Check(DcRunRowRules::EndRowWord(End::None, nullptr).empty(), "None -> no row word");
+    Check(DcRunRowRules::EndRowWord(End::Abandoned, nullptr) == "end abandoned unnamed" &&
+              DcRunRowRules::EndRowWord(End::Failed, "") == "end failed unnamed",
+          "a missing cause is named unnamed, never a bare word");
+
+    // The death funnel's cause: the wipe row's kind, one token.
+    for (Reason r : {Reason::Wipe, Reason::NoRezzer, Reason::NoRezzerInFight, Reason::TimedOut, Reason::Disabled,
+                     Reason::NoDeaths})
+    {
+        std::string const cause = DcRunRowRules::DeathCause(r);
+        Check(!cause.empty() && cause.find(' ') == std::string::npos &&
+                  std::string(DcRunRowRules::WipeWord(r)) == "wipe " + cause,
+              "death cause is the wipe kind: " + cause);
+    }
+    Check(Same(DcRunRowRules::DeathCause(Reason::NoRezzer), "no_rezzer") &&
+              Same(DcRunRowRules::DeathCause(Reason::TimedOut), "rez_timeout") &&
+              Same(DcRunRowRules::DeathCause(Reason::Disabled), "death"),
+          "death causes no_rezzer, rez_timeout, death");
+
+    // Every DisableDungeonClear call of the module with its end and cause (the grep's list, dungeons-2 WE1): an end
+    // that needs a cause has one, and no abandoned end writes the bare word.
+    struct EndCaller
+    {
+        char const* caller;
+        End end;
+        char const* cause;
+    };
+    EndCaller const callers[] = {
+        {"DcStrategyGate: the owner left the map", End::Abandoned, DcRunRowRules::kCauseLeftMap},
+        {"DungeonClearChatActions: dc off", End::Abandoned, DcRunRowRules::kCauseDcOff},
+        {"DungeonClearChatActions: dc skip of the last boss", End::Abandoned, DcRunRowRules::kCauseSkipped},
+        {"DungeonClearChatActions: moved to another tank", End::None, nullptr},
+        {"DcTestRunJob: test run teardown", End::Abandoned, DcRunRowRules::kCauseTestTeardown},
+        {"DcLabJob: lab restage", End::Abandoned, DcRunRowRules::kCauseLab},
+        {"DcLabJob: lab run scored", End::Abandoned, DcRunRowRules::kCauseLab},
+        {"DcLabJob: lab run abandoned", End::Abandoned, DcRunRowRules::kCauseLab},
+        {"DcEngageActions: event stuck twice", End::Failed, DcRunRowRules::kCauseStuckEvent},
+        {"DcEngageActions: death funnel, no rezzer", DcRunRowRules::EndOfDeath(Reason::NoRezzer),
+         DcRunRowRules::DeathCause(Reason::NoRezzer)},
+        {"DcEngageActions: death funnel, wipe", DcRunRowRules::EndOfDeath(Reason::Wipe),
+         DcRunRowRules::DeathCause(Reason::Wipe)},
+        {"DcEngageActions: wiped and left together", End::WipedOut, nullptr},
+        {"DcEngageActions: all cleared", End::Done, nullptr},
+        {"DcWipeActions: wiped twice (owner)", End::WipedOut, nullptr},
+        {"DcWipeActions: no way back after the wipe", End::WipedOut, nullptr},
+        {"DcWipeActions: no way back after dying", End::Failed, DcRunRowRules::kCauseNoWayBack},
+        {"DcWipeActions: wiped twice", End::WipedOut, nullptr},
+        {"DcWipeActions: the wipe hold ends", End::WipedOut, nullptr},
+        {"BlackMorassDriver: the event failed", End::Failed, DcRunRowRules::kCauseEventFailed},
+    };
+    for (EndCaller const& c : callers)
+    {
+        std::string const word = DcRunRowRules::EndRowWord(c.end, c.cause);
+        Check(!DcRunRowRules::NeedsCause(c.end) || (c.cause && *c.cause), std::string("names a cause: ") + c.caller);
+        Check(word.find("unnamed") == std::string::npos && word != "end abandoned" && word != "end failed",
+              std::string("no bare end word: ") + c.caller + " -> " + word);
+    }
+
     // The death funnel: a wipe is wiped out, every other reason it stops on fails the run.
     Check(DcRunRowRules::EndOfDeath(Reason::Wipe) == End::WipedOut, "wipe -> wiped out");
     Check(DcRunRowRules::EndOfDeath(Reason::NoRezzer) == End::Failed, "no rezzer -> failed");
@@ -64,13 +148,13 @@ int main()
         Check(w.rfind("wipe ", 0) == 0 && w.find(' ', 5) == std::string::npos, "one detail word: " + w);
     }
 
-    // The dungeon purpose's outcome (WD5c): all cleared is done, a run-ending failure or wipe fails, the rest says
-    // nothing.
+    // The dungeon purpose's outcome (WD5c): all cleared is done, a run-ending failure or wipe fails, and so does an
+    // abandoned run (dungeons-2 WE.5); a run moved to another tank says nothing.
     using DcRunRowRules::RunOutcome;
     Check(DcRunRowRules::OutcomeOf(End::Done) == RunOutcome::Done, "outcome: all cleared -> done");
     Check(DcRunRowRules::OutcomeOf(End::Failed) == RunOutcome::Failed, "outcome: failed -> failed");
     Check(DcRunRowRules::OutcomeOf(End::WipedOut) == RunOutcome::Failed, "outcome: wiped out -> failed");
-    Check(DcRunRowRules::OutcomeOf(End::Abandoned) == RunOutcome::None, "outcome: abandoned -> nothing");
+    Check(DcRunRowRules::OutcomeOf(End::Abandoned) == RunOutcome::Failed, "outcome: abandoned -> failed (WE.5)");
     Check(DcRunRowRules::OutcomeOf(End::None) == RunOutcome::None, "outcome: moved to another tank -> nothing");
     Check(DcRunRowRules::OutcomeOf(DcRunRowRules::EndOfDeath(Reason::Wipe)) == RunOutcome::Failed &&
               DcRunRowRules::OutcomeOf(DcRunRowRules::EndOfDeath(Reason::TimedOut)) == RunOutcome::Failed,

@@ -382,6 +382,7 @@ public:
             { "config", HandleConfig, SEC_PLAYER, Console::No },
             { "spectate", HandleSpectate, SEC_PLAYER, Console::No },
             { "start",  HandleStart,  SEC_GAMEMASTER, Console::Yes },
+            { "stop",   HandleStop,   SEC_GAMEMASTER, Console::Yes },
             { "cleared", HandleCleared, SEC_GAMEMASTER, Console::Yes },
             { "section", HandleSection, SEC_GAMEMASTER, Console::Yes },
             { "sections", HandleSections, SEC_GAMEMASTER, Console::Yes },
@@ -428,6 +429,39 @@ public:
         if (!GET_PLAYERBOT_AI(bot) || DcPlayerbotCompat::IsSelfBot(bot))
             return reply("refused: not a bot");
         return reply(DcActionShared::StartPartyRun(bot, wing ? *wing : "").text);
+    }
+
+    // `.dc stop <bot>` (console or GM, test only, dungeons-2 WE1): the `dc off` a member of the party would type,
+    // for a party of bots alone (the chat command needs a player in the party). The `dc off` goes to the party's
+    // leading tank with the console source, which IsAuthorized accepts only for a party of bots alone, and the run
+    // ends `end abandoned dc_off`. One reply line, `DCSTOP <bot>: ok, leader=X` or `... refused: why`.
+    static bool HandleStop(ChatHandler* handler, std::string botName)
+    {
+        auto reply = [handler, &botName](std::string const& text)
+        {
+            handler->SendSysMessage("DCSTOP " + botName + ": " + text);
+            return true;
+        };
+        if (!DcModule::IsEnabled())
+            return reply("refused: DungeonClear.Enable is off");
+        Player* const bot = ObjectAccessor::FindPlayerByName(botName, false);
+        if (!bot || !bot->IsInWorld())
+            return reply("refused: not online");
+        if (!GET_PLAYERBOT_AI(bot) || DcPlayerbotCompat::IsSelfBot(bot))
+            return reply("refused: not a bot");
+        if (!bot->GetGroup() || !DcActionShared::IsAllBotParty(bot))
+            return reply("refused: not in a party of bots alone");
+        Player* const leader = DcLeaderSignal::FindLeaderTank(bot);
+        PlayerbotAI* const leaderAI = leader ? GET_PLAYERBOT_AI(leader) : nullptr;
+        if (!leaderAI)
+            return reply("refused: no living tank bot of the party on its map");
+        if (!DcRun::Of(leaderAI).enabled)
+            return reply("refused: no run of " + leader->GetName() + " is running");
+        leaderAI->DoSpecificAction("dc off", Event(DcActionShared::kConsoleStartSource, "", nullptr), true);
+        if (DcRun::Of(leaderAI).enabled)
+            return reply("refused: dc off did not end the run (its reason is in DungeonClear.log), leader=" +
+                         leader->GetName());
+        return reply("ok, leader=" + leader->GetName());
     }
 
     // `.dc cleared <bot>` (console or GM, test only, dungeons WD3a): marks every

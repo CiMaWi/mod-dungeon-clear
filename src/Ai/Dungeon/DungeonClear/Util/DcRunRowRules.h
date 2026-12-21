@@ -7,6 +7,7 @@
 #define _PLAYERBOT_DCRUNROWRULES_H
 
 #include <cstdint>
+#include <string>
 
 #include "Ai/Dungeon/DungeonClear/Util/DcRezDecision.h"
 
@@ -28,6 +29,22 @@ namespace DcRunRowRules
         Abandoned,  // `dc off`, the party left the dungeon, a harness teardown
     };
 
+    // The cause an abandoned or failed end names after its word (dungeons-2 WE1): one token, so the hub splits word
+    // and detail at the space. Abandoned: the owner left the run's map alive (left_map), `dc off` (dc_off), `dc skip`
+    // of the last boss (skipped), the `.dc test` harness's teardown (test_teardown), the `.dc lab` job (lab). Failed:
+    // an event step that failed twice (stuck_event), a scripted event lost (event_failed), no way back into the
+    // dungeon after dying (no_way_back); the death funnel names its own (DeathCause). `unnamed` is no caller's: the
+    // fallback DisableDungeonClear logs as an error.
+    inline constexpr char kCauseLeftMap[] = "left_map";
+    inline constexpr char kCauseDcOff[] = "dc_off";
+    inline constexpr char kCauseSkipped[] = "skipped";
+    inline constexpr char kCauseTestTeardown[] = "test_teardown";
+    inline constexpr char kCauseLab[] = "lab";
+    inline constexpr char kCauseStuckEvent[] = "stuck_event";
+    inline constexpr char kCauseEventFailed[] = "event_failed";
+    inline constexpr char kCauseNoWayBack[] = "no_way_back";
+    inline constexpr char kCauseUnnamed[] = "unnamed";
+
     // The end row's word, nullptr for End::None (no row).
     inline char const* EndWord(End end)
     {
@@ -46,10 +63,31 @@ namespace DcRunRowRules
         }
     }
 
+    // An abandoned or failed end names its cause; done and wiped out say all in their word, None writes no row.
+    inline bool NeedsCause(End end) { return end == End::Abandoned || end == End::Failed; }
+
+    // The end row's whole src: the word, and for an end that needs one its cause (`end abandoned left_map`, `end
+    // failed stuck_event`); a missing cause writes `unnamed`. Another end's cause is not written (`end wiped_out`
+    // stays as it is). Empty for End::None (no row).
+    inline std::string EndRowWord(End end, char const* cause)
+    {
+        char const* const word = EndWord(end);
+        if (!word)
+            return {};
+        std::string row = word;
+        if (NeedsCause(end))
+        {
+            row += ' ';
+            row += cause && *cause ? cause : kCauseUnnamed;
+        }
+        return row;
+    }
+
     // What a run's end tells the party's dungeon purpose (dungeons WD5c, through mod-playerbots'
     // GroupPurposeMgr::QueueRunEnd): all cleared is done; a failure or a wipe that ends the run (the second at the
-    // same place, or no way back; never the first, retried one) fails it. None and Abandoned tell it nothing: the run
-    // moved to another tank, or was switched off or left, and the purpose's deadline or a disband ends it.
+    // same place, or no way back; never the first, retried one) fails it, and so does an abandoned run (dungeons-2
+    // WE.5: switched off, skipped to its end or left), whose purpose then ends once the members are out, so a stop
+    // saves no run of it to end again. Only None tells it nothing: the run moved to another tank.
     enum class RunOutcome : uint8_t
     {
         None,
@@ -65,6 +103,7 @@ namespace DcRunRowRules
                 return RunOutcome::Done;
             case End::Failed:
             case End::WipedOut:
+            case End::Abandoned:
                 return RunOutcome::Failed;
             default:
                 return RunOutcome::None;
@@ -94,6 +133,10 @@ namespace DcRunRowRules
                 return "wipe death";
         }
     }
+
+    // The cause of the death funnel's end (dungeons-2 WE1): the wipe row's kind (all, no_rezzer, rez_timeout, death).
+    // A wipe's end is wiped out and writes no cause.
+    inline char const* DeathCause(DcRezDecision::Reason reason) { return WipeWord(reason) + 5; }
 
     // What the driver puts on a bot without the bot doing it: an item, a revive, or a teleport by its cause. Every
     // such site writes one row (DcGrantRow.h), so a run's handouts can be counted.
