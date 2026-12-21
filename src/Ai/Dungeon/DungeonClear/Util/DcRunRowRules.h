@@ -194,6 +194,19 @@ namespace DcRunRowRules
     // The stuck row's word.
     inline char const* StuckWord(Stuck stuck) { return stuck == Stuck::Combat ? "stuck combat" : "stuck event"; }
 
+    // The stuck row's whole src: an event's carries the failing attempt's reason word (dungeons WE14,
+    // DcEventStallRules::ReasonWord): `stuck event cast_started`; no reason, the bare word. `stuck combat` stays.
+    inline std::string StuckRowWord(Stuck stuck, char const* reason)
+    {
+        std::string row = StuckWord(stuck);
+        if (stuck == Stuck::Event && reason && *reason)
+        {
+            row += ' ';
+            row += reason;
+        }
+        return row;
+    }
+
     // The section fixture's row (dungeons WD32, test only): a drive of an earlier scripted event failed at a step,
     // so the party does not start; index the event's id, value the step's index.
     inline constexpr char const* kFixtureFailed = "fixture failed";

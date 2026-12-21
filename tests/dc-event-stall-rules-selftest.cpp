@@ -8,6 +8,7 @@
 // one, progress past the retried step releases the retry, a rewind's replay of earlier steps keeps it, and no step
 // gets a third attempt. Run by the hub's `node tools/selftests.js --repo <mod-dungeon-clear>` (tests/selftests.json).
 #include <cstdint>
+#include <cstring>
 #include <iostream>
 #include <string>
 
@@ -113,6 +114,61 @@ int main()
             break;
     }
     Check(rewinds == 1 && losses == 3, "a resource lost every time: one rewind, two failures, then the end");
+
+    // The reason a step names (dungeons WE14): one closed set of words, each its own, written in the failure lines
+    // and as the `stuck event <reason>` row's last word.
+    {
+        using DcEventStallRules::Reason;
+        struct Word
+        {
+            Reason reason;
+            char const* word;
+        };
+        Word const words[] = {
+            {Reason::None, "none"},
+            {Reason::Timeout, "timeout"},
+            {Reason::NoProgress, "no_progress"},
+            {Reason::Blocked, "blocked"},
+            {Reason::Failed, "failed"},
+            {Reason::Dead, "dead"},
+            {Reason::Casting, "casting"},
+            {Reason::NoTarget, "no_target"},
+            {Reason::BagsFull, "bags_full"},
+            {Reason::CastRefused, "cast_refused"},
+            {Reason::CastStarted, "cast_started"},
+        };
+        for (Word const& w : words)
+            Check(std::strcmp(DcEventStallRules::ReasonWord(w.reason), w.word) == 0, std::string("word ") + w.word);
+        bool distinct = true;
+        for (Word const& a : words)
+            for (Word const& b : words)
+                if (&a != &b &&
+                    std::strcmp(DcEventStallRules::ReasonWord(a.reason), DcEventStallRules::ReasonWord(b.reason)) == 0)
+                    distinct = false;
+        Check(distinct, "every reason has its own word");
+        Check(std::strcmp(DcEventStallRules::ReasonWord(static_cast<Reason>(200)), "none") == 0,
+              "an unknown reason reads none");
+
+        // The failure's reason: the step's own when it named one, else how the step failed.
+        using DcEventStallRules::Cause;
+        Check(DcEventStallRules::FailReason(Reason::None, Cause::Timeout) == Reason::Timeout,
+              "no reason of the step, timed out: timeout");
+        Check(DcEventStallRules::FailReason(Reason::None, Cause::NoProgress) == Reason::NoProgress,
+              "no reason of the step, the backstop: no_progress");
+        Check(DcEventStallRules::FailReason(Reason::None, Cause::Blocked) == Reason::Blocked,
+              "no reason of the step, blocked: blocked");
+        Check(DcEventStallRules::FailReason(Reason::None, Cause::Failed) == Reason::Failed,
+              "no reason of the step, failed: failed");
+        Check(DcEventStallRules::FailReason(Reason::CastStarted, Cause::Timeout) == Reason::CastStarted,
+              "the step's own reason wins over the timeout");
+        Check(DcEventStallRules::FailReason(Reason::NoTarget, Cause::NoProgress) == Reason::NoTarget,
+              "the step's own reason wins over the backstop");
+        Check(std::strcmp(DcEventStallRules::CauseWord(Cause::Timeout), "timeout") == 0 &&
+                  std::strcmp(DcEventStallRules::CauseWord(Cause::NoProgress), "no_progress") == 0 &&
+                  std::strcmp(DcEventStallRules::CauseWord(Cause::Blocked), "blocked") == 0 &&
+                  std::strcmp(DcEventStallRules::CauseWord(Cause::Failed), "failed") == 0,
+              "the cause words are the reason words of a step that named none");
+    }
 
     std::cout << "dc-event-stall-rules: " << passed << " passed, " << failed << " failed\n";
     return failed ? 1 : 0;

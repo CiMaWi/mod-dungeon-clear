@@ -2269,7 +2269,8 @@ namespace
     // An event's step failed after its retry (DungeonEventExecutor::Advance, dungeons WD18): one `stuck event` row at
     // the run's place, by the run's owner as the wipe rows are. A required event then ends the run failed and the
     // party walks out (WD.23); an optional one returns to the caller, which latches it and moves on.
-    void EndStuckEvent(Player* bot, PlayerbotAI* botAI, std::string const& name, bool required)
+    void EndStuckEvent(Player* bot, PlayerbotAI* botAI, std::string const& name, bool required,
+                       DcEventStallRules::Reason reason)
     {
         Map* const map = bot->GetMap();
         Player* owner = DcLeaderSignal::FindRunOwner(bot);
@@ -2280,9 +2281,10 @@ namespace
             ownerAI = botAI;
         }
         DcRunState const& run = DcRun::Of(ownerAI);
+        std::string const word =
+            DcRunRowRules::StuckRowWord(DcRunRowRules::Stuck::Event, DcEventStallRules::ReasonWord(reason));
         if (run.enabled)
-            EventLog::DungeonRun(owner, run.runMap ? run.runMap : map->GetId(),
-                                 DcRunRowRules::StuckWord(DcRunRowRules::Stuck::Event),
+            EventLog::DungeonRun(owner, run.runMap ? run.runMap : map->GetId(), word.c_str(),
                                  DcActionShared::RunPoint(ownerAI, map));
         if (!required)
             return;
@@ -2546,11 +2548,13 @@ bool DcObjectiveArriveAction::Execute(Event /*event*/)
     // one; otherwise fall back to the legacy freeform hook (ObjectiveHookRegistry)
     // so existing objectives are unchanged. Both reduce to one drive outcome.
     EventDriveOutcome outcome = EventDriveOutcome::Completed;
+    DcEventStallRules::Reason failReason = DcEventStallRules::Reason::None;  // a failed event's reason (WE14)
     if (ev)
     {
         auto& prog =
             context->GetValue<DungeonEventProgress&>(DcKey::EventProgress)->Get();
         outcome = DungeonEventExecutor::Drive(bot, context, *ev, prog);
+        failReason = prog.failReason;
     }
     else
     {
@@ -2591,7 +2595,7 @@ bool DcObjectiveArriveAction::Execute(Event /*event*/)
     // latched below like a skip.
     if (outcome == EventDriveOutcome::Failed || outcome == EventDriveOutcome::Dropped)
     {
-        EndStuckEvent(bot, botAI, next->name, outcome == EventDriveOutcome::Failed);
+        EndStuckEvent(bot, botAI, next->name, outcome == EventDriveOutcome::Failed, failReason);
         if (outcome == EventDriveOutcome::Failed)
             return true;
     }
@@ -2801,7 +2805,7 @@ bool DcRunEventAction::Execute(Event /*event*/)
     // like a skip (latched, or a repeatable one's next pass).
     if (outcome == EventDriveOutcome::Failed || outcome == EventDriveOutcome::Dropped)
     {
-        EndStuckEvent(bot, botAI, ev->name, outcome == EventDriveOutcome::Failed);
+        EndStuckEvent(bot, botAI, ev->name, outcome == EventDriveOutcome::Failed, prog.failReason);
         if (outcome == EventDriveOutcome::Failed)
             return true;
     }

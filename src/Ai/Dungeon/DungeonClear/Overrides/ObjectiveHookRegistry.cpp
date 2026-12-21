@@ -22,6 +22,8 @@
 #include "ServerFacade.h"
 #include "Player.h"
 #include "Spell.h"
+#include "SpellInfo.h"
+#include "SpellMgr.h"
 #include "Timer.h"
 #include "WorldPacket.h"
 #include "WorldSession.h"
@@ -126,21 +128,60 @@ namespace
     constexpr uint32 DM_GO_IRON_CLAD_DOOR = 16397;
     constexpr uint32 DM_ITEM_GUNPOWDER    = 5397;  // casts OPEN_LOCK spell 6250
 
+    // The result the item's use cast gets from the core's own check (dungeons WE14): Player::CastItemUseSpell
+    // returns nothing, so a use that did not start a cast is checked again the way the core checks it (a Spell built
+    // from the item, its targets, CheckCast(true), deleted unprepared), for the reason line. Only on a refusal.
+    int32 ItemCastCheck(Player* bot, Item* item, SpellCastTargets const& targets)
+    {
+        ItemTemplate const* proto = item->GetTemplate();
+        uint32 const spellId = proto ? proto->Spells[0].SpellId : 0;
+        SpellInfo const* spellInfo = spellId ? sSpellMgr->GetSpellInfo(spellId) : nullptr;
+        if (!spellInfo)
+            return -1;
+        if (bot->HasSpellCooldown(spellId))
+            return SPELL_FAILED_NOT_READY;
+        Spell* probe = new Spell(bot, spellInfo, TRIGGERED_NONE);
+        probe->m_CastItem = item;
+        probe->InitExplicitTargets(targets);
+        SpellCastResult const result = probe->CheckCast(true);
+        delete probe;
+        return static_cast<int32>(result);
+    }
+
     ObjectiveArriveResult FireDefiasCannon(Player* bot, AiObjectContext* /*context*/,
                                            DungeonBossInfo const& /*info*/)
     {
+        using DcEventStallRules::Reason;
+
         // Door already open (state != READY) -> the cannon has fired.
         if (GameObject* door = bot->FindNearestGameObject(DM_GO_IRON_CLAD_DOOR, 100.0f))
             if (door->GetGoState() != GO_STATE_READY)
                 return ObjectiveArriveResult::Done;
 
+        // Every Running below names its reason (dungeons WE14): the executor logs it and the stuck row carries it.
+        if (!bot->IsAlive())
+        {
+            ObjectiveHookRegistry::NoteReason(Reason::Dead);
+            return ObjectiveArriveResult::Running;
+        }
+
         // The 2s gunpowder "Opening" cast is already running — let it complete.
         if (bot->IsNonMeleeSpellCast(false))
+        {
+            Spell const* current = bot->GetCurrentSpell(CURRENT_GENERIC_SPELL);
+            if (!current)
+                current = bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL);
+            int32 const spellId = current && current->GetSpellInfo() ? current->GetSpellInfo()->Id : 0;
+            ObjectiveHookRegistry::NoteReason(Reason::Casting, spellId);
             return ObjectiveArriveResult::Running;
+        }
 
         GameObject* cannon = bot->FindNearestGameObject(DM_GO_CANNON, 40.0f);
         if (!cannon)
+        {
+            ObjectiveHookRegistry::NoteReason(Reason::NoTarget);
             return ObjectiveArriveResult::Running;  // not in range yet
+        }
 
         // Grant the gunpowder (bots never looted the chest) and use it on the
         // cannon: the item is the OPEN_LOCK key, so the spell hits and the
@@ -151,7 +192,10 @@ namespace
             bot->AddItem(DM_ITEM_GUNPOWDER, 1);
             gunpowder = bot->GetItemByEntry(DM_ITEM_GUNPOWDER);
             if (!gunpowder)
+            {
+                ObjectiveHookRegistry::NoteReason(Reason::BagsFull);
                 return ObjectiveArriveResult::Running;  // bags full this tick
+            }
             RecordGrant(bot, DcRunRowRules::Grant::Item, DM_ITEM_GUNPOWDER);
         }
 
@@ -161,6 +205,12 @@ namespace
         SpellCastTargets targets;
         targets.SetGOTarget(cannon);
         bot->CastItemUseSpell(gunpowder, targets, 0, 0);
+        // The call returns nothing: a cast in flight now is the one it started; none is a refusal, whose result the
+        // core's own check names (the detail; SPELL_CAST_OK there means the check passed and the start failed later).
+        if (bot->IsNonMeleeSpellCast(false))
+            ObjectiveHookRegistry::NoteReason(Reason::CastStarted, static_cast<int32>(cannon->GetGoState()));
+        else
+            ObjectiveHookRegistry::NoteReason(Reason::CastRefused, ItemCastCheck(bot, gunpowder, targets));
         return ObjectiveArriveResult::Running;  // door-state gate confirms it
     }
 
@@ -891,9 +941,26 @@ void ObjectiveHookRegistry::AddHook(HookTable& table, uint32 id, Hook hook)
     }
 }
 
+// The reason the running hook noted (dungeons WE14): one per thread, cleared by Run, read right after it.
+static thread_local ObjectiveHookRegistry::NotedReason tNotedReason;
+
+void ObjectiveHookRegistry::NoteReason(DcEventStallRules::Reason reason, int32 detail)
+{
+    tNotedReason.reason = reason;
+    tNotedReason.detail = detail;
+}
+
+ObjectiveHookRegistry::NotedReason ObjectiveHookRegistry::TakeReason()
+{
+    NotedReason const noted = tNotedReason;
+    tNotedReason = {};
+    return noted;
+}
+
 ObjectiveArriveResult ObjectiveHookRegistry::Run(uint32 hookId, Player* bot, AiObjectContext* context,
                                                  DungeonBossInfo const& info)
 {
+    tNotedReason = {};
     if (hookId == 0)
         return ObjectiveArriveResult::Done;
 

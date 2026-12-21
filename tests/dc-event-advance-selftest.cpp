@@ -171,6 +171,41 @@ int main()
               "escort: no retry far past any timeout");
     }
 
+    // The failure's reason (dungeons WE14): the reason the step named in the failing attempt, else how it failed; a
+    // retry's failure carries the retried attempt's reason, not the first one's.
+    {
+        using DcEventStallRules::Reason;
+        DungeonEvent ev = Event(true, 5000, 1, EventStepKind::Custom);
+        DungeonEventProgress p = Started(0);
+        p.stepReason = Reason::NoTarget;
+        Check(DungeonEventExecutor::Advance(ev, p, R::Running, 5000, 30000) == Out::Running &&
+                  p.failReason == Reason::NoTarget,
+              "a timeout with the step's reason: the reason");
+        p.stepReason = Reason::CastStarted;
+        Check(DungeonEventExecutor::Advance(ev, p, R::Running, 10000, 30000) == Out::Failed &&
+                  p.failReason == Reason::CastStarted,
+              "the retry's failure carries the retried attempt's reason");
+
+        DungeonEventProgress q = Started(0);
+        Check(DungeonEventExecutor::Advance(ev, q, R::Running, 5000, 30000) == Out::Running &&
+                  q.failReason == Reason::Timeout,
+              "a timeout with no reason of the step: timeout");
+        Check(DungeonEventExecutor::Advance(ev, q, R::Blocked, 5100, 30000) == Out::Failed &&
+                  q.failReason == Reason::Blocked,
+              "blocked with no reason of the step: blocked");
+
+        DungeonEventProgress b = Started(0);
+        b.stepStartMs = 14000;  // the step itself well inside its timeout, the event's progress clock not
+        Check(DungeonEventExecutor::Advance(ev, b, R::Running, 15001, 30000) == Out::Running &&
+                  b.failReason == Reason::NoProgress,
+              "the backstop with no reason of the step: no_progress");
+        DungeonEventProgress c = Started(0);
+        c.stepReason = Reason::Casting;
+        DungeonEventExecutor::Advance(ev, c, R::Running, 5000, 30000);
+        c.BeginEvent(2, 6000);
+        Check(c.failReason == Reason::None && c.stepReason == Reason::None, "a new event clears the reasons");
+    }
+
     std::cout << "dc-event-advance: " << passed << " passed, " << failed << " failed\n";
     return failed ? 1 : 0;
 }

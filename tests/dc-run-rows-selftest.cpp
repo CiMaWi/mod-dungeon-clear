@@ -174,6 +174,13 @@ int main()
     // The stuck row (dungeons WD18): an event step that failed after its retry.
     Check(Same(DcRunRowRules::StuckWord(DcRunRowRules::Stuck::Event), "stuck event"), "stuck event");
     Check(Same(DcRunRowRules::kFixtureFailed, "fixture failed"), "fixture failed");
+    // ... with the failing attempt's reason word (dungeons WE14): `stuck event <reason>`; no reason, the bare word.
+    Check(DcRunRowRules::StuckRowWord(DcRunRowRules::Stuck::Event, "cast_started") == "stuck event cast_started",
+          "stuck event with its reason");
+    Check(DcRunRowRules::StuckRowWord(DcRunRowRules::Stuck::Event, nullptr) == "stuck event", "stuck event, no reason");
+    Check(DcRunRowRules::StuckRowWord(DcRunRowRules::Stuck::Event, "") == "stuck event", "stuck event, empty reason");
+    Check(DcRunRowRules::StuckRowWord(DcRunRowRules::Stuck::Combat, "timeout") == "stuck combat",
+          "stuck combat names no event reason");
     // And a combat force-cleared again and again at one point (dungeons WD17).
     Check(Same(DcRunRowRules::StuckWord(DcRunRowRules::Stuck::Combat), "stuck combat"), "stuck combat");
     // How the leader's wait on a member left behind ended (dungeons WD20, world-log.md's `left behind <how>`).
