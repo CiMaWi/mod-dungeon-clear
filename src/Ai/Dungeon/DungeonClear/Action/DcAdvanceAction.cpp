@@ -33,6 +33,7 @@
 #include "Player.h"
 #include "PlayerbotAIConfig.h"
 #include "Position.h"
+#include "Util/DcWalkGoalCompat.h"
 #include "ServerFacade.h"
 #include "SharedDefines.h"
 #include "Ai/Dungeon/DungeonClear/DcApproachState.h"
@@ -2295,6 +2296,10 @@ bool DungeonClearAdvanceAction::Execute(Event /*event*/)
         BossPullbackRegistry::Find(bot->GetMapId(), next->entry) != nullptr;
     Creature* const liveBoss =
         pullback ? nullptr : DcTargeting::GetLiveBoss(bot, context, next->entry);
+    // The walk to this boss is the leader's own: the movement layer names it, so its keep-out does not hold the
+    // leader at the boss's aggro reach while the engage point lies inside it (the driver pulls)
+    if (liveBoss)
+        DcWalkGoal::Note(botAI, liveBoss->GetGUID());
     float const bossX = liveBoss ? liveBoss->GetPositionX() : next->x;
     float const bossY = liveBoss ? liveBoss->GetPositionY() : next->y;
     float const bossZ = liveBoss ? liveBoss->GetPositionZ() : next->z;
