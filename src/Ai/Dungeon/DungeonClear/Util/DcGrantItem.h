@@ -6,6 +6,7 @@
 #ifndef _PLAYERBOT_DCGRANTITEM_H
 #define _PLAYERBOT_DCGRANTITEM_H
 
+#include <algorithm>
 #include <vector>
 
 #include "Ai/Dungeon/DungeonClear/Util/DcBagRoomRules.h"
@@ -14,7 +15,9 @@
 #include "Item.h"
 #include "ItemTemplate.h"
 #include "Log.h"
+#include "ObjectMgr.h"
 #include "Player.h"
+#include "QuestDef.h"
 
 // A run's item grant (dungeons WE14): a driver step hands the bot one item the bots never earned (a key, a quest
 // item it must use), written as `grant item <entry>`. Full bags: the bot first makes room as a player would, by
@@ -23,9 +26,33 @@
 // the bot lacks the item, so the scan of the bags (on a full bag only) runs once per grant attempt.
 namespace DcGrantItem
 {
+// The items a quest in the bot's log names (to collect, its source items, the item it started with): a quest item to
+// the bot whatever its template says (a grey or white drop a quest asks for; WE12-14 review). At most 25 quests.
+inline std::vector<uint32> QuestLogItems(Player* bot)
+{
+    std::vector<uint32> needed;
+    for (uint16 i = 0; i < bot->GetQuestLogSize(); ++i)
+    {
+        uint32 const questId = bot->GetQuestSlotQuestId(i);
+        Quest const* quest = questId ? sObjectMgr->GetQuestTemplate(questId) : nullptr;
+        if (!quest)
+            continue;
+        for (uint32 entry : quest->RequiredItemId)
+            if (entry)
+                needed.push_back(entry);
+        for (uint32 entry : quest->ItemDrop)
+            if (entry)
+                needed.push_back(entry);
+        if (quest->GetSrcItemId())
+            needed.push_back(quest->GetSrcItemId());
+    }
+    return needed;
+}
+
 // Destroys the bot's cheapest clearly-junk bag item; false when none qualifies.
 inline bool MakeRoom(Player* bot, uint32 forEntry)
 {
+    std::vector<uint32> const questItems = QuestLogItems(bot);
     struct Where
     {
         uint8 bag;
@@ -47,7 +74,8 @@ inline bool MakeRoom(Player* bot, uint32 forEntry)
         b.sellPrice = proto->SellPrice;
         b.count = item->GetCount();
         b.soulbound = item->IsSoulBound();
-        b.questItem = proto->Bonding == BIND_QUEST_ITEM || proto->StartQuest != 0;
+        b.questItem = proto->Bonding == BIND_QUEST_ITEM || proto->StartQuest != 0 ||
+                      std::find(questItems.begin(), questItems.end(), item->GetEntry()) != questItems.end();
         b.equipped = item->IsEquipped();
         b.generalSlot = generalSlot;
         items.push_back(b);

@@ -44,7 +44,7 @@ struct BagItem
     uint32_t sellPrice = 0;  // per unit
     uint32_t count = 1;
     bool soulbound = false;
-    bool questItem = false;  // bound to a quest or starts one
+    bool questItem = false;  // bound to a quest, starts one, or a quest in the bot's log names it
     bool equipped = false;
     bool generalSlot = true;  // in the backpack or a plain bag, a slot the grant can take
 };
