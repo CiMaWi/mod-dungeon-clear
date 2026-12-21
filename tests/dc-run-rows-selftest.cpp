@@ -53,11 +53,10 @@ int main()
     Check(!DcRunRowRules::NeedsCause(End::Done) && !DcRunRowRules::NeedsCause(End::WipedOut) &&
               !DcRunRowRules::NeedsCause(End::None),
           "done, wiped out and none need none");
-    char const* const causes[] = {DcRunRowRules::kCauseLeftMap,      DcRunRowRules::kCauseDcOff,
-                                  DcRunRowRules::kCauseSkipped,      DcRunRowRules::kCauseTestTeardown,
-                                  DcRunRowRules::kCauseLab,          DcRunRowRules::kCauseStuckEvent,
-                                  DcRunRowRules::kCauseEventFailed,  DcRunRowRules::kCauseNoWayBack,
-                                  DcRunRowRules::kCauseUnnamed};
+    char const* const causes[] = {
+        DcRunRowRules::kCauseLeftMap,      DcRunRowRules::kCauseDcOff,     DcRunRowRules::kCauseSkipped,
+        DcRunRowRules::kCauseTestTeardown, DcRunRowRules::kCauseLab,       DcRunRowRules::kCauseStuckEvent,
+        DcRunRowRules::kCauseEventFailed,  DcRunRowRules::kCauseNoWayBack, DcRunRowRules::kCauseUnnamed};
     for (char const* cause : causes)
     {
         std::string const c = cause;

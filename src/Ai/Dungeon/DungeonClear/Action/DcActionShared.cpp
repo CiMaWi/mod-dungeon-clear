@@ -425,8 +425,7 @@ namespace DcActionShared
         return BossIndexOf(ownerAI, map, script ? script->GetCompletedEncounterMask() : 0u, roster);
     }
 
-    void DisableDungeonClear(PlayerbotAI* botAI, std::string const& reason, DcRunRowRules::End end,
-                             char const* cause)
+    void DisableDungeonClear(PlayerbotAI* botAI, std::string const& reason, DcRunRowRules::End end, char const* cause)
     {
         AiObjectContext* ctx = botAI->GetAiObjectContext();
         Player* bot = botAI->GetBot();

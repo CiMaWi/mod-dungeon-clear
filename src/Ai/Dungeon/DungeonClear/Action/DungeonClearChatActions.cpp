@@ -585,10 +585,9 @@ bool DcSkipAction::Execute(Event event)
     {
         // The last boss skipped ends the run through the one door every end takes (dungeons-2 WE1): its row, the
         // purpose's failed end, the tank unmarked.
-        DcActionShared::DisableDungeonClear(botAI,
-                                            "Skipped " + current->name +
-                                                ". No bosses left \xe2\x80\x94 dungeon clear disabled.",
-                                            DcRunRowRules::End::Abandoned, DcRunRowRules::kCauseSkipped);
+        DcActionShared::DisableDungeonClear(
+            botAI, "Skipped " + current->name + ". No bosses left \xe2\x80\x94 dungeon clear disabled.",
+            DcRunRowRules::End::Abandoned, DcRunRowRules::kCauseSkipped);
     }
 
     // Trigger instant status addon message update
