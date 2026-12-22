@@ -16,9 +16,9 @@ class dtNavMesh;
 
 // Tier-2 standalone navmesh routing harness (headless-sim plan). Loads a map's
 // Detour navmesh straight from a sliced mmaps directory (no worldserver, no DB,
-// no creatures, no live Player/Map) and runs the DC long-range A* against it via
-// LongRangePathfinder::BuildCoreFromMesh — which is explicitly worker-safe: it
-// takes a raw dtNavMesh* and floats and touches NO live game state. That is what
+// no creatures, no live Player/Map) and asks the server's route search
+// (Acore::CornerPath) on it, with the module's no-go volumes as walls: a raw
+// dtNavMesh* and floats, NO live game state. That is what
 // makes the routing half of DC testable offline: the geometry bug class
 // (ledge/under-map/island/reachability) is a pure function of navmesh + coords.
 //
@@ -36,20 +36,20 @@ namespace DcNavHarness
     // missing (slice absent) or no tile loads. The shared_ptr owns the mesh.
     std::shared_ptr<dtNavMesh> LoadMap(std::string const& mapDataDir, uint32_t mapId);
 
-    // One routing outcome — the worker-safe core of LongRangePathfinder, with the
-    // derived route metrics the scenarios assert on. Mirrors
-    // LongRangePathfinder::RawResult plus the geometry summaries.
+    // One routing outcome, with the derived route metrics the scenarios assert
+    // on. reachable: a way, whole or (corridorComplete false) to the floor nearest
+    // the target, as ChunkedPathfinder asks it.
     struct RouteResult
     {
         bool  built          = false;  // a mesh was present and the query ran
         bool  reachable      = false;
-        bool  corridorComplete = false;  // route's last poly == target poly
+        bool  corridorComplete = false;  // the way ends at the target
         bool  startFarFromPoly = false;
         uint32_t pointCount   = 0;
         float routeLength2d  = 0.0f;   // summed 2D segment length of the polyline
         float maxStepZ       = 0.0f;   // largest |dz| between consecutive points
         std::string failureReason;
-        // The raw corridor polyline, WoW-space, start point first. Carried out
+        // The way's polyline, WoW-space, start point first. Carried out
         // of the harness because AUTHORING a route needs the geometry itself,
         // not a summary of it: the suppression-rooms hints (map 469) were
         // derived by routing the leg here and decimating this polyline, and the
@@ -58,15 +58,15 @@ namespace DcNavHarness
         std::vector<G3D::Vector3> points;
     };
 
-    // Run BuildCoreFromMesh from (sx,sy,sz) to (tx,ty,tz) against `mesh` and
-    // summarize. `mapId` selects the route-cost discouragements. `mesh` must
+    // Search from (sx,sy,sz) to (tx,ty,tz) against `mesh` and
+    // summarize. `mapId` selects the no-go volumes. `mesh` must
     // outlive the call.
     RouteResult Route(dtNavMesh const* mesh, uint32_t mapId,
                       float sx, float sy, float sz,
                       float tx, float ty, float tz);
 
     // Snap a WoW-space point to the nearest navmesh poly, using the same
-    // {y,z,x} Detour coordinate order as BuildCoreFromMesh. `out` receives the
+    // {y,z,x} Detour coordinate order. `out` receives the
     // snapped WoW-space stand position. Returns false if no poly lies within
     // (hExtent, vExtent, hExtent) of the point — i.e. the coordinate is off the
     // navmesh. Used to validate/correct authored anchor + teleport coordinates

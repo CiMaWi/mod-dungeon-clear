@@ -13,7 +13,7 @@
 // yard inside a wall is a transit that walks the raid into geometry with 160
 // whelps on a 30s respawn behind it. So every hint is snapped against the REAL
 // Detour mesh here, and the corridor is routed end to end with the same
-// LongRangePathfinder core the runtime uses.
+// server search the runtime asks.
 //
 // The suite also PRINTS the routed polyline. That is deliberate: this is the
 // tool the hints were authored with (route the leg, decimate the polyline), so
@@ -101,7 +101,7 @@ namespace
     }
 
     // Longest single leg the transit is allowed to issue. The driver walks one
-    // leg per hop through LongRangePathfinder, so a long leg is legal — but a leg
+    // leg per hop through ChunkedPathfinder, so a long leg is legal — but a leg
     // longer than this is one the pack leash cannot hold a raid across.
     constexpr float MAX_LEG_2D = 30.0f;
 
@@ -366,7 +366,7 @@ TEST(BlackwingLairSuppressionRouteProbe, TheRallyRoutesAllTheWayToTheStandoff)
 }
 
 // Consecutive anchors must be close enough that the runtime can walk one leg at
-// a time. The transit issues each leg through LongRangePathfinder, so a leg is
+// a time. The transit issues each leg through ChunkedPathfinder, so a leg is
 // allowed to be long — but a leg the follower cannot resnap over is how a
 // mid-route rebuild sends the party back through the room it just crossed.
 TEST(BlackwingLairSuppressionRouteProbe, EveryLegIsWalkable)
