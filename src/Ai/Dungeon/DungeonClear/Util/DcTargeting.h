@@ -115,6 +115,11 @@ public:
     // run). Reads the bot's AI values via `botAI`.
     static Unit* FindPullTarget(PlayerbotAI* botAI, DungeonBossInfo const& next);
 
+    // The nearest creature that blocked the driver's way and is its next pull (DcWayPull), while it stands in the
+    // sticky pull's envelope, level-reachable, behind no closed door, and no pull or walk-in on it was given up.
+    // Nullptr when there is none; it costs nothing while no creature is kept.
+    static Unit* WayPullTarget(Player* bot, AiObjectContext* ctx);
+
     // Live pull-target resolve through the cached/sticky "dungeon clear pull
     // target" GUID (see DungeonClearPullTargetValue) instead of re-running the
     // corridor scan at every call site — the pull pipeline asks for it 5+ times

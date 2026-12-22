@@ -92,6 +92,13 @@
             "success": "dc-left-behind-rules: \\d+ passed, 0 failed"
         },
         {
+            "file": "dc-way-pull-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-way-pull-rules: \\d+ passed, 0 failed"
+        },
+        {
             "file": "dc-loot-clock-rules-selftest.cpp",
             "includes": [
                 "src"

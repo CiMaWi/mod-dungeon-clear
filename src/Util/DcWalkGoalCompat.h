@@ -6,6 +6,8 @@
 #ifndef _PLAYERBOT_DCWALKGOALCOMPAT_H
 #define _PLAYERBOT_DCWALKGOALCOMPAT_H
 
+#include <vector>
+
 #include "ObjectGuid.h"
 #include "PlayerbotAI.h"
 
@@ -27,6 +29,30 @@ namespace DcWalkGoal
 #else
         (void)botAI;
         (void)goal;
+#endif
+    }
+
+    // A creature beside that one, named until it is dead or gone: one that blocked the walk (DcWayPull)
+    inline void NoteBeside(PlayerbotAI* botAI, ObjectGuid unit)
+    {
+#ifdef DC_HAS_WALK_GOAL
+        Steering::NoteWalkBeside(botAI, unit);
+#else
+        (void)botAI;
+        (void)unit;
+#endif
+    }
+
+    // Whether the movement layer held the walk before creatures it found no way round (`by`): true once per hold, which
+    // then ends
+    inline bool TakeBlocked(PlayerbotAI* botAI, std::vector<ObjectGuid>& by)
+    {
+#ifdef DC_HAS_WALK_GOAL
+        return Steering::TakeBlocked(botAI, &by);
+#else
+        (void)botAI;
+        (void)by;
+        return false;
 #endif
     }
 }

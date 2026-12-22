@@ -33,6 +33,7 @@
 #include "Player.h"
 #include "PlayerbotAIConfig.h"
 #include "Position.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcWayPull.h"
 #include "Util/DcWalkGoalCompat.h"
 #include "ServerFacade.h"
 #include "SharedDefines.h"
@@ -2241,6 +2242,9 @@ bool DungeonClearAdvanceAction::Execute(Event /*event*/)
         SetPhase(context, "");
         return true;
     }
+
+    // A creature that blocked the way here is the next pull; before the next boss is read, since it may change him
+    DcWayPull::Step(botAI, context);
 
     // Breadcrumb trail + camp upkeep (seed when unset, trail it forward while
     // scouting). Body lives in DcPullPlanner::MaintainScoutCamp so every rung that
