@@ -171,7 +171,7 @@ int main()
         Check(!Decide(pause, p).latched, "no new rest in the pause after it");
         Check(Decide(Idle(), p).latched, "a new one after the pause");
     }
-    // A fight inside a rest stops its clock: 20 s of rest, six minutes of fight, and the rest goes on for 160 s more
+    // A fight inside a rest costs its clock 30 s at most: 20 s of rest, six minutes of fight, 130 s more
     {
         using DcSmartRestDecision::ClockStart;
         Party p = Full();
@@ -190,9 +190,25 @@ int main()
                 break;
             rested += step == 1000 ? step : 0;
         }
-        Check(rested == kMaxRestMs - 1000, "a fight inside a rest does not use up its 180 s");
-        Check(ClockStart(1000, 9000, 14000) == 1000 && ClockStart(1000, 9000, 14001) == 6001,
-              "ticks up to 5 s apart count as rest");
+        Check(rested == kMaxRestMs - DcSmartRestDecision::kClockGapMs - 1000,
+              "a fight inside a rest uses up 30 s of its 180");
+        Check(ClockStart(1000, 9000, 39000) == 1000 && ClockStart(1000, 9000, 39001) == 1001,
+              "ticks up to 30 s apart count as rest");
+        // The leader sleeps through its own meals (10 to 27 s each): one that never gets full still ends the rest
+        for (std::uint32_t const meal : {10000u, 27000u, 45000u})
+        {
+            now = since = seen = 1000;
+            int meals = 0;
+            for (; meals < 1000; ++meals)
+            {
+                now += meal;
+                since = ClockStart(since, seen, now);
+                seen = now;
+                if (!Decide(Resting(now - since), p).latched)
+                    break;
+            }
+            Check(meals < 18, "a leader at meals of " + std::to_string(meal) + " ms still reaches the bound");
+        }
     }
     // Nobody can eat
     {

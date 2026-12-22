@@ -77,13 +77,18 @@ namespace
         }
     }
 
+    // The pause after a timed-out rest
+    bool Rearmed(DcRunState const& run, uint32 now)
+    {
+        return run.smartRestRearmAtMs == 0 || static_cast<int32>(now - run.smartRestRearmAtMs) >= 0;
+    }
+
     Inputs BuildInputs(Player* leader, AiObjectContext* leaderCtx, DcRunState const& run, uint32 now)
     {
         Inputs in;
         in.latched = run.smartRestLatched;
         in.restElapsedMs = run.smartRestLatched ? now - run.smartRestSinceMs : 0;
-        in.rearmed = run.smartRestRearmAtMs == 0 ||
-                     static_cast<int32>(now - run.smartRestRearmAtMs) >= 0;
+        in.rearmed = Rearmed(run, now);
         in.hpTriggerPct = static_cast<float>(DcSettings::GetUInt(leader, "SmartRestHealthPct"));
         in.dpsManaTriggerPct = static_cast<float>(DcSettings::GetUInt(leader, "SmartRestDpsManaPct"));
         in.healerManaTriggerPct = static_cast<float>(DcSettings::GetUInt(leader, "SmartRestHealerManaPct"));
@@ -179,6 +184,12 @@ namespace DcSmartRest
         run.smartRestSinceMs = getMSTime();
         run.smartRestSeenMs = run.smartRestSinceMs;
         run.smartRestRearmAtMs = 0;
+    }
+
+    void BeginRestUnlessPaused(DcRunState& run)
+    {
+        if (Rearmed(run, getMSTime()))
+            BeginRest(run);
     }
 
     bool IsLatched(Player* leaderTank)

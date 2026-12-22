@@ -53,13 +53,16 @@ namespace DcSmartRestDecision
     // The timeout's clock counts rest, not the fights that interrupt it: the latch
     // is not evaluated in combat, and a rest begun before a six-minute boss fight
     // would otherwise time out at its end, with the party out of mana (dungeons-3
-    // WF2b, map 429). An evaluation after a gap longer than this moves the start
-    // on by the gap, so all rests of one latch together stay within maxRestMs.
-    constexpr std::uint32_t kClockGapMs = 5000;
+    // WF2b, map 429). But the leader's own meal is a gap too: its AI sleeps through
+    // it, up to 27 s a meal (UseItemAction::UseItem). So a gap counts as at most
+    // this long, and never as nothing: a leader that eats again and again must
+    // still reach the timeout.
+    constexpr std::uint32_t kClockGapMs = 30000;
 
     constexpr std::uint32_t ClockStart(std::uint32_t sinceMs, std::uint32_t seenMs, std::uint32_t nowMs)
     {
-        return nowMs - seenMs > kClockGapMs ? sinceMs + (nowMs - seenMs) : sinceMs;
+        std::uint32_t const gapMs = nowMs - seenMs;
+        return gapMs > kClockGapMs ? sinceMs + (gapMs - kClockGapMs) : sinceMs;
     }
 
     // Humans hold to the SAME bars as bots. They used to owe only their role

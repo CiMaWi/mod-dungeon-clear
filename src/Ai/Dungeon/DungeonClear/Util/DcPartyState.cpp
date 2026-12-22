@@ -482,8 +482,9 @@ bool DcPartyState::IsScriptedStageMustering(Player* bot, AiObjectContext* contex
     {
         // Under Smart Rest nobody eats outside a latched rest, so the muster's
         // floors would only be waited on: begin one. Its release bars lie above them.
+        // After a rest that just timed out the muster waits out its own budget only.
         if (DcSmartRest::Enabled(bot))
-            DcSmartRest::BeginRest(DcRun::Of(context));
+            DcSmartRest::BeginRestUnlessPaused(DcRun::Of(context));
         DC_PULL_INFO("[DC:{}] scripted-pull: mustering before the next stage — the party "
                      "is below {:.0f}% HP / {:.0f}% mana (up to {}s)", bot->GetName(),
                      DC_SCRIPTED_PULL_MUSTER_HP, DC_SCRIPTED_PULL_MUSTER_MP,
