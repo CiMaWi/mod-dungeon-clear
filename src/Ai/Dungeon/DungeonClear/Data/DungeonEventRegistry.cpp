@@ -208,6 +208,12 @@ EventBuilder& EventBuilder::JumpSpeedZ(float speedZ)
     return *this;
 }
 
+EventBuilder& EventBuilder::VerifyPartyJumpBelow(float maxZ)
+{
+    _ev.steps.back().partyJumpLandingMaxZ = maxZ;
+    return *this;
+}
+
 EventBuilder& EventBuilder::RawPath(std::vector<G3D::Vector3> pts, float arriveRadius)
 {
     EventStep& s = Add(EventStepKind::RawPath);
