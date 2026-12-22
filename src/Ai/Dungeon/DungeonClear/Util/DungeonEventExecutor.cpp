@@ -613,6 +613,11 @@ StepResult DungeonEventExecutor::RunStep(Player* bot, AiObjectContext* context,
     if (!bot)
         return StepResult::Blocked;
 
+    // A party-wide step is driven by the action; a verified crossing hands its failure over here.
+    if (step.partyWide &&
+        DcPartyWideChain::TakeStall(context->GetValue<DcChainState&>(DcKey::ChainState)->Get(), nowMs))
+        return StepResult::Blocked;
+
     switch (step.kind)
     {
         case EventStepKind::MoveTo:

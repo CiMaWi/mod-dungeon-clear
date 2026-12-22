@@ -42,6 +42,7 @@ struct DcChainState
     uint32 stepStartMs{0};
     uint32 lastDriveMs{0};
     bool   done{false};
+    bool   stalled{false};    // leader: a verified crossing's step failed, for the executor to judge (TakeStall)
 
     // Active-step scratch: the RawPath cursor + watchdog, the Jump launch stamp.
     uint32 cursor{0};
@@ -57,6 +58,7 @@ struct DcChainState
     {
         stepStartMs = now;
         lastDriveMs = now;
+        stalled = false;
         cursor = 0;
         watch.Reset();
         wedges = 0;
@@ -168,6 +170,17 @@ namespace DcPartyWideChain
         if (step.timeoutMs && now - st.stepStartMs >= step.timeoutMs)
             return StepOutcome::Stalled;
         return StepOutcome::Running;
+    }
+
+    // The leader's failed step of a verified crossing, once per attempt; the next attempt starts with fresh
+    // clocks. The executor retries it once and then ends the event (dungeons WD18): in a party of bots nobody
+    // answers a stall.
+    inline bool TakeStall(DcChainState& st, uint32 now)
+    {
+        if (!st.stalled)
+            return false;
+        st.BeginStep(now);
+        return true;
     }
 
     // IMPURE: drive ONE movement step (MoveTo / RawPath / Jump) of `ev` for

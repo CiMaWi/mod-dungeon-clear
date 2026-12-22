@@ -1841,6 +1841,11 @@ bool DungeonClearEngageActionBase::DriveChainStep(DungeonEvent const& ev, EventS
                 st.stepIndex = prog.stepIndex;
                 return true;
             }
+            if (ev.VerifiedPartyJump())
+            {
+                st.stalled = true;
+                return false;  // Drive -> RunStep reports it Blocked: one retry, then the event ends
+            }
             StallDungeonClear(botAI,
                               step.swim ? "Tried to swim the passage but got stuck underwater. "
                                           "Use 'dc skip' to move on."
