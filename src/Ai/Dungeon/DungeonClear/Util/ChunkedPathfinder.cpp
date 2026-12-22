@@ -78,17 +78,17 @@ bool IsWay(PathGenerator const& gen)
     return (type & PATHFIND_NORMAL) && !(type & PATHFIND_NOPATH) && gen.GetPath().size() >= 2;
 }
 
-// The perf monitor's row "dungeon route": one searched build. Rows are never freed, so the pointer is kept.
-void RecordRoute(uint64 microseconds)
+// A perf monitor row: "dungeon route" (one searched build) and "dungeon reach" (one reachability check). Rows are
+// never freed, so the pointer is kept.
+void RecordPerf(std::atomic<PerformanceData*>& row, char const* name, uint64 microseconds)
 {
     if (!PerfMonitor::IsEnabled())
         return;
 
-    static std::atomic<PerformanceData*> row{nullptr};
     PerformanceData* data = row.load(std::memory_order_acquire);
     if (!data)
     {
-        data = PerfMonitor::instance().acquire(PERF_MON_TOTAL, "dungeon route");
+        data = PerfMonitor::instance().acquire(PERF_MON_TOTAL, name);
         row.store(data, std::memory_order_release);
     }
 
@@ -157,7 +157,8 @@ ChunkedPathfinder::Result SearchRoute(Player* bot, float tx, float ty, float tz)
 
     uint64 const microseconds =
         uint64(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - began).count());
-    RecordRoute(microseconds);
+    static std::atomic<PerformanceData*> row{nullptr};
+    RecordPerf(row, "dungeon route", microseconds);
     LOG_INFO("playerbots.dungeonclear",
              "[DC:{}] route search: {:.2f} ms, {} nodes, answer={} partial={} ignoredWalls={}, {:.0f}yd on map {} "
              "from ({:.1f}, {:.1f}, {:.1f}) to ({:.1f}, {:.1f}, {:.1f})",
@@ -275,8 +276,12 @@ bool ChunkedPathfinder::IsReachable(Player* bot, float tx, float ty, float tz)
         return false;
 
     // The status of Build's first search alone: a way short of the target does not make it reachable.
+    static std::atomic<PerformanceData*> row{nullptr};
+    auto const began = std::chrono::steady_clock::now();
     PathGenerator gen(bot);
     SetRunWalls(gen, bot);
     gen.CalculatePath(tx, ty, tz, false);
+    RecordPerf(row, "dungeon reach", static_cast<uint64>(std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now() - began).count()));
     return IsWay(gen);
 }

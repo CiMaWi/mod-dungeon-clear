@@ -10,7 +10,7 @@
 // on the navmesh and still have the party swimming the whole way. The stock
 // pathfinder prices that in (DungeonClearGeometry::ApplyLiquidAreaCosts charges
 // NAV_WATER edges DungeonClear.WaterPathCost), but the anchor fast-path in
-// StridedPathfinder::Build bypasses the filter entirely — an authored route has
+// ChunkedPathfinder::Build bypasses the filter entirely — an authored route has
 // to be dry by construction. The first cut of this route was not, and the party
 // swam ~80yd diagonally across the drop chamber (tp-20260818-200553-1).
 //
@@ -44,7 +44,7 @@ namespace
     constexpr uint32_t MAP_AZJOL_NERUB = 601;
     constexpr uint32 AN_ANUBARAK = 29120;
 
-    // Anub'arak's spawn — StridedPathfinder appends this as the goal segment, so
+    // Anub'arak's spawn — ChunkedPathfinder appends this as the goal segment, so
     // it is the far end of the last authored leg.
     constexpr float ANUBARAK[3] = { 551.0f, 248.3f, 224.0f };
 

@@ -54,7 +54,7 @@ namespace
     // DcHazardRegistry's rows so the route half and the live half agree.
     //
     // COST MULTIPLIER IS 8, NOT 40, AND HAZARDS ARE DELIBERATELY NOT WIRED INTO
-    // THE StridedPathfinder HARD REJECT. Sentinels 138931 (255.5,158.9) and
+    // THE ROUTE BUILDER'S WALLS. Sentinels 138931 (255.5,158.9) and
     // 138932 (253.9,131.9) sit 27yd apart in what is the only corridor through
     // that stretch of the Containment Core: their boxes overlap and span it.
     // A cost is survivable there (the route still goes through, just last) —
@@ -98,7 +98,7 @@ namespace
     // PitOfSaronEvents notes that "the corridor A* actually prefers between
     // Krick and the ledge climbs the ramp at y ~ 76". The anchors were authored
     // to walk round it; this row is what stops everything that does NOT follow
-    // the anchors — stragglers, recovery paths, the StridedPathfinder fallback —
+    // the anchors — stragglers, recovery paths, the engine search —
     // from taking it and clipping the party through the arena wall.
     //
     // THE BOX IS SMALL BECAUSE IT ONLY HAS TO CUT ONE LINK. x 862..873,
@@ -106,8 +106,7 @@ namespace
     //   - four navmesh polys fall inside it, all of them the bridge itself;
     //   - hard-removing every one of them leaves ZERO walkable polys cut off
     //     from the arena (marooned = 0), and that still holds under the stricter
-    //     "ban a poly if ANY corner is inside" reading of the StridedPathfinder
-    //     point screen, which bans 10 polys and still maroons nothing;
+    //     "ban a poly if ANY corner is inside" reading of the route walls, which bans 10 polys and still maroons nothing;
     //   - no point of the intended route is taxed. The nearest legitimate
     //     corridor point is (860.00, 69.40, 518.47), outside on all three axes,
     //     and anchors 3..8 (846.6/84.7 through 882.6/57.5) are all clear.
@@ -194,7 +193,7 @@ namespace
 
     // ---- polygonal no-go regions ----------------------------------------
     // Same contract as kVolumes (a route cost, and a hard reject in the
-    // StridedPathfinder corridor screen), but a polygon footprint for a spot a
+    // route builder's wall), but a polygon footprint for a spot a
     // box can't hug.
     //
     // Sethekk Halls (map 556) — a room corner where the navmesh stitches a sliver
@@ -203,7 +202,7 @@ namespace
     // all on the z≈26.7 floor; the polygon they enclose is the pocket to keep
     // routes out of. The corner is fenced with the arc itself rather than a box
     // because the arc's bounding box would spill well past it into open floor,
-    // and the StridedPathfinder screen HARD-rejects (doesn't just tax) any
+    // and the route builder's walls HARD-rejects (doesn't just tax) any
     // corridor entering the region — an over-sized footprint there could wall off
     // a legitimate lane and strand the party. costMult 40 matches the other 556
     // shortcut row (a spot a real player can't be, not a survivable hazard).
@@ -225,7 +224,7 @@ namespace
     // over the void; its middle is 2-3yd inboard of the real edge. So the ±2yd
     // strip sliced a ribbon out of the room and left ≈29 sq yd of ordinary floor
     // marooned between the strip and the drop — reachable only by crossing the
-    // strip, which is a hard reject in the StridedPathfinder screen. A party that
+    // strip, which is a hard reject in the route builder's walls. A party that
     // zoned in and drifted onto it (the zone-in point is ~11yd away) could not be
     // routed out, and the tank set off round the far side of the room instead:
     // the reported "starts on the wrong side of the invisible wall" symptom.
@@ -291,7 +290,7 @@ namespace
     //     legitimate route crosses are all outside it;
     //   - hard-removing every one of those six leaves ZERO walkable polys cut off
     //     from the instance entrance (marooned = 0), so nothing is caged even
-    //     under the StridedPathfinder's hard reject;
+    //     under the route walls;
     //   - the shortcut is priced out: lower floor -> plateau goes 30yd -> 240yd,
     //     and the leg that actually matters, Pythas -> Skum, goes 414yd -> 459yd
     //     (+45yd, round the north tunnels). Entrance -> Pythas and Entrance ->

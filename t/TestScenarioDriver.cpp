@@ -153,19 +153,3 @@ TEST(DcScenarioDriver, ClearsTwoPacksWithLeeroyGovernor)
     EXPECT_NE(std::find(pullTrace.begin(), pullTrace.end(), PullVerdict::DropToLeeroy),
               pullTrace.end());
 }
-
-// A blocked route: while no navigable path exists and an async build is in
-// flight, the advance ladder must hold quietly (PlanRouteWait), never stall.
-TEST(DcScenarioDriver, AsyncRouteBuildHoldsThenResumes)
-{
-    World w;
-    w.routeReachable = false;
-
-    Observation o = MakeApproachObs(w);
-    o.asyncPending = true;
-    EXPECT_EQ(DecideApproach(o), Verdict::PlanRouteWait);
-
-    // Build completes: route reachable, window ready -> glide.
-    w.routeReachable = true;
-    EXPECT_EQ(DecideApproach(MakeApproachObs(w)), Verdict::IssueSplineWindow);
-}

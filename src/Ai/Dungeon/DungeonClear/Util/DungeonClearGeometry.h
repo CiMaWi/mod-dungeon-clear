@@ -15,8 +15,8 @@ class Player;
 class dtQueryFilterExt;
 
 // Shared geometry / line-of-sight primitives for the dungeon-clear route
-// producers and the corridor-centering pass. These were previously copy-pasted
-// byte-for-byte across StridedPathfinder, LongRangePathfinder and CorridorCenter
+// producers. These were previously copy-pasted
+// byte-for-byte across the producers
 // (with comments admitting "keep the two in sync"); this is the single source of
 // truth so a tuning change can't silently desync the producers.
 namespace DungeonClearGeometry

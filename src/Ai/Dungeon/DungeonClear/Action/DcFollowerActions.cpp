@@ -57,7 +57,6 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcDoorPolicy.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPartyState.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcPathWorker.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Data/FightInPlaceRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/ScriptedPullRegistry.h"
@@ -68,7 +67,6 @@
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearUtil.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
 #include "Ai/Dungeon/DungeonClear/Util/LongRangePathfinder.h"
-#include "Ai/Dungeon/DungeonClear/Util/StridedPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Util/SwimPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPartyWideChain.h"
 #include "Ai/Dungeon/DungeonClear/Value/DungeonClearStateValues.h"
@@ -100,7 +98,7 @@ namespace
                bot->isMoving();
     }
 
-    // Issue the follower's centered breadcrumb window (live pos .. the crumb `lag`
+    // Issue the follower's breadcrumb window (live pos .. the crumb `lag`
     // yards behind the tank) as ONE continuous escort spline — the same smooth
     // glide the tank's advance uses, replacing the per-tick single-point MoveTo
     // that made followers visibly half-step at each crumb. Returns true iff a
@@ -515,13 +513,13 @@ bool DungeonClearFollowTankAction::Execute(Event /*event*/)
         }
         // Tank pulled beyond the lag: step up to a point `lag` yards behind the
         // tank ALONG ITS BREADCRUMB TRAIL — the ground the tank actually walked,
-        // which its escort spline already corridor-centered. The earlier version
+        // which its escort spline already made. The earlier version
         // projected a geometric lag point off the tank (tx + bearing*lag) and
         // MoveTo'd it through the raw PathGenerator: no corridor centering, so
         // followers cut their own wall-hugging corners, and the projected point
         // itself (bot's own Z, straight off the tank) could land on a ledge lip —
         // the reported "hugging walls / falling off ledges in dynamic pull". Trail
-        // points are reachability-gated centered crumbs, so the move stays on the
+        // points are reachability-gated crumbs, so the move stays on the
         // safe route the tank already cleared.
         // probeReachable=false: this resolve exists to MEASURE the crumb (the
         // arrival hold below), and the two branches that then move — the glide and
@@ -555,7 +553,7 @@ bool DungeonClearFollowTankAction::Execute(Event /*event*/)
                               bot->GetName(), toTank, lag);
                 return false;
             }
-            // Smooth glide along the centered crumb trail. Leave a healthy escort
+            // Smooth glide along the crumb trail. Leave a healthy escort
             // glide in flight alone so it chains seamlessly instead of relaunching
             // (and stuttering) every tick, then ride the whole crumb window as ONE
             // continuous spline rather than the per-crumb single-point MoveTo below.
@@ -563,7 +561,7 @@ bool DungeonClearFollowTankAction::Execute(Event /*event*/)
                 return true;
             if (IssueTrailGlide(botAI, bot, lag))
             {
-                DC_PULL_DEBUG("[DC:{}] scout-lag: gliding tank's centered breadcrumbs "
+                DC_PULL_DEBUG("[DC:{}] scout-lag: gliding tank's breadcrumbs "
                               "(was {:.1f}yd behind, lag {:.1f})",
                               bot->GetName(), toTank, lag);
                 return true;
@@ -644,25 +642,15 @@ bool DungeonClearFollowTankAction::Execute(Event /*event*/)
     // (~10yd) had them strung out by the time the tank engaged.
     float const dist = std::min<float>(DC_PB_CONFIG(FollowDistance, followDistance), 6.0f);
 
-    // Centered trail-follow. Stock Follow() / MoveFollow re-paths to the follow
-    // slot through the core PathGenerator, which returns Detour's taut, wall-
-    // HUGGING line — so followers scrape walls and clip ledge edges the whole
-    // advance, the exact thing PathCenterEnable removes for the TANK. The tank's
-    // escort route is already corridor-centered, and its actual footsteps are
-    // recorded as breadcrumbs (DcAdvanceAction::RecordBreadcrumb). So once the
-    // tank has pulled ahead, walk the follower UP that centered crumb trail
-    // instead of re-deriving a parallel wall-hugging path of its own: the
-    // centering is inherited for free — the tank paid the navmesh/VMAP cost once
-    // when it built the route, and nothing here re-runs CorridorCenter. This is
-    // the same mechanism the dynamic scout-lag branch above uses, generalized to
-    // the ordinary close-follow. When the follower is already caught up near the
-    // tank we DON'T trail — we fall through to the golden-angle Follow() fan,
-    // whose spread keeps healers in LOS and the party out of one stack, and over
-    // that short a hop wall-hugging is irrelevant. Gated on the same switch as
-    // the centering itself (PathCenterEnable): with centering off the tank's
-    // crumbs are the wall-hugging line anyway, so there is nothing to inherit
-    // and the stock Follow() fan is the right fallback.
-    if (DcSettings::GetBool(ObjectGuid::Empty, "PathCenterEnable"))
+    // Trail-follow. Stock Follow() / MoveFollow re-paths to the follow slot through
+    // the core PathGenerator, so followers would each derive a parallel path of
+    // their own. The tank's actual footsteps are recorded as breadcrumbs
+    // (DcAdvanceAction::RecordBreadcrumb), so once the tank has pulled ahead, walk
+    // the follower UP that crumb trail: the same mechanism the dynamic scout-lag
+    // branch above uses, generalized to the ordinary close-follow. When the
+    // follower is already caught up near the tank we DON'T trail: we fall through
+    // to the golden-angle Follow() fan, whose spread keeps healers in LOS and the
+    // party out of one stack.
     {
         // 3D, NOT 2D — the same metric everything else in this rung uses (the
         // crumb spacing is walked 3D distance, the arrival hold below is
@@ -677,7 +665,7 @@ bool DungeonClearFollowTankAction::Execute(Event /*event*/)
         // the Follow() fan below keeps the cluster tight in healer LOS.
         float const trailEngage = dist + 2.0f;
         // Per-bot stagger so the column spreads single-file ALONG the
-        // centered trail rather than every follower targeting the one crumb
+        // trail rather than every follower targeting the one crumb
         // at `dist` behind the tank and piling onto it. Stable per GUID, same
         // spirit as the golden-angle fan below but projected onto the trail.
         uint32 const slot = static_cast<uint32>(bot->GetGUID().GetCounter()) % 4u;
@@ -710,7 +698,7 @@ bool DungeonClearFollowTankAction::Execute(Event /*event*/)
                 // no explicit Stop needed).
                 followedTank = tank->GetGUID();
                 DcFollowerLifecycle::MarkFollowing(bot->GetGUID());
-                // Smooth glide along the centered crumb trail: leave a healthy
+                // Smooth glide along the crumb trail: leave a healthy
                 // escort glide alone (re-issue discipline keyed on splineRunning,
                 // not the LastMovement wait), then ride the whole crumb window as
                 // ONE continuous spline instead of the per-crumb single-point

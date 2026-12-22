@@ -18,7 +18,7 @@ class dtNavMesh;
 
 // LongRangePathfinder computes the WHOLE smoothed route to a target in one
 // shot, bypassing the engine PathGenerator's 74-poly / 74-point caps that
-// forced StridedPathfinder to chunk long routes into ~180yd strides.
+// once forced long routes to be chunked into strides.
 //
 // It runs Detour directly against the map's navmesh using its OWN
 // dtNavMeshQuery initialised with a large search-node pool (the shared
@@ -29,18 +29,13 @@ class dtNavMesh;
 // whose polyline is the full smoothed corridor, which DungeonPathFollower
 // already walks point-by-point.
 //
-// This is the PRIMARY producer behind StridedPathfinder::Build. When it can
-// build a reachable route the caller returns it directly; when it can't
-// (no navmesh, target off-mesh, immediate static obstruction) the caller
-// falls through to the hardened bee-line / arc / spawn-graph stride tiers.
+// Its callers are the walks that need its pool: the ghost's walk back to the
+// entrance. Dungeon routes are ChunkedPathfinder's.
 //
-// SPLIT FOR ASYNC OFFLOAD (review point #1). The expensive, navmesh-only A* +
-// smoothing is BuildCoreFromMesh(): it takes a dtNavMesh* and plain floats and
-// touches NO live game state (no Player*, no Map*, no VMAP), so it is safe to
-// run on a background worker thread. The cheap, VMAP/live-state post-processing
-// (per-point Z-snap, corridor centering, line-of-sight screen, segment
-// assembly) is Finalize(): it must run on the owning map thread. Build()
-// composes the two for the synchronous path (config toggle OFF).
+// BuildCoreFromMesh() is the navmesh-only A* and smoothing (no Player*, Map* or
+// VMAP); Finalize() is the VMAP/live-state post-processing (per-point Z-snap,
+// line-of-sight screen, segment assembly) on the map's thread. Build() composes
+// the two.
 class LongRangePathfinder
 {
 public:
@@ -80,8 +75,8 @@ public:
                                        std::string const& runWing = {});
 
     // MAP-THREAD ONLY. Turns a RawResult into the final route: refines each
-    // point's Z (Player::UpdateAllowedPositionZ), centers the corridor off
-    // walls (CorridorCenter, which reads VMAP), LOS-screens the line, drops
+    // point's Z (Player::UpdateAllowedPositionZ), LOS-screens the
+    // line, drops
     // the leading start point, and assembles the single PathSegment. Same
     // Result contract as Build(). `bot` is dereferenced here, so call it from
     // within the bot's own AI tick.

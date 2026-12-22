@@ -115,25 +115,12 @@ TEST(DcApproachRegression, DirectPursuitLatchHandsOffToLongPath)
     EXPECT_NE(DecideApproach(o), V::Pursue);
 }
 
-// dc-async-pathfinding: an async long-path build in flight must read as "wait
-// quietly", NOT a genuine unreachable that stalls. The async branch is EXPECTED
-// state, not failure.
-TEST(DcApproachRegression, AsyncPendingWaitsNotStall)
-{
-    Observation o = Healthy();
-    o.pathReachable = false;
-    o.asyncPending  = true;
-    EXPECT_EQ(DecideApproach(o), V::PlanRouteWait);
-    EXPECT_NE(DecideApproach(o), V::Stall);
-}
-
 // dc-water-swim-legs: a submerged tunnel leaves no navmesh route (lakebed
 // discarded), but water lies between — take the swim leg instead of stalling.
 TEST(DcApproachRegression, UnreachableWithWaterSwims)
 {
     Observation o = Healthy();
     o.pathReachable = false;
-    o.asyncPending  = false;
     o.waterBetween  = true;
     EXPECT_EQ(DecideApproach(o), V::Swim);
 }

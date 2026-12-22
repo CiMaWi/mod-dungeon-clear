@@ -144,7 +144,7 @@ namespace DungeonClearMath
                         anchor.GetOrientation());
     }
 
-    // Should follow-tank's centered breadcrumb trail own this follower's tick?
+    // Should follow-tank's breadcrumb trail own this follower's tick?
     //
     // Two independent conditions, and the second is the one that was missing.
     //

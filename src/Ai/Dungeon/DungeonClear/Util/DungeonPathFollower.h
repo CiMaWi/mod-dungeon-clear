@@ -29,7 +29,7 @@ struct DungeonFollowerState
 };
 
 // Drives the bot along a precomputed long-path (the v3 polyline-walking
-// consumer of StridedPathfinder). Pure helper — no member state; all
+// consumer of ChunkedPathfinder). Pure helper — no member state; all
 // per-bot state lives in AiObjectContext values (DungeonFollowerState).
 //
 // The follower issues short MoveTos to consecutive polyline points so the

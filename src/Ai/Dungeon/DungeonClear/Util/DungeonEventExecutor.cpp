@@ -404,22 +404,18 @@ void DungeonEventExecutor::RelocateParty(Player* bot, AiObjectContext* context, 
     // the party was fighting is now on the far side of the break.
     DropCombatLeftBehind(bot);
     // The leader just moved a long way in zero ticks: every cached route
-    // artifact — the long-path polyline, its follower cursor, and any
-    // in-flight async build (submitted from the PRE-teleport position) —
+    // artifact — the long-path polyline and its follower cursor —
     // now describes the wrong start. Left alone, the next Advance re-enters
     // the stale polyline with a straight opening spline back toward the
     // old cursor and the tank sprints the wrong way (seen live: post-Brazen
     // drop-off, tank ran back toward the Old Hillsbrad entrance until a
     // stray mob interrupted it). Invalidate it all; EnsureLongPath rebuilds
-    // from the post-teleport position (and its start-drift guard discards
-    // any result the old position already baked).
+    // from the post-teleport position.
     {
         DcApproachState& appr =
             context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get();
         appr.longPathTargetEntry = 0;
         appr.longPathExpiresMs = 0;
-        appr.pendingPathJob = 0;   // orphaned result reaped by the mailbox sweep
-        appr.pendingPathSinceMs = 0;
         context->GetValue<ChunkedPathfinder::Result&>(DcKey::LongPath)->Reset();
         context->GetValue<DungeonFollowerState&>(DcKey::FollowerState)->Get() =
             DungeonFollowerState{};

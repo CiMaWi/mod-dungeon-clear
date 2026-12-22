@@ -341,7 +341,7 @@ namespace
     }
 
     // Eye-height bump so floor-level polyline points don't false-fail LOS on
-    // stairs/slopes. Mirrors StridedPathfinder's LOS_Z_BUMP.
+    // stairs/slopes. Eye height, as the LOS screen uses.
     constexpr float RESNAP_LOS_Z_BUMP = 1.5f;
 
     // Can the bot see `p` in a straight static-VMAP line? Used to keep Resnap
@@ -365,7 +365,7 @@ namespace
 
     // --- navmesh walkability of a straight leg ------------------------------
     //
-    // Sized like CorridorCenter's local searches: a raycast walks polys from a
+    // A small pool: a raycast walks polys from a
     // start ref, it does not run a dungeon-length A*, so the small pool is right.
     constexpr int LEG_NODE_POOL = 2048;
     float const LEG_POLY_EXTENTS[VERTEX_SIZE] = { 3.0f, 5.0f, 3.0f };
@@ -390,7 +390,7 @@ namespace
         if (!navMesh)
             return true;
 
-        // thread_local for the same reason CorridorCenter's is: map updates run
+        // thread_local: map updates run
         // across a worker pool and Detour mutates the node pool during a search.
         thread_local ManagedQuery query(nullptr, &dtFreeNavMeshQuery);
         if (!query)
@@ -579,7 +579,7 @@ bool DungeonPathFollower::SkipPassedPoint(ChunkedPathfinder::Result const& path,
 // keeps the old behaviour for free, without a single raycast.
 //
 // For an AUTHORED ANCHOR route it is not. Those are fixed world polylines
-// (StridedPathfinder emits every registered anchor from index 0 regardless of
+// (ChunkedPathfinder emits every registered anchor from index 0 regardless of
 // where the bot is), so a reset to 0 aims the follower at the route's START.
 // On map 469 that is Vaelastrasz's chamber, 40 anchors and two floors behind a
 // raid standing in the upper suppression room — and Resnap cannot repair it,

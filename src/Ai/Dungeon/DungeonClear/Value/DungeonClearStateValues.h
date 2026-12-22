@@ -280,8 +280,8 @@ public:
 
 
 // The long-path cache bookkeeping that used to live in five loose values —
-// the boss entry + world position the cache was built for, the TTL deadline,
-// and the async-job id/timestamp — now lives in DcApproachState (the "dungeon
+// the boss entry + world position the cache was built for, and the TTL deadline
+// — now lives in DcApproachState (the "dungeon
 // clear approach state" value), so it resets in lockstep with the rest of the
 // approach FSM. The cached path itself (the ChunkedPathfinder::Result) still
 // has its own value, DungeonClearLongPathValue.

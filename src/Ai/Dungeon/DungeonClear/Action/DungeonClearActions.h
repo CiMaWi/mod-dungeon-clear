@@ -341,14 +341,13 @@ private:
 
     Step DoStuckRecover(AdvanceState& st);
     Step DoPursue(AdvanceState& st);                 // Continue = hand off to the long-path
-    Step DoLongPathUnreachable(AdvanceState& st);    // PlanRouteWait / FarFromPoly / Swim / Stall
+    Step DoLongPathUnreachable(AdvanceState& st);    // FarFromPoly / Swim / Stall
     Step DoOffPathRebuild(AdvanceState& st);
     Step TryReanchorStaleCursor(AdvanceState& st);   // never terminates; only re-anchors the cursor
     Step DoHopDoneEscalation(AdvanceState& st, DungeonClearApproach::Verdict v);
     Step DoJumpLeg(AdvanceState& st);
     Step DoRideLiveGlide(AdvanceState& st);
     Step DoOffLineRejoin(AdvanceState& st);
-    bool TryChunkedRejoin(AdvanceState& st);         // long re-entry; one MoveTo can't reach
     Step DoIssueSplineWindow(AdvanceState& st);
     Step DoMoveToFallback(AdvanceState& st);         // terminal: always handles the tick
 };

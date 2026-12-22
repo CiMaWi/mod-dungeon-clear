@@ -67,7 +67,6 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcCombatPurge.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcDoorPolicy.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcPathWorker.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSectionPoints.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSocialQuarantine.h"
@@ -78,7 +77,6 @@
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
 #include "Ai/Dungeon/DungeonClear/Util/LongRangePathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Util/NavmeshSnap.h"
-#include "Ai/Dungeon/DungeonClear/Util/StridedPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Util/SwimPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Value/DungeonClearStateValues.h"
 #include "Playerbots.h"
@@ -599,25 +597,16 @@ namespace DcActionShared
 
 
     // Commit a freshly-built path into the cache and reset the follower so we
-    // don't index off the end of a shorter polyline. Shared by the sync and
-    // async install sites.
-    // `builtToward` is the position the route was actually built to reach; the
-    // retarget baseline (longPathTargetPos, measured by EnsureLongPath's `moved`
-    // drift check) must be stamped from it, NOT the current-tick target coords.
-    // They differ on the async path: the route was built toward the submit-time
-    // coords (raw.tx/ty/tz) while `target` may have drifted during the pending
-    // window (a patrolling boss). nullptr = built toward the target's live coords
-    // (all synchronous sites).
+    // don't index off the end of a shorter polyline.
     void InstallLongPath(Player* bot, AiObjectContext* ctx, DcApproachState& appr,
                          DungeonBossInfo const& target,
-                         ChunkedPathfinder::Result&& built, uint32 now, char const* how,
-                         Position const* builtToward = nullptr)
+                         ChunkedPathfinder::Result&& built, uint32 now, char const* how)
     {
         ChunkedPathfinder::Result& path =
             ctx->GetValue<ChunkedPathfinder::Result&>(DcKey::LongPath)->Get();
         path = std::move(built);
         appr.longPathTargetEntry = target.entry;
-        appr.longPathTargetPos = builtToward ? *builtToward : Position(target.x, target.y, target.z);
+        appr.longPathTargetPos = Position(target.x, target.y, target.z);
         appr.longPathExpiresMs = now + DC_LONG_PATH_TTL_MS;
 
         size_t const firstSegPts = path.segments.empty() ? 0 : path.segments.front().polyline.size();
@@ -651,101 +640,22 @@ namespace DcActionShared
     // expires. Idempotent — safe to call every Advance tick.
     //
     // The route is built here, on the map's thread, by ChunkedPathfinder::Build: one search of the server's. Its time is
-    // the perf monitor's row "dungeon route" and the log's "route search" line. The worker's half below (the drain, the
-    // submit) runs the old search and gets no job any more; it goes with DcPathWorker (pathing-instances PI6).
+    // the perf monitor's row "dungeon route" and the log's "route search" line.
     void EnsureLongPath(Player* bot, AiObjectContext* ctx, DcApproachState& appr,
                         DungeonBossInfo const& target)
     {
         uint32& cachedEntry = appr.longPathTargetEntry;
         uint32& expiresAt = appr.longPathExpiresMs;
-        uint64& pendingJob = appr.pendingPathJob;
-        uint32& pendingSince = appr.pendingPathSinceMs;
         uint32 const now = getMSTime();
 
         // Mid-teleport (NearTeleportTo ack still pending), the bot's readable
-        // position is the PRE-teleport one — any route submitted or built from it
+        // position is the PRE-teleport one — any route built from it
         // starts in the wrong place (the post-Brazen wrong-direction sprint).
         // Wait the tick or two until the ack lands and the position is real.
         if (bot->IsBeingTeleported())
             return;
 
-        // DungeonClear.AsyncPathfinding is no longer read: the worker knows the old search only.
-        bool const asyncEnabled = false;
-
-        // ---- 1. Drain a completed async build ----
-        if (pendingJob)
-        {
-            LongRangePathfinder::RawResult raw;
-            uint32 jobEntry = 0;
-            uint32 jobMap = 0;
-            if (!DcPathWorker::Instance().TryTake(pendingJob, raw, jobEntry, jobMap))
-            {
-                // No result yet. A real build is a single sub-tick Detour query,
-                // so a multi-second wait means the result was lost (swept by the
-                // reaper after an afk dc-off, since not every reset path clears
-                // the pending jobId) or the worker is wedged/dead. Abandon the
-                // job and rebuild synchronously this tick — otherwise step 1
-                // short-circuits forever and no toggle/skip can recover it.
-                if (getMSTimeDiff(pendingSince, now) < DC_ASYNC_PATH_PENDING_TIMEOUT_MS)
-                    return;  // still building — keep serving the cached path
-
-                // INFO so it's trackable: this is the only path that runs a full
-                // long-range build on the world thread in async mode, which is
-                // exactly what async exists to avoid. It should be rare (lost
-                // result / wedged worker); frequent hits mean the worker is
-                // unhealthy and want investigating.
-                LOG_INFO("playerbots.dungeonclear",
-                         "[DC:{}] ASYNC PATH SYNC-FALLBACK: job {} gave no result in {}ms — "
-                         "abandoning and rebuilding on the world thread (worker swept/stalled?)",
-                         bot->GetName(), pendingJob, getMSTimeDiff(pendingSince, now));
-                pendingJob = 0;
-                pendingSince = 0;
-                ChunkedPathfinder::Result built =
-                    ChunkedPathfinder::Build(bot, target.mapId, target.entry, target.x, target.y, target.z);
-                InstallLongPath(bot, ctx, appr, target, std::move(built), now, "sync (async timeout)");
-                return;
-            }
-
-            pendingJob = 0;
-            pendingSince = 0;
-
-            // Discard a result the world has moved past: boss changed, the bot
-            // zoned, or the bot was RELOCATED since submit (TeleportParty / event
-            // repositioning) so the route's start is no longer where the bot is —
-            // installing that one re-enters the polyline with a straight opening
-            // spline back toward the old start and the tank sprints the wrong way.
-            bool const startDrifted =
-                bot->GetExactDist(&appr.pendingPathStartPos) > DC_ASYNC_PATH_START_DRIFT_MAX;
-            bool const stale = (jobEntry != target.entry) || (jobMap != bot->GetMapId()) ||
-                               startDrifted;
-            if (!stale)
-            {
-                ChunkedPathfinder::Result built = LongRangePathfinder::Finalize(bot, raw);
-                if (!built.reachable && !built.startFarFromPoly)
-                {
-                    // LongRange couldn't reach the boss; run the lighter
-                    // anchor/bee-line/arc/spawn-graph fallback tiers on the map
-                    // thread WITHOUT redoing the heavy A* we already offloaded.
-                    built = StridedPathfinder::Build(bot, target.mapId, target.entry,
-                                                     target.x, target.y, target.z, 16, /*skipLongRange*/ true);
-                }
-                // Stamp the retarget baseline from the coords the route was BUILT
-                // toward (raw.tx/ty/tz), not target's possibly-drifted live coords,
-                // so EnsureLongPath's `moved` check measures live-boss drift against
-                // the right anchor.
-                Position const builtToward(raw.tx, raw.ty, raw.tz);
-                InstallLongPath(bot, ctx, appr, target, std::move(built), now, "async", &builtToward);
-                return;
-            }
-            LOG_DEBUG("playerbots.dungeonclear",
-                      "[DC:{}] discarded stale async path (built for boss {} map {}, now boss {} "
-                      "map {}, start drift {:.0f}yd)",
-                      bot->GetName(), jobEntry, jobMap, target.entry, bot->GetMapId(),
-                      bot->GetExactDist(&appr.pendingPathStartPos));
-            // fall through to re-evaluate need and maybe resubmit
-        }
-
-        // ---- 2. Is a (re)build due? ----
+        // Is a (re)build due?
         bool const targetChanged = cachedEntry != target.entry;
         // The live boss relocated (pool/wandering boss) or its live position
         // just streamed in far from the static anchor the current path was
@@ -761,7 +671,7 @@ namespace DcActionShared
         // live-boss drift by `moved` above, boss change by `targetChanged`, and
         // stuck recovery by the expiresAt=0 forced invalidations. So a bare TTL
         // expiry on a route the bot is actively walking only triggers a full
-        // A* + Finalize rebuild of a perfectly good path (and resets the
+        // search and rebuild of a perfectly good path (and resets the
         // follower cursor). Honour the TTL only once forward progress has
         // stalled: while the cursor has advanced past the last baseline AND the
         // bot isn't position-stuck, treat the route as fresh and re-arm the
@@ -791,7 +701,6 @@ namespace DcActionShared
             return;
         }
 
-        // ---- 3. Build inline ----
         Map* map = bot->GetMap();
         bool hasAnchorRoute = false;
         bool directRoute = false;
@@ -802,54 +711,10 @@ namespace DcActionShared
             directRoute = !DisableMgr::IsPathfindingEnabled(map);
         }
 
-        if (!asyncEnabled || hasAnchorRoute || directRoute)
-        {
-            ChunkedPathfinder::Result built =
-                ChunkedPathfinder::Build(bot, target.mapId, target.entry, target.x, target.y, target.z);
-            InstallLongPath(bot, ctx, appr, target, std::move(built), now,
-                            directRoute ? "sync (no pathfinding)" : hasAnchorRoute ? "sync (anchor route)" : "sync");
-            return;
-        }
-
-        // ---- 4. Async submit ----
-        // On a true boss change there is no valid path for the new target, so
-        // clear the cache + follower (Advance stalls briefly until the job
-        // lands). On a TTL-only refresh leave the cache walking.
-        if (targetChanged)
-        {
-            ctx->GetValue<ChunkedPathfinder::Result&>(DcKey::LongPath)->Reset();
-            cachedEntry = target.entry;   // stop re-detecting "boss changed" every tick
-            expiresAt = 0;                // mark "no usable path yet"
-            ctx->GetValue<uint32>(DcKey::CurrentHop)->Set(0u);
-            ctx->GetValue<DungeonFollowerState&>(DcKey::FollowerState)->Get() = DungeonFollowerState{};
-        }
-
-        // One in-flight job per bot; nothing to do until it returns.
-        if (pendingJob)
-            return;
-
-        // Pin the navmesh alive across the worker round-trip. If the map has no
-        // navmesh, fall back to a synchronous build so the bot never wedges.
-        std::shared_ptr<dtNavMesh> meshRef =
-            map ? map->GetMapCollisionData().GetMMapNavMeshSharedPtr() : std::shared_ptr<dtNavMesh>();
-        if (!meshRef)
-        {
-            ChunkedPathfinder::Result built =
-                ChunkedPathfinder::Build(bot, target.mapId, target.entry, target.x, target.y, target.z);
-            InstallLongPath(bot, ctx, appr, target, std::move(built), now, "sync (no navmesh)");
-            return;
-        }
-
-        pendingJob = DcPathWorker::Instance().Submit(
-            bot->GetMapId(), target.entry, bot->GetGUID(), std::move(meshRef),
-            bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
-            target.x, target.y, target.z, DcRunWing::FenceWing(bot));
-        pendingSince = now;
-        appr.pendingPathStartPos = bot->GetPosition();  // drain-time start-drift baseline
-
-        LOG_DEBUG("playerbots.dungeonclear",
-                  "[DC:{}] async path submitted job={} -> {} ({})",
-                  bot->GetName(), pendingJob, target.name, targetChanged ? "boss changed" : "TTL");
+        ChunkedPathfinder::Result built =
+            ChunkedPathfinder::Build(bot, target.mapId, target.entry, target.x, target.y, target.z);
+        InstallLongPath(bot, ctx, appr, target, std::move(built), now,
+                        directRoute ? "sync (no pathfinding)" : hasAnchorRoute ? "sync (anchor route)" : "sync");
     }
 
 

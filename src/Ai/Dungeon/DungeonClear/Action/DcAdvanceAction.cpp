@@ -55,7 +55,6 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcHandIn.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStrandedRecovery.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcPathWorker.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSocialQuarantine.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTickMemo.h"
@@ -63,7 +62,6 @@
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearUtil.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
 #include "Ai/Dungeon/DungeonClear/Util/LongRangePathfinder.h"
-#include "Ai/Dungeon/DungeonClear/Util/StridedPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Util/SwimPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Value/DungeonClearStateValues.h"
 #include "Playerbots.h"
@@ -130,44 +128,6 @@ namespace
     // noise, well below a tick's walk (~1yd at run speed).
     constexpr float DC_REJOIN_PROGRESS_EPS = 0.25f;
 
-    // Re-entry legs longer than this get the chunked builder instead of a single
-    // MoveTo. PathGenerator caps ONE call at 74 smoothed points at 4yd spacing
-    // (MAX_POINT_PATH_LENGTH / SMOOTH_PATH_STEP_SIZE, ~296yd of straight corridor
-    // and far less around bends); over the cap it returns PATHFIND_SHORT, which is
-    // not in pre-#2747 SearchForBestPath's accepted set, so modified_z stays INVALID_HEIGHT
-    // and MoveTo refuses — every tick, forever, with no diagnostic. That is not a
-    // transient refusal the rung can ride out; the leg is simply unrepresentable as
-    // one move. Set well under the theoretical cap because a winding corridor
-    // spends points far faster than 4yd of progress each: the leg that exposed this
-    // (tr-20260901-223655-10, entrance corridor back to Bjarngrim's hall) was
-    // 267yd of route but 80 points — over the 74 cap — and DC's own opening spline
-    // down it that same run logged "80 pts, 320.7yd".
-    constexpr float DC_REJOIN_CHUNKED_DISTANCE = 150.0f;
-
-    // Slack added to a long re-entry glide's own travel time before its latch
-    // expires: enough to absorb the launch tick and ordinary spline pacing, short
-    // enough that a glide which dies on the way still returns the bot to the
-    // normal ladder within a couple of seconds.
-    constexpr uint32 DC_REJOIN_GLIDE_SLACK_MS = 2000;
-
-    // Is a long re-entry glide (TryChunkedRejoin) still carrying the bot? Both
-    // halves matter: the deadline bounds a glide that dies silently, and the live
-    // ESCORT check drops the latch the moment something else takes the bot, so the
-    // off-path rebuild stands down for travel that is actually happening and for
-    // nothing else. Clears the latch as a side effect once either half fails.
-    bool RejoinGlideInFlight(DcApproachState& appr, Player* bot)
-    {
-        if (appr.rejoinGlideUntilMs == 0)
-            return false;
-        MotionMaster* const mm = bot->GetMotionMaster();
-        bool const live = getMSTime() < appr.rejoinGlideUntilMs && mm &&
-                          mm->GetCurrentMovementGeneratorType() == ESCORT_MOTION_TYPE &&
-                          bot->isMoving();
-        if (!live)
-            appr.rejoinGlideUntilMs = 0;
-        return live;
-    }
-
     // The creature store (Map::GetCreatureBySpawnIdStore) only contains
     // creatures in LOADED grids; grids stream in within ~MAX_VISIBILITY_DISTANCE
     // (250yd) of a moving player. Beyond this distance, a boss simply not being
@@ -187,8 +147,8 @@ namespace
     // tracks a wandering/patrolling boss the whole way in — the old "tank parks at
     // the static spawn anchor and idles" failure this branch was widened to 80yd
     // for no longer exists. A wide pursuit range was actively harmful: from far
-    // out the straight-line MoveTo follows a DIFFERENT route than the LOS-screened,
-    // centered corridor, so as boss-LOS flickered behind room pillars the bot
+    // out the straight-line MoveTo follows a DIFFERENT route than the LOS-screened
+    // corridor, so as boss-LOS flickered behind room pillars the bot
     // oscillated between the two routes — pursuit dragging it off the corridor,
     // the off-line rejoin yanking it back (the Scholomance "boss-approach dance" on
     // the way to Jandice Barov). Kept to a true final-approach range, the straight
@@ -1252,9 +1212,9 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::DoPursue(AdvanceState
 // ==== Tier B — path-level observation + effects (unreachable / off-path) ===
 
 // Fills the long-path reachability fields. When the route is unreachable it also
-// computes the escape inputs (async-in-flight, off-mesh wedge, and — gated on
+// computes the escape inputs (off-mesh wedge, and — gated on
 // SwimEnable — whether water lies between) so the captured verdict distinguishes
-// PlanRouteWait / FarFromPolyRecover / Swim / Stall honestly; those raycasts run
+// FarFromPolyRecover / Swim / Stall honestly; those raycasts run
 // only on the rare unreachable tick. When the route IS reachable it maintains the
 // off-path tick counter (IsOffPath side effect) and, past the tick budget, tries
 // a cheap Resnap — obs.offPath is set ONLY when that Resnap fails (a rebuild is
@@ -1272,11 +1232,10 @@ void DungeonClearAdvanceAction::FillPathObs(AdvanceState& st, DungeonClearApproa
 
     if (!path.reachable)
     {
-        obs.asyncPending = appr.pendingPathJob != 0;
         obs.startFarFromPoly = path.startFarFromPoly;
-        // Water is only consulted when async isn't pending and the off-mesh nudge
-        // isn't taken (DecideApproach's unreachable ladder). Compute it only there.
-        if (!obs.asyncPending && !(obs.allowRecoveryMoves && obs.startFarFromPoly))
+        // Water is only consulted when the off-mesh nudge isn't taken
+        // (DecideApproach's unreachable ladder). Compute it only there.
+        if (!(obs.allowRecoveryMoves && obs.startFarFromPoly))
             obs.waterBetween =
                 DcSettings::GetBool(bot, "SwimEnable") &&
                 SwimPathfinder::WaterBetween(
@@ -1284,15 +1243,6 @@ void DungeonClearAdvanceAction::FillPathObs(AdvanceState& st, DungeonClearApproa
                     G3D::Vector3(bossX, bossY, bossZ));
         return;  // off-path is meaningless while unreachable
     }
-
-    // A long re-entry glide is off the route BY CONSTRUCTION and for its whole
-    // length — that is what it is walking off. Letting the off-path rebuild judge
-    // it would cancel the cure on its third tick (DoOffPathRebuild →
-    // ResolveEscortConflict) and re-enter this rung from a standstill, forever.
-    // The latch is deadline-bounded and drops itself the moment the glide stops,
-    // so this stands the rebuild down only while real travel is in flight.
-    if (RejoinGlideInFlight(appr, bot))
-        return;
 
     if (DungeonPathFollower::IsOffPath(bot, path, follower) &&
         follower.offPathTicks >= DungeonPathFollower::OFF_PATH_TICK_LIMIT)
@@ -1307,9 +1257,7 @@ void DungeonClearAdvanceAction::FillPathObs(AdvanceState& st, DungeonClearApproa
     }
 }
 
-// Unreachable effect. Distinguishes an EXPECTED empty path (async build still in
-// flight — hold quietly) from a genuine failure, attempts an off-mesh nudge and a
-// swim, then stalls for the stalled-fallback / `dc skip`. Its internal branching
+// Unreachable effect. Attempts an off-mesh nudge and a swim, then stalls for the stalled-fallback / `dc skip`. Its internal branching
 // mirrors DecideApproach's unreachable ladder, so the effect and the captured
 // verdict agree.
 DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::DoLongPathUnreachable(AdvanceState& st)
@@ -1318,21 +1266,6 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::DoLongPathUnreachable
     float const bossX = st.bossX, bossY = st.bossY, bossZ = st.bossZ;
     DcApproachState& appr = *st.appr;
     ChunkedPathfinder::Result const& path = *st.path;
-
-    // Async pathfinding (DungeonClear.AsyncPathfinding): a build is still in
-    // flight — almost always right after a boss change, where EnsureLongPath
-    // cleared the cache and handed the heavy A* to the worker. The empty
-    // path is EXPECTED here, not a routing failure, so hold position quietly
-    // and wait (the result lands within a tick or a few) instead of crying
-    // "no navigable route" to the party. Mirrors the between-pulls rest
-    // yield: no stall reason set, so the stalled-fallback never fires; the
-    // multiplier suppresses wander while we wait.
-    if (appr.pendingPathJob != 0)
-    {
-        SetPhase(context, "planning route");
-        DcMovement::StopBot(bot, DcMovement::Stop::Soft);
-        return Step::ReturnFalse;
-    }
 
     // Bot wedged off the navmesh — try a small offset to land on a
     // walkable poly. Common cause: stuck-teleport recovery landed
@@ -1565,14 +1498,7 @@ void DungeonClearAdvanceAction::FillHopObs(AdvanceState& st, DungeonClearApproac
         // exactly the step-pause the tank was reported doing on approach.
         bool interrupt = false;
         uint32 const nowMs = getMSTime();
-        // The probe measures the ROUTE's remaining window. During a long re-entry
-        // the bot is nowhere near that route, so the window it would build is not
-        // the ground being travelled and any sphere it reports is nonsense — halt
-        // on it and the re-entry is torn down for a hazard it was never near.
-        // Ride the re-entry; hazards on it are the normal route's job once the bot
-        // is back on the line.
-        if (!RejoinGlideInFlight(appr, bot) &&
-            DcSettings::GetFloat(bot, "AdvanceWindowYards") > 0.0f &&
+        if (DcSettings::GetFloat(bot, "AdvanceWindowYards") > 0.0f &&
             DcSettings::GetBool(bot, "PullEnRouteAvoid") &&
             nowMs - appr.glideHazardProbeMs >= DC_GLIDE_HAZARD_PROBE_MS)
         {
@@ -2008,16 +1934,6 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::DoOffLineRejoin(Advan
         return Step::ReturnTrue;
     }
 
-    // The re-entry is not happening. Before giving the tick back to the recovery
-    // ladder, try the one cause this rung can fix itself: a leg too long for a
-    // single MoveTo to represent at all (DC_REJOIN_CHUNKED_DISTANCE).
-    if (st.routeDeviation >= DC_REJOIN_CHUNKED_DISTANCE && TryChunkedRejoin(st))
-    {
-        appr.rejoinRefusals = 0;  // a glide was issued: give it a fresh ladder
-        ClearStall(context);
-        return Step::ReturnTrue;
-    }
-
     // Out of ideas for this cycle. Hand the tick DOWN rather than owning it, and
     // COUNT it — the position-based detector cannot do that for us here: it only
     // ticks for a bot that `isMoving()`, and this bot is issuing nothing at all
@@ -2033,9 +1949,8 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::DoOffLineRejoin(Advan
     if (++appr.stuckCount < DC_STUCK_LIMIT)
         return Step::ReturnFalse;
 
-    // Every cycle spent and the chunked re-entry could not be issued either. Stall
-    // for real: force a fresh path build from wherever the bot actually is, and
-    // surface the `dc skip` prompt. Before this, the rung absorbed the wedge in
+    // Every cycle spent. Stall for real: force a fresh path build from wherever
+    // the bot actually is, and surface the `dc skip` prompt. Before this, the rung absorbed the wedge in
     // silence and the ONLY thing that ever ended the run was the 600s no-progress
     // watchdog, ten minutes later, with every diag counter reading clear.
     appr.stuckCount = 0;
@@ -2045,72 +1960,6 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::DoOffLineRejoin(Advan
         "Stuck off the route to " + next->name + " — I can't path back to it from here. "
         "I'll try to clear nearby mobs; use 'dc skip' if it persists.");
     return Step::ReturnFalse;
-}
-
-// Long re-entry. The corridor back to the route is longer than ONE PathGenerator
-// call can express (see DC_REJOIN_CHUNKED_DISTANCE), so the plain MoveTo above
-// cannot fail its way to success no matter how many ticks it is given — it is
-// refused on geometry, not on contention. Build the way back with the module's
-// own chunked builder, which exists for exactly this cap ("PathGenerator caps
-// each call at ~296yd ... for any longer route we have to chain calls" —
-// ChunkedPathfinder.h), and glide the first window of it.
-//
-// The points come from the chunked builder's smoothed navmesh corridor, measured
-// from where the bot ACTUALLY is, so gliding them keeps the wall-safety the plain
-// MoveTo was chosen for in the first place — this is not the straight escort
-// chord the rung above warns about. bossEntry 0 forces anchor-free chunking: we
-// want a raw path back to a route point, never a route-registry lookup.
-bool DungeonClearAdvanceAction::TryChunkedRejoin(AdvanceState& st)
-{
-    DungeonBossInfo const* next = st.next;
-    DungeonPathFollower::Hop const& hop = st.hop;
-
-    ChunkedPathfinder::Result const back = ChunkedPathfinder::Build(
-        bot, next->mapId, /*bossEntry*/ 0, hop.point.x, hop.point.y, hop.point.z);
-    if (!back.reachable || back.segments.empty())
-    {
-        LOG_INFO("playerbots.dungeonclear",
-                 "[DC:{}] long re-entry: no chunked path back to the route "
-                 "({:.1f}yd to seg {} pt {}): {}",
-                 bot->GetName(), st.routeDeviation, st.follower->segmentIdx,
-                 st.follower->pointIdx,
-                 back.failureReason.empty() ? "no navigable route" : back.failureReason);
-        return false;
-    }
-
-    // Same window cap as the route glide (AdvanceWindowYards; 0 = unbounded), so a
-    // re-entry can no more outrun the blocking-trash detector than a normal leg
-    // can. window[0] is the live position, exactly as BuildSplineWindow builds it.
-    float const windowYards = DcSettings::GetFloat(bot, "AdvanceWindowYards");
-    Movement::PointsArray pts;
-    pts.push_back(G3D::Vector3(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()));
-    float travelled = 0.0f;
-    for (PathSegment const& seg : back.segments)
-    {
-        for (G3D::Vector3 const& p : seg.polyline)
-        {
-            travelled += (p - pts.back()).magnitude();
-            pts.push_back(p);
-            if (windowYards > 0.0f && travelled >= windowYards)
-                break;
-        }
-        if (windowYards > 0.0f && travelled >= windowYards)
-            break;
-    }
-    if (pts.size() < 2 || !DcMovement::SplinePath(botAI, pts))
-        return false;
-
-    // Latch the glide so the off-path rebuild stands down for exactly as long as
-    // it is walking (see DcApproachState::rejoinGlideUntilMs).
-    float const speed = std::max(1.0f, bot->GetSpeed(MOVE_RUN));
-    st.appr->rejoinGlideUntilMs =
-        getMSTime() + static_cast<uint32>(1000.0f * travelled / speed) + DC_REJOIN_GLIDE_SLACK_MS;
-
-    LOG_INFO("playerbots.dungeonclear",
-             "[DC:{}] long re-entry: {:.1f}yd off-line is past the single-MoveTo "
-             "reach -> gliding {} chunked pts ({:.1f}yd) back to the route",
-             bot->GetName(), st.routeDeviation, pts.size(), travelled);
-    return true;
 }
 
 // Normal case: hand the whole upcoming polyline run (built in FillHopObs) to the

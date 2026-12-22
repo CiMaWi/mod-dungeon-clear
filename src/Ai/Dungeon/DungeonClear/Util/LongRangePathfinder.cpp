@@ -5,7 +5,6 @@
 
 #include "LongRangePathfinder.h"
 
-#include "Ai/Dungeon/DungeonClear/Util/CorridorCenter.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFloorRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRouteFilter.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
@@ -51,14 +50,14 @@ namespace
     constexpr float LR_SMOOTH_STEP = 4.0f;   // SMOOTH_PATH_STEP_SIZE
     constexpr float LR_SMOOTH_SLOP = 0.3f;   // SMOOTH_PATH_SLOP
 
-    // Arrive radii match StridedPathfinder so Advance/at-boss handoff is
+    // Arrive radii match ChunkedPathfinder so Advance/at-boss handoff is
     // unchanged regardless of which producer built the route.
     constexpr float ARRIVE_RADIUS     = 8.0f;
     constexpr float HOP_ARRIVE_RADIUS = 6.0f;
 
     // ---- LOS screen ------------------------------------------------------
     // The graze-bridged clean-prefix walk now lives in DungeonClearGeometry
-    // (shared with StridedPathfinder / CorridorCenter). pts[0] is the start and
+    // (shared by the route producers). pts[0] is the start and
     // the return value includes it, same contract as before.
     using DungeonClearGeometry::LosCleanPrefixCount;
 
@@ -449,13 +448,6 @@ LongRangePathfinder::Result LongRangePathfinder::Finalize(Player* bot, RawResult
     std::vector<G3D::Vector3> pts = raw.rawPts;
     for (G3D::Vector3& p : pts)
         bot->UpdateAllowedPositionZ(p.x, p.y, p.z);
-
-    // Nudge the taut, wall-hugging smoothed line toward the corridor centre so
-    // the bot stops grazing walls/ledges and clipping wall-lining props. The
-    // start and target points are pinned; every nudged point is re-validated
-    // on-mesh inside Center(). The LOS screen below then verifies the CENTRED
-    // line, so any push that would cross geometry is still truncated away.
-    CorridorCenter::Center(bot, pts, CorridorCenter::LoadParams());
 
     // LOS-screen the smoothed corridor (corner grazes bridged; a sustained
     // wall-crossing truncates to the verified prefix). cleanPts counts from

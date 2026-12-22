@@ -25,10 +25,9 @@
 // whose midpoint falls inside the box by that factor, so the search prefers the
 // legitimate way around. In the primary producer that is a COST, never a hard
 // rejection (passFilter is untouched) — if the boxed edge is genuinely the only
-// way through, the route still uses it. The StridedPathfinder fallback is the
-// exception: it builds its corridor with the stock engine PathGenerator, which is
-// blind to route costs, so there the region is a hard reject on any probe that
-// ENTERS it.
+// way through, the route still uses it. ChunkedPathfinder's search is the
+// exception: the engine's PathGenerator is blind to route costs, so the run's
+// regions are walls there, dropped again where they leave no way.
 //
 // A ROW IS NEVER A CAGE. Both consumers exempt a route that BEGINS inside a
 // region, because a party can legitimately be standing in one and a fence is only

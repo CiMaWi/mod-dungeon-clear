@@ -131,8 +131,7 @@ AC_ADD_CONFIG_FILE("${CMAKE_CURRENT_LIST_DIR}/conf/mod_dungeon_clear.conf.dist")
 #   DungeonClearDispatch.h, DungeonClearAddonHook.cpp,
 # Action/BetterLootRollAction.{h,cpp} (self-bot no-auto-roll override),
 # Data/DungeonWingRegistry.{h,cpp}, Action/StayDeadAction.{h,cpp},
-# Util/CorridorCenter.{h,cpp}, Value/DungeonClearLiveBossValue.{h,cpp},
-# Util/DcPathWorker.{h,cpp} (async pathfinding worker),
+# Value/DungeonClearLiveBossValue.{h,cpp},
 # Util/DungeonClearGeometry.{h,cpp} (shared LOS/distance primitives),
 # Settings/DcSettingsRegistry.h + Settings/DcSettings.{h,cpp}
 #   (per-run settings registry + override accessor)
@@ -251,7 +250,7 @@ AC_ADD_CONFIG_FILE("${CMAKE_CURRENT_LIST_DIR}/conf/mod_dungeon_clear.conf.dist")
 #    hand-authored no-go AABB table (DcNavPenaltyRegistry), so the long-range A*
 #    corridor avoids navmesh shortcuts a real player can't follow — e.g. the LBRS
 #    chasm wall-climb. Wired into LongRangePathfinder::BuildCoreFromMesh (now takes
-#    a mapId) and screened in the StridedPathfinder fallback too.)
+#    a mapId) and asked as walls by ChunkedPathfinder.)
 # Action/DcHakkar.cpp (Sunken Temple Avatar of Hakkar orchestration split out of
 #   DcEngageActions.cpp — fable2 T2.5)
 # REMOVED Data/EventConditionRegistry.{h,cpp}: conditional-event activation is now
@@ -288,7 +287,7 @@ AC_ADD_CONFIG_FILE("${CMAKE_CURRENT_LIST_DIR}/conf/mod_dungeon_clear.conf.dist")
 #    and the escortee fold-in on DungeonClearHealTargetValue (reposition mover).)
 # Util/DcBreadcrumb.h
 #   (RecordBreadcrumb hoisted out of DcAdvanceAction.cpp so the item-on-GO
-#    objective drive records the centered trail too — followers inherit it during
+#    objective drive records the trail too — followers inherit it during
 #    the Old Hillsbrad barrel run. Paired with a party-cohesion spread gate in
 #    DriveUseItemOnGO so the tank waits for the party between houses instead of
 #    sprinting off while the panel reports "waiting".)

@@ -783,9 +783,8 @@ inline constexpr DcSettingDef kDcSettings[] =
     // is preferred. 1.0 = no preference (water as cheap as land). MagmaPathCost is
     // set high so lava is shunned but still traversable as an absolute last
     // resort (the player nav-filter already excludes slime outright). These feed
-    // dtQueryFilter::setAreaCost in LongRangePathfinder + CorridorCenter; both run
-    // off the map thread, so they are server-only (read straight from conf, never
-    // the per-run override store). See DungeonClearGeometry::ApplyLiquidAreaCosts.
+    // dtQueryFilter::setAreaCost in LongRangePathfinder, so they are server-only
+    // (read straight from conf, never the per-run override store). See DungeonClearGeometry::ApplyLiquidAreaCosts.
     { "WaterPathCost",         DcType::Float,  3,   1,  50,  false },
     { "MagmaPathCost",         DcType::Float, 20,   1, 1000, false },
 
@@ -879,13 +878,6 @@ inline constexpr DcSettingDef kDcSettings[] =
     { "BgQueueFill.GearIlvl",        DcType::UInt,   0,  0, 100000, false },
     { "BgQueueFill.GearQuality",     DcType::UInt,   0,  0,      7, false },
     { "BgQueueFill.LogoutOnRelease", DcType::Bool,   1,  0,      1, false },
-
-    // Server-only (not overridable from the addon).
-    { "AsyncPathfinding",      DcType::Bool,   1,   0,   1,  false },
-    { "PathCenterEnable",      DcType::Bool,   1,   0,   1,  false },
-    { "PathWallClearance",     DcType::Float,  3,   0,  10,  false },
-    { "PathCenterMaxPush",     DcType::Float,  5,   0,  10,  false },
-    { "PathCenterSmoothIters", DcType::Int,    2,   0,   8,  false },
 };
 
 inline constexpr std::size_t kDcSettingCount =

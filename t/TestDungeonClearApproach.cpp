@@ -31,7 +31,6 @@ namespace
         o.pursuitFailTicks    = 0;
         o.allowRecoveryMoves  = true;
         o.pathReachable       = true;
-        o.asyncPending        = false;
         o.startFarFromPoly    = false;
         o.waterBetween        = false;
         o.offPath             = false;
@@ -131,27 +130,15 @@ TEST(DungeonClearApproachTest, PursueOutranksUnreachablePath)
     Observation o = Healthy();
     o.canPursue = true;
     o.pathReachable = false;
-    o.asyncPending = true;
     EXPECT_EQ(DecideApproach(o), V::Pursue);
 }
 
-// ---- unreachable: async-pending vs. genuine failure ---------------------
-
-TEST(DungeonClearApproachTest, UnreachableWithAsyncPendingWaits)
-{
-    Observation o = Healthy();
-    o.pathReachable = false;
-    o.asyncPending = true;
-    o.startFarFromPoly = true;  // async wait outranks the off-mesh nudge
-    o.waterBetween = true;
-    EXPECT_EQ(DecideApproach(o), V::PlanRouteWait);
-}
+// ---- unreachable: the rungs before the stall ---------------------
 
 TEST(DungeonClearApproachTest, UnreachableFarFromPolyNudgesWhenAllowed)
 {
     Observation o = Healthy();
     o.pathReachable = false;
-    o.asyncPending = false;
     o.startFarFromPoly = true;
     o.allowRecoveryMoves = true;
     o.waterBetween = true;  // far-from-poly outranks swim

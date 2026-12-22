@@ -378,7 +378,7 @@ void RegisterAzjolNerubRoute()
             { 549.37f, 317.52f, 235.45f },
             { 549.95f, 293.09f, 227.83f },
             // last anchor before the arena; the goal segment (Anub'arak's own
-            // spawn) is appended by StridedPathfinder, 20yd further south.
+            // spawn) is appended by ChunkedPathfinder, 20yd further south.
             { 550.52f, 268.66f, 224.37f },
         });
 }
