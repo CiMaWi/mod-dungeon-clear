@@ -20,6 +20,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcZoneLine.h"
+#include "Ai/Dungeon/DungeonClear/Util/LongRangePathfinder.h"
 #include "EventLog.h"
 #include "Group.h"
 #include "Log.h"
@@ -443,7 +444,9 @@ void DungeonClearFindCorpseAction::BuildRoute(AreaTrigger const* at)
     refusedSteps_ = 0;
     route_.clear();
     routeAt_ = 0;
-    ChunkedPathfinder::Result const built = ChunkedPathfinder::Build(bot, bot->GetMapId(), 0, at->x, at->y, at->z);
+    // The ghost walks outdoors, further than one search of the server's reaches (it gives up at its node limit and
+    // costs most of a second on the map's thread), so this leg stays on the long-range search.
+    ChunkedPathfinder::Result const built = LongRangePathfinder::Build(bot, at->x, at->y, at->z);
     for (PathSegment const& segment : built.segments)
     {
         if (segment.polyline.empty())
