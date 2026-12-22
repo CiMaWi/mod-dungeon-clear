@@ -107,6 +107,14 @@ public:
     // Finalize refines a route's points.
     static ReachableEnd NearestReachable(Player* bot, float tx, float ty, float tz, float radius);
 
+    // MAP-THREAD ONLY (pathing-instances PI2). The point of the navmesh under a bot, within the core's place bound
+    // (CORNER_PATH_PLACE_YARDS); false when there is none.
+    static bool FloorPlace(Player* bot, G3D::Vector3& onFloor);
+
+    // MAP-THREAD ONLY: the bot stands off the floor, so no move can start there. False on a map without a navmesh, on a
+    // transport or vehicle, in water and in a fall.
+    static bool OffFloor(Player* bot);
+
     // Synchronous convenience: BuildCoreFromMesh + Finalize in one call on the
     // current thread. Used by the synchronous code path (toggle OFF) and by
     // any caller that doesn't offload. Identical output to the pre-split Build.

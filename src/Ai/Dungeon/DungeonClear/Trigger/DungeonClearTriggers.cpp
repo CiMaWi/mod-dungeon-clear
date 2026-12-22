@@ -674,8 +674,9 @@ bool DungeonClearBlockingTrashTrigger::IsActive()
     GuidVector const& possibleTargets = AI_VALUE(GuidVector, DcKey::Stock::PossibleTargets);
     GuidVector const& candidates = farTargets.empty() ? possibleTargets : farTargets;
 
-    Unit* trash = nullptr;
-    if (DC_USE_CORRIDOR_SCAN)
+    // A creature that blocked the driver's way comes before every scan (DcWayPull)
+    Unit* trash = DcTargeting::WayPullTarget(bot, context);
+    if (!trash && DC_USE_CORRIDOR_SCAN)
     {
         // Walk the cached long-path polyline. The polyline spans the
         // entire chunked route — anchored or anchor-free — so blocking
@@ -711,7 +712,7 @@ bool DungeonClearBlockingTrashTrigger::IsActive()
                     bot, *next, DC_TRASH_CONE_RANGE, DC_TRASH_CONE_HALF_ANGLE, candidates);
         }
     }
-    else
+    else if (!trash)
         trash = DcTargeting::FindBlockingTrash(
             bot, *next, DC_TRASH_CONE_RANGE, DC_TRASH_CONE_HALF_ANGLE, candidates);
 

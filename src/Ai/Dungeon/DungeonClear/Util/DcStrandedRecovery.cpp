@@ -7,6 +7,7 @@
 
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
+#include "Ai/Dungeon/DungeonClear/DcApproachState.h"
 #include "Ai/Dungeon/DungeonClear/DcPullContext.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
@@ -22,6 +23,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcStatusPublisher.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStrandedDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
+#include "Ai/Dungeon/DungeonClear/Util/LongRangePathfinder.h"
 
 #include <cmath>
 #include <optional>
@@ -171,6 +173,49 @@ namespace
 
 namespace DcStrandedRecovery
 {
+    // Renews the driver's last place on the floor after each 4 yd (one navmesh query).
+    void NoteFloorPlace(Player* bot, DcApproachState& appr)
+    {
+        constexpr float kSpacing = 4.0f;
+        if (bot->IsBeingTeleported() ||
+            (appr.hasFloorPlace && appr.floorMapId == bot->GetMapId() &&
+             appr.floorInstanceId == bot->GetInstanceId() && bot->GetExactDist(&appr.floorPlace) < kSpacing))
+            return;
+        G3D::Vector3 onFloor;
+        if (!LongRangePathfinder::FloorPlace(bot, onFloor))
+            return;
+        appr.floorPlace.Relocate(onFloor.x, onFloor.y, onFloor.z);
+        appr.floorMapId = bot->GetMapId();
+        appr.floorInstanceId = bot->GetInstanceId();
+        appr.hasFloorPlace = true;
+    }
+
+    // A driver off the floor whom no nudge moved (pathing-instances PI2): back to his own last place on it, by the
+    // stranded grant. False: not off the floor, or no place of this instance to go to.
+    bool ReturnToFloor(Player* bot, DcApproachState& appr)
+    {
+        if (!LongRangePathfinder::OffFloor(bot))
+            return false;
+        if (!appr.hasFloorPlace || appr.floorMapId != bot->GetMapId() || appr.floorInstanceId != bot->GetInstanceId())
+        {
+            LOG_INFO("playerbots.dungeonclear",
+                     "[DC:{}] off the floor at ({:.1f},{:.1f},{:.1f}) with no place on it to go back to",
+                     bot->GetName(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+            return false;
+        }
+        float const x = appr.floorPlace.GetPositionX();
+        float const y = appr.floorPlace.GetPositionY();
+        float z = appr.floorPlace.GetPositionZ();
+        bot->UpdateAllowedPositionZ(x, y, z);
+        LOG_INFO("playerbots.dungeonclear",
+                 "[DC:{}] off the floor at ({:.1f},{:.1f},{:.1f}) and no nudge moves -> back to ({:.1f},{:.1f},{:.1f})",
+                 bot->GetName(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), x, y, z);
+        bot->GetMotionMaster()->Clear();
+        RecordGrant(bot, DcRunRowRules::Grant::TpStranded, static_cast<uint32>(bot->GetExactDist(x, y, z)));
+        bot->NearTeleportTo(x, y, z, bot->GetOrientation(), /*casting*/ false, /*vehicle*/ false, /*withPet*/ true);
+        return true;
+    }
+
     bool Enabled(Player* bot)
     {
         return DcSettings::GetBool(bot, "StrandedRecovery");
@@ -297,6 +342,22 @@ namespace DcStrandedRecovery
         float const lx = leader->GetPositionX();
         float const ly = leader->GetPositionY();
         float const lz = leader->GetPositionZ();
+        // Nobody is brought to a leader who hangs off the floor (pathing-instances PI2): they could not walk from there
+        // either. A living one goes back to his own floor instead: his wait on the members keeps the route's own way
+        // back from running. The wait starts afresh.
+        if (LongRangePathfinder::OffFloor(leader))
+        {
+            LOG_INFO("playerbots.dungeonclear",
+                     "[DC:{}] stranded-recovery: the leader is off the floor at ({:.1f},{:.1f},{:.1f}) -> no member "
+                     "moved", leader->GetName(), lx, ly, lz);
+            PlayerbotAI* const ownAI = leader->IsAlive() ? GET_PLAYERBOT_AI(leader) : nullptr;
+            if (ownAI)
+                ReturnToFloor(leader, ownAI->GetAiObjectContext()
+                                          ->GetValue<DcApproachState&>(DcKey::ApproachState)->Get());
+            run.strandedSinceMs = 0;
+            run.strandedRearm = static_cast<uint8>(DcStrandedDecision::Rearm::None);
+            return;
+        }
 
         uint32 moved = 0;
         for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())

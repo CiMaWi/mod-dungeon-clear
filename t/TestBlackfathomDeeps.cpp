@@ -507,21 +507,32 @@ TEST(DcPoolExit, InPoolOnlyOverDeepWaterInsideThePool)
 {
     DcPoolExit::Pool const& pool = DcBlackfathomDeeps::ForgottenPool();
     // tr-...-1026's final tank position, on the pool floor under Kelris.
-    EXPECT_TRUE(DcPoolExit::InPool(pool, -808.3f, -153.0f, -36.2f, -38.4f));
+    EXPECT_TRUE(DcPoolExit::InPool(pool, -808.3f, -153.0f, -36.2f, -38.4f, true));
     // tr-...-690's, bobbing at the surface under the walkway overhang.
-    EXPECT_TRUE(DcPoolExit::InPool(pool, -818.8f, -154.5f, -29.5f, -40.0f));
+    EXPECT_TRUE(DcPoolExit::InPool(pool, -818.8f, -154.5f, -29.5f, -40.0f, true));
     // Swimming mid-pool where it fell in.
-    EXPECT_TRUE(DcPoolExit::InPool(pool, -689.9f, -55.9f, -36.6f, -37.2f));
+    EXPECT_TRUE(DcPoolExit::InPool(pool, -689.9f, -55.9f, -36.6f, -37.2f, true));
 
     // The walkway's north end: ankle-deep water at the surface level.
-    EXPECT_FALSE(DcPoolExit::InPool(pool, -770.1f, -14.5f, -31.3f, -31.3f));
+    EXPECT_FALSE(DcPoolExit::InPool(pool, -770.1f, -14.5f, -31.3f, -31.3f, true));
     // Kelris's walkway: above the surface.
-    EXPECT_FALSE(DcPoolExit::InPool(pool, -818.8f, -155.6f, -25.9f, -25.9f));
+    EXPECT_FALSE(DcPoolExit::InPool(pool, -818.8f, -155.6f, -25.9f, -25.9f, true));
     // The ramp top itself (the leg's end) is out, whatever is under it.
-    EXPECT_FALSE(DcPoolExit::InPool(pool, -740.39f, -2.38f, -31.28f, -40.0f));
+    EXPECT_FALSE(DcPoolExit::InPool(pool, -740.39f, -2.38f, -31.28f, -40.0f, true));
     // Outside the box: Aku'mai's lake, and the corridor in from Lorgus.
-    EXPECT_FALSE(DcPoolExit::InPool(pool, -848.4f, -453.9f, -33.9f, -50.0f));
-    EXPECT_FALSE(DcPoolExit::InPool(pool, -709.7f, 28.4f, -29.8f, -40.0f));
+    EXPECT_FALSE(DcPoolExit::InPool(pool, -848.4f, -453.9f, -33.9f, -50.0f, true));
+    EXPECT_FALSE(DcPoolExit::InPool(pool, -709.7f, 28.4f, -29.8f, -40.0f, true));
+}
+
+TEST(DcPoolExit, ADryLeaderIsNotInThePool)
+{
+    DcPoolExit::Pool const& pool = DcBlackfathomDeeps::ForgottenPool();
+    // The dry hall on the driver's own route that shares the pool's box (pathing-instances PI2): height alone put these
+    // in the pool.
+    G3D::Vector3 const dry[] = { { -719.5f, -22.2f, -37.7f }, { -723.1f, -17.8f, -37.8f }, { -720.8f, -24.3f, -37.7f },
+        { -723.1f, -71.2f, -37.7f }, { -721.9f, -6.4f, -34.3f }, { -735.8f, -55.9f, -34.2f } };
+    for (G3D::Vector3 const& p : dry)
+        EXPECT_FALSE(DcPoolExit::InPool(pool, p.x, p.y, p.z, p.z - 0.5f, false));
 }
 
 TEST(DcPoolExit, LegFollowsTheFloorCorridorOffTheFloorThenUpTheRamp)

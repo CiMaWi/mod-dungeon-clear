@@ -4,6 +4,7 @@
  */
 
 #include "gtest/gtest.h"
+#include "DcFloorRules.h"
 #include "DungeonClearApproach.h"
 
 using DungeonClearApproach::DecideApproach;
@@ -154,6 +155,17 @@ TEST(DungeonClearApproachTest, UnreachableFarFromPolyNudgesWhenAllowed)
     o.startFarFromPoly = true;
     o.allowRecoveryMoves = true;
     o.waterBetween = true;  // far-from-poly outranks swim
+    EXPECT_EQ(DecideApproach(o), V::FarFromPolyRecover);
+}
+
+TEST(DungeonClearApproachTest, StartHighOverTheFloorIsFarFromPoly)
+{
+    // A start 9.6 yd over the floor (pathing-instances PI2) is off it, so the route is unreachable and recovers.
+    float const start[] = { 0.0f, 9.6f, 0.0f };
+    float const floor[] = { 0.0f, 0.0f, 0.0f };
+    Observation o = Healthy();
+    o.pathReachable = false;
+    o.startFarFromPoly = DcFloorRules::OffFloor(start, floor, 7.0f);
     EXPECT_EQ(DecideApproach(o), V::FarFromPolyRecover);
 }
 

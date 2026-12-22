@@ -411,9 +411,24 @@ struct DcApproachState
         assistRefusedSince = 0;
     }
 
+    // The driver's own last place on the floor (pathing-instances PI2) and the map instance it lies on; where
+    // FarFromPolyRecover sets a driver down whom no nudge can bring back. Kept over every reset.
+    Position floorPlace;
+    uint32 floorMapId = 0;
+    uint32 floorInstanceId = 0;
+    bool hasFloorPlace = false;
+
     // Full reset: every approach AND long-path-cache field. Used on dc on/off,
     // death, all-cleared, and every pull interrupt — the run-state teardown.
-    void Reset() { *this = DcApproachState{}; }
+    void Reset()
+    {
+        DcApproachState fresh;
+        fresh.floorPlace = floorPlace;
+        fresh.floorMapId = floorMapId;
+        fresh.floorInstanceId = floorInstanceId;
+        fresh.hasFloorPlace = hasFloorPlace;
+        *this = std::move(fresh);
+    }
 
     // Committed boss changed: wipe every per-approach counter/latch and the
     // position sentinel so nothing from the previous pull bleeds into the new

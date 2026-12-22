@@ -189,7 +189,9 @@ namespace
         float const floorZ = FloorUnder(bot);
         if (floorZ <= INVALID_HEIGHT)
             return false;
-        return DcPoolExit::InPool(pool, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), floorZ);
+        // The terrain's answer: Player::IsInWater is the flag a client's movement sets, never true for a bot.
+        return DcPoolExit::InPool(pool, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), floorZ,
+                                  bot->Unit::IsInWater());
     }
 
     bool ForgottenPoolExitDue(Player* bot, AiObjectContext* /*context*/)
