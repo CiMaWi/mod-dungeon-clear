@@ -811,7 +811,7 @@ StepResult DungeonEventExecutor::RunStep(Player* bot, AiObjectContext* context,
             if (step.itemId && !bot->HasItemCount(step.itemId, 1))
             {
                 if (!DcGrantItem::Grant(bot, step.itemId))
-                    return StepResult::Running;  // bags full, no junk to make room — retry
+                    return StepResult::Running;  // bags full, nothing to give up — retry
                 LOG_INFO("playerbots.dungeonclear",
                          "[DC:{}] event-step Use GO '{}': granted carried item {}",
                          bot->GetName(), go->GetName(), step.itemId);
@@ -1252,7 +1252,7 @@ StepResult DungeonEventExecutor::RunStep(Player* bot, AiObjectContext* context,
                 if (DcGrantItem::Grant(bot, step.itemId))
                     item = bot->GetItemByEntry(step.itemId);
                 if (!item)
-                    return StepResult::Running;  // bags full, no junk to make room — retry
+                    return StepResult::Running;  // bags full, nothing to give up — retry
             }
             LOG_INFO("playerbots.dungeonclear",
                      "[dungeon-clear] {} event-step UseItem {} (encounter trigger)",
@@ -1354,7 +1354,7 @@ StepResult DungeonEventExecutor::RunStep(Player* bot, AiObjectContext* context,
             if (step.itemId && !item && DcGrantItem::Grant(bot, step.itemId))
                 item = bot->GetItemByEntry(step.itemId);
             if (!item)
-                return StepResult::Running;  // bags full, no junk to make room — retry
+                return StepResult::Running;  // bags full, nothing to give up — retry
             LOG_INFO("playerbots.dungeonclear",
                      "[dungeon-clear] {} event-step UseItemOnGO: use item {} (spell {}) "
                      "on GO {} '{}' (dist {:.1f})",
@@ -1426,7 +1426,7 @@ StepResult DungeonEventExecutor::RunStep(Player* bot, AiObjectContext* context,
                 if (DcGrantItem::Grant(bot, step.itemId))
                     item = bot->GetItemByEntry(step.itemId);
                 if (!item)
-                    return StepResult::Running;  // bags full, no junk to make room — retry
+                    return StepResult::Running;  // bags full, nothing to give up — retry
             }
 
             // 4. WAIT OUT THE ITEM'S OWN COOLDOWN. 37888 carries a 10s
