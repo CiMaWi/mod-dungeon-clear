@@ -106,7 +106,8 @@ namespace
     //   - four navmesh polys fall inside it, all of them the bridge itself;
     //   - hard-removing every one of them leaves ZERO walkable polys cut off
     //     from the arena (marooned = 0), and that still holds under the stricter
-    //     "ban a poly if ANY corner is inside" reading of the route walls, which bans 10 polys and still maroons nothing;
+    //     "ban a poly if ANY corner is inside" reading of the route walls,
+    //     which bans 10 polys and still maroons nothing;
     //   - no point of the intended route is taxed. The nearest legitimate
     //     corridor point is (860.00, 69.40, 518.47), outside on all three axes,
     //     and anchors 3..8 (846.6/84.7 through 882.6/57.5) are all clear.

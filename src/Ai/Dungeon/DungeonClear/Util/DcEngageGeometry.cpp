@@ -1526,17 +1526,26 @@ DcStuckCombatRules::Reach DcEngageGeometry::ReachForFight(Player* bot, Unit* u, 
     {
         if (searchSpot && DcStuckCombatRules::StandSpotDue(*spot, key))
         {
-            // A floor point of a small region round the creature, height band included, so that one reached lies
-            // within kRouteEndReach of it in 3D; with none reachable the reachable floor point nearest it on the map
-            // (SHORT_OF_REGION), which ReachOf judges by the same 8 yd.
+            // The reachable floor nearest the creature, to a yard: a region search ends where its way enters the
+            // region, so one wide region would put the fighter at its rim, out of melee once the creature steps
+            // away. The region grows a yard at a time, in height as well, until a floor point of it is reached.
+            // With none within kRouteEndReach the answer is SHORT_OF_REGION's, the floor nearest on the map
+            // whatever its height, which ReachOf judges by the same 8 yd.
             PathRegion region;
             region.centre = G3D::Vector3(u->GetPositionX(), u->GetPositionY(), u->GetPositionZ());
-            region.greatest = region.below = region.above = DcStuckCombatRules::kRouteEndReach * 0.5f;
             PathGenerator gen(bot);
             DcRouteSearch::SetRunWalls(gen, bot);
-            gen.CalculateRegionPath(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), region);
-            bool const found = DcRouteSearch::IsWay(gen);
-            bool const complete = found && !(gen.GetPathType() & PATHFIND_SHORT_OF_REGION);
+            bool found = false;
+            bool complete = false;
+            for (float yards = 1.0f; !complete && yards <= DcStuckCombatRules::kRouteEndReach; yards += 1.0f)
+            {
+                region.greatest = region.below = region.above = yards;
+                gen.CalculateRegionPath(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), region);
+                found = DcRouteSearch::IsWay(gen);
+                if (!found)
+                    break;
+                complete = !(gen.GetPathType() & PATHFIND_SHORT_OF_REGION);
+            }
             G3D::Vector3 const last = found ? gen.GetPath().back() : G3D::Vector3::zero();
             *spot = DcStuckCombatRules::StandSpot{};
             spot->boss = key;

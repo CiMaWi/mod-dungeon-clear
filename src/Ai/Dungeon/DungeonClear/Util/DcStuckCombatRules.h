@@ -31,7 +31,7 @@
 //   member closes on the route's end, not on a spot it has no route to (the members' assist). Anything else is out
 //   of reach, as before. RouteToward says which route that is: a creature standing on a surface the party's floor
 //   does not join has no route at all from the stock pathfinder; the route to the party's stand spot toward it is
-//   then the route toward it (StandSpot: the end of the module's own corridor search, searched once per boss).
+//   then the route toward it (StandSpot: the reachable floor nearest it, searched once per boss).
 namespace DcStuckCombatRules
 {
     // How far beyond the walkable end of the route a creature may stand and still be fought from there: melee reach
@@ -64,12 +64,12 @@ namespace DcStuckCombatRules
         return direct;
     }
 
-    // The party's stand spot toward one boss (WD17-ii round 4): a floor point near the boss that the server's region search
-    // reaches from the tank (within half of kRouteEndReach round it and in height; else the reachable floor point
-    // nearest it on the map). DM east: every stock probe to the boss is NOPATH, the boss's surface does not join the
-    // party's floor, while the party's floor ends a few yd from it. Searched once per boss by the tank's at-boss engage and
-    // kept on the run's owner; the at-boss engage, its combat side, the stuck-combat hatch and the members' assist read
-    // it, none searches per tick.
+    // The party's stand spot toward one boss (WD17-ii round 4): the floor point nearest the boss, to a yard, that the
+    // server's region search reaches from the tank (else the reachable floor point nearest it on the map, whatever its
+    // height). DM east: every stock probe to the boss is NOPATH, the boss's surface does not join the party's floor,
+    // while the party's floor ends a few yd from it. Searched once per boss by the tank's at-boss engage and kept on
+    // the run's owner; the at-boss engage, its combat side, the stuck-combat hatch and the members' assist read it,
+    // none searches per tick.
     struct StandSpot
     {
         uint64_t boss = 0;    // the creature the search was for (its guid's raw value; 0 = none yet)

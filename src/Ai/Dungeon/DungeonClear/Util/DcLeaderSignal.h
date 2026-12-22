@@ -247,8 +247,7 @@ public:
     static bool IsLeaderDynamicScouting(Player* bot);
 
     // Point `lag` yards back along the LEADER tank's breadcrumb trail (the ground
-    // the tank actually walked, which the escort spline already made),
-    // for a follower to trail to during dynamic scouting. Walking the leader's
+    // the tank actually walked), for a follower to trail to during dynamic scouting. Walking the leader's
     // trail keeps followers on the route instead of bee-lining a geometric
     // lag point through the raw PathGenerator, which hugs walls and ledges. Reads
     // the LEADER's crumbs cross-bot (only the tank records them) and only returns a

@@ -1256,9 +1256,9 @@ void DungeonClearAdvanceAction::FillPathObs(AdvanceState& st, DungeonClearApproa
     }
 }
 
-// Unreachable effect. Attempts an off-mesh nudge and a swim, then stalls for the stalled-fallback / `dc skip`. Its internal branching
-// mirrors DecideApproach's unreachable ladder, so the effect and the captured
-// verdict agree.
+// Unreachable effect. Attempts an off-mesh nudge and a swim, then stalls for the
+// stalled-fallback / `dc skip`. Its internal branching mirrors DecideApproach's
+// unreachable ladder, so the effect and the captured verdict agree.
 DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::DoLongPathUnreachable(AdvanceState& st)
 {
     DungeonBossInfo const* next = st.next;
