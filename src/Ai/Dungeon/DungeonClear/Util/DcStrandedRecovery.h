@@ -7,6 +7,7 @@
 #define _PLAYERBOT_DCSTRANDEDRECOVERY_H
 
 class Player;
+struct DcApproachState;
 
 // Engine glue for the stranded-member recovery failsafe (see DcStrandedDecision.h
 // for the kernel). This is the only place the feature touches game objects: it
@@ -43,6 +44,13 @@ class Player;
 // the world — lets the clock run out.
 namespace DcStrandedRecovery
 {
+    // The driver's last place on the floor, renewed after each 4 yd (one navmesh query). Map thread only.
+    void NoteFloorPlace(Player* bot, DcApproachState& appr);
+
+    // A driver off the floor (pathing-instances PI2) goes back to his own last place on it, by the stranded grant.
+    // False: not off the floor, or no place of this instance to go to. Map thread only.
+    bool ReturnToFloor(Player* bot, DcApproachState& appr);
+
     // DungeonClear.StrandedRecovery, per-run override -> conf -> default.
     bool Enabled(Player* bot);
 

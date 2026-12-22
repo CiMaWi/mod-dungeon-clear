@@ -82,6 +82,8 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTickMemo.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWaitAtBossDecision.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcWayPull.h"
+#include "Util/DcWalkGoalCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearTuning.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearUtil.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
@@ -348,6 +350,11 @@ bool DungeonClearEngageActionBase::EngageDirect(Unit* target)
 {
     if (!target || !target->IsInWorld() || !target->IsAlive())
         return false;
+
+    // The walk-in is ours: the movement layer takes its target by name, and what blocked the way to it is fought or
+    // passed. Here and not in Advance alone: a walk-in rung outranks Advance for as long as it owns the tick
+    DcWalkGoal::Note(botAI, target->GetGUID());
+    DcWayPull::Step(botAI, context);
 
     bool const melee = botAI->IsMelee(bot);
     float const attackRange = melee
@@ -759,6 +766,7 @@ bool DungeonClearEngageTrashAction::Execute(Event /*event*/)
     // Target selection:
     //  1. If the current sticky is still inside the aggro bubble, keep it — it's
     //     close and route-stable. Otherwise take the closest in-bubble hostile.
+    //     Before any corridor pick comes the creature that blocked our way (DcWayPull).
     //  2. Nothing adjacent: fall back to the corridor/cone pick, preferring the
     //     sticky for route stability. The sticky target prevents the per-tick
     //     bounce between two roughly-equidistant corridor mobs. The one
@@ -771,6 +779,8 @@ bool DungeonClearEngageTrashAction::Execute(Event /*event*/)
         target = sticky;
     else if (nearestThreat)
         target = nearestThreat;
+    else
+        target = DcTargeting::WayPullTarget(bot, context);
 
     if (!target)
     {

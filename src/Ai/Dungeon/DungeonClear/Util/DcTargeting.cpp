@@ -66,6 +66,7 @@
 #include "Ai/Dungeon/DungeonClear/Data/RoomAggroRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTickMemo.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
+#include "Ai/Dungeon/DungeonClear/DcApproachState.h"
 #include "Ai/Dungeon/DungeonClear/DcPullContext.h"
 #include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
@@ -693,6 +694,34 @@ Unit* DcTargeting::FindEnRouteAggroPack(Player* bot, AiObjectContext* ctx,
     }
     return nullptr;
 }
+Unit* DcTargeting::WayPullTarget(Player* bot, AiObjectContext* ctx)
+{
+    if (!bot || !ctx)
+        return nullptr;
+    std::vector<DcWayPullRules::Held> const& held = DcRun::Of(ctx).wayPulls;
+    if (held.empty())
+        return nullptr;
+    ObjectGuid const aborted = ctx->GetValue<DcPullContext&>(DcKey::PullContext)->Get().abortTarget;
+    DcApproachState const& appr = ctx->GetValue<DcApproachState&>(DcKey::ApproachState)->Get();
+    Unit* best = nullptr;
+    float bestDist = kPullLookAhead + kPullStickySlack;
+    for (DcWayPullRules::Held const& h : held)
+    {
+        ObjectGuid const guid(h.guid);
+        if (!h.pull || guid == aborted || appr.engageWalkGivenUp.Has(guid, getMSTime()))
+            continue;
+        Unit* const u = ObjectAccessor::GetUnit(*bot, guid);
+        if (!u || !u->IsAlive() || !bot->IsHostileTo(u))
+            continue;
+        float const dist = bot->GetExactDist2d(u);
+        if (dist > bestDist || !DcEngageGeometry::IsLevelReachable(bot, u) ||
+            DcEngageGeometry::ClosedDoorBetween(bot, u->GetPositionX(), u->GetPositionY(), u->GetPositionZ()))
+            continue;
+        best = u;
+        bestDist = dist;
+    }
+    return best;
+}
 Unit* DcTargeting::FindPullTarget(PlayerbotAI* botAI, DungeonBossInfo const& next)
 {
     if (!botAI)
@@ -760,6 +789,11 @@ Unit* DcTargeting::FindPullTarget(PlayerbotAI* botAI, DungeonBossInfo const& nex
         // Nothing reachable this tick — fall through; the corridor scan below
         // returns null at the boss, so the gate simply keeps holding.
     }
+
+    // A creature that blocked the way is the next pull, before any scan (DcWayPull). It is no boss: the next boss and
+    // what stands with him are his own path's, and another boss in the way became the next one
+    if (Unit* const blocker = WayPullTarget(bot, context))
+        return blocker;
 
     GuidVector const& farTargets = context->GetValue<GuidVector>(DcKey::FarTargets)->Get();
     GuidVector const& possibleTargets = context->GetValue<GuidVector>(DcKey::Stock::PossibleTargets)->Get();

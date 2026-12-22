@@ -33,6 +33,7 @@
 #include "Player.h"
 #include "PlayerbotAIConfig.h"
 #include "Position.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcWayPull.h"
 #include "Util/DcWalkGoalCompat.h"
 #include "ServerFacade.h"
 #include "SharedDefines.h"
@@ -53,6 +54,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcDoorPolicy.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcHandIn.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcStrandedRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPathWorker.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSocialQuarantine.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
@@ -1347,6 +1349,14 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::DoLongPathUnreachable
             appr.longPathExpiresMs = 0;
             return Step::ReturnTrue;
         }
+        if (DcStrandedRecovery::ReturnToFloor(bot, appr))
+        {
+            SetPhase(context, "recovering");
+            ClearStall(context);
+            appr.longPathExpiresMs = 0;
+            appr.rejoinRefusals = 0;
+            return Step::ReturnTrue;
+        }
     }
 
     // No navmesh route at all. Before stalling, try a swim: the target may
@@ -2241,6 +2251,11 @@ bool DungeonClearAdvanceAction::Execute(Event /*event*/)
         SetPhase(context, "");
         return true;
     }
+
+    DcStrandedRecovery::NoteFloorPlace(bot, context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get());
+
+    // A creature that blocked the way here is the next pull; before the next boss is read, since it may change him
+    DcWayPull::Step(botAI, context);
 
     // Breadcrumb trail + camp upkeep (seed when unset, trail it forward while
     // scouting). Body lives in DcPullPlanner::MaintainScoutCamp so every rung that

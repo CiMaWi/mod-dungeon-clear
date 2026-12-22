@@ -57,10 +57,11 @@ namespace DcPoolExit
     // Is a bot at (x,y,z), with floor height `floorZ` under it, in the pool?
     // In the box, at or below the surface (two yards of slack for a bot bobbing
     // on it — tr-20261022-131010-690's tank parked at -29.5), over deep water,
-    // and not already standing at the ramp top.
-    inline bool InPool(Pool const& p, float x, float y, float z, float floorZ)
+    // in water by the terrain (pathing-instances PI2: height alone fired in a dry
+    // hall that shares the box), and not already standing at the ramp top.
+    inline bool InPool(Pool const& p, float x, float y, float z, float floorZ, bool inWater)
     {
-        if (!InBox(p, x, y))
+        if (!inWater || !InBox(p, x, y))
             return false;
         if (z > p.surfaceZ + 2.0f)
             return false;
