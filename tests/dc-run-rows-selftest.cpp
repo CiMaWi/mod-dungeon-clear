@@ -170,7 +170,7 @@ int main()
     Check(Same(DcRunRowRules::GrantWord(Grant::TpFall), "grant tp_fall"), "grant tp_fall");
     Check(Same(DcRunRowRules::GrantWord(Grant::TpWipe), "grant tp_wipe"), "grant tp_wipe");
     Check(Same(DcRunRowRules::GrantWord(Grant::TpSeat), "grant tp_seat"), "grant tp_seat");
-    // dungeons WE14: a bag item destroyed to make room for a grant (DcBagRoomRules).
+    // dungeons WE14: a bag item destroyed to make room for a grant.
     Check(Same(DcRunRowRules::GrantWord(Grant::Room), "grant room"), "grant room");
 
     // The stuck row (dungeons WD18): an event step that failed after its retry.
