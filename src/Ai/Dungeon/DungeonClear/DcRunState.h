@@ -20,6 +20,7 @@
 #include "Timer.h"
 
 #include "Ai/Dungeon/DungeonClear/Util/DcChessConductor.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcHoldTraceRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeftBehindRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcProgressWatchdog.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunProgress.h"
@@ -267,6 +268,8 @@ struct DcRunState
     // The leader's wait on a member left behind (dungeons WD20, DcLeftBehindRules): one stretch per member, kept by
     // Util/DcLeftBehind.cpp, ended by the member inside the gate, another stray, or the recovery's bound.
     DcLeftBehindRules::Stretch leftBehind;
+    // What holds the leader, for the log (dungeons WF1a, Util/DcHoldTrace.h).
+    DcHoldTraceRules::Watch holdTrace;
 
     // === a fight that never ends (dungeons WD17, DcStuckCombatRules) ==============
     // The party's force-clears at the run's point (any member's, kept on the run's owner): the bound writes one

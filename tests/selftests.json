@@ -139,6 +139,13 @@
                 "src"
             ],
             "success": "dc-walk-out-rules: \\d+ passed, 0 failed"
+        },
+        {
+            "file": "dc-hold-trace-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-hold-trace-rules: \\d+ passed, 0 failed"
         }
     ]
 }
