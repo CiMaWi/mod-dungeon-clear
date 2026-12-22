@@ -484,6 +484,19 @@ EventBuilder& EventBuilder::Wait(uint32 durationMs)
     return *this;
 }
 
+EventBuilder& EventBuilder::WaitForInstanceData(uint32 dataId, uint32 minValue, uint32 maxWaitMs)
+{
+    EventStep& s = Add(EventStepKind::Wait);
+    s.durationMs = maxWaitMs;
+    // The step finishes by its own deadline; no step timeout may turn that into
+    // a failed event. Twice the wait, since the section fixture checks a step's
+    // timeout before it runs the step.
+    s.timeoutMs = maxWaitMs * 2;
+    s.instanceDataId = static_cast<int32>(dataId);
+    s.instanceDataMin = minValue;
+    return *this;
+}
+
 EventBuilder& EventBuilder::Custom(uint32 hookId)
 {
     EventStep& s = Add(EventStepKind::Custom);

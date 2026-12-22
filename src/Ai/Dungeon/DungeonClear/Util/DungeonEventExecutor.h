@@ -216,6 +216,10 @@ public:
     static StepResult RunStep(Player* bot, AiObjectContext* context,
                               EventStep const& step, DungeonEventProgress& prog, uint32 nowMs);
 
+    // PURE: whether a Wait step is over after `elapsedMs`. `instanceData` is the
+    // live GetData() value of the step's instance-data gate, if it has one.
+    static bool WaitStepDone(EventStep const& step, uint32 elapsedMs, uint32 instanceData);
+
     // The seek requires a complete on-level route. The kill gate does not:
     // a living wave member is still alive even if its route is unusable.
     static Creature* FindKillTarget(Player* bot, EventStep const& step,
