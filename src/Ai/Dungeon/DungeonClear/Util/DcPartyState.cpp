@@ -79,9 +79,11 @@ float DcPartyState::RestMinHpPct(Player* bot)
     if (uint32 const target = DcSettings::GetUInt(bot, "RestHealthPct"))
         return static_cast<float>(target);
 
-    // 90% is our "topped up enough to pull" ceiling. Clamp it to the level bots
-    // actually eat back up to (Playerbots.AlmostFullHealth, default 85) so the
-    // gate never waits on HP a bot won't restore on its own.
+    // 90% is our "topped up enough to pull" ceiling, clamped to
+    // Playerbots.AlmostFullHealth (default 85). A bot does not eat for it: its own
+    // meal starts below LowHealth (45) and then runs to full. Between the two only
+    // regeneration and heals close the gap, which is why dungeons run on Smart
+    // Rest; this floor is left to raids and to runs with Smart Rest off.
     return std::min(90.0f, static_cast<float>(DC_PB_CONFIG(AlmostFullHealth, almostFullHealth)));
 }
 float DcPartyState::RestMinMpPct(Player* bot)
@@ -91,9 +93,9 @@ float DcPartyState::RestMinMpPct(Player* bot)
     if (uint32 const target = DcSettings::GetUInt(bot, "RestManaPct"))
         return static_cast<float>(target);
 
-    // 75% ceiling, clamped to the level bots actually drink back up to
-    // (Playerbots.HighMana, default 65). Bots stop drinking at HighMana, so a
-    // higher gate would strand the tank waiting on slow natural mana regen.
+    // 75% ceiling, clamped to Playerbots.HighMana (default 65). As above: a bot
+    // starts to drink only below MediumMana (40), and between the two the party
+    // waits on natural regeneration.
     return std::min(75.0f, static_cast<float>(DC_PB_CONFIG(HighMana, highMana)));
 }
 bool DcPartyState::IsPartyReady(Player* bot, float minHpPct, float minMpPct, float maxSpread,
@@ -394,7 +396,7 @@ bool DcPartyState::IsBetweenPullsReady(Player* bot, AiObjectContext* context, bo
         return false;
     // Post-combat rez recovery: a dead same-map member holds the tank outright.
     // Placed AHEAD of the Smart Rest branch split so it binds in BOTH branches
-    // (Smart Rest is off by default) — with the party-died bailout relaxed,
+    // (Smart Rest is on in dungeons, off in raids) — with the party-died bailout relaxed,
     // this is what keeps advance/at-boss/pull parked over a corpse while the
     // elected rezzer works. See DcRezRecovery.
     if (DcRezRecovery::IsPending(bot))
@@ -477,10 +479,16 @@ bool DcPartyState::IsScriptedStageMustering(Player* bot, AiObjectContext* contex
     // one per tick.
     bool const wasHolding = prev != 0 && now >= prev && (now - prev) < DC_SCRIPTED_PULL_MUSTER_MS;
     if (!wasHolding && hold)
+    {
+        // Under Smart Rest nobody eats outside a latched rest, so the muster's
+        // floors would only be waited on: begin one. Its release bars lie above them.
+        if (DcSmartRest::Enabled(bot))
+            DcSmartRest::BeginRest(DcRun::Of(context));
         DC_PULL_INFO("[DC:{}] scripted-pull: mustering before the next stage — the party "
                      "is below {:.0f}% HP / {:.0f}% mana (up to {}s)", bot->GetName(),
                      DC_SCRIPTED_PULL_MUSTER_HP, DC_SCRIPTED_PULL_MUSTER_MP,
                      DC_SCRIPTED_PULL_MUSTER_MS / 1000);
+    }
     else if (wasHolding && !hold)
         DC_PULL_INFO("[DC:{}] scripted-pull: muster over after {}s ({})",
                      bot->GetName(), (now - prev) / 1000,

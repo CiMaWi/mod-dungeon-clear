@@ -1947,7 +1947,7 @@ DungeonClearEngageActionBase::EventRest DungeonClearEngageActionBase::EventRestD
 
     // Post-combat rez recovery: a dead same-map member holds the drive outright.
     // Checked AHEAD of the Smart Rest branch split (and outside it) so it binds
-    // with SmartRest=0, the default — engage/Wait-at-Boss/event set-pieces can
+    // with SmartRest=0 (raids) too — engage/Wait-at-Boss/event set-pieces can
     // never fire over a corpse while a recovery is in progress.
     if (DcRezRecovery::IsPending(bot))
         return EventRest::Hold;

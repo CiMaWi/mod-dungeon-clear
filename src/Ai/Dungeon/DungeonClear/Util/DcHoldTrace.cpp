@@ -128,7 +128,8 @@ void DcHoldTrace::Note(Player* leader)
     bool const engaged = DcCombatFlag::AnyPartyEngagement(leader);
     bool const phantom = !engaged && DcCombatFlag::AnyPartyCombatFlag(leader) && !DcNoFight::RestCanBeMet(leader) &&
                          graceOver(appr.partyFlaggedNoEngageSinceMs);
-    bool const floors = !phantom && !DcSmartRest::Enabled(leader) && !DcRun::Of(ctx).musterRestOverride;
+    bool const smartRest = DcSmartRest::Enabled(leader);
+    bool const floors = !phantom && !smartRest && !DcRun::Of(ctx).musterRestOverride;
     float const minHp = floors ? DcPartyState::RestMinHpPct(leader) : 0.0f;
     float const minMp = floors ? DcPartyState::RestMinMpPct(leader) : 0.0f;
     DcPartyState::SpreadGate const spread = DcPartyState::GetSpreadGate(leader, ctx);
@@ -146,7 +147,8 @@ void DcHoldTrace::Note(Player* leader)
     in.loot = ctx->GetValue<bool>(DcKey::Stock::HasAvailableLoot)->Get() ||
               ctx->GetValue<bool>(DcKey::Stock::CanLoot)->Get() || DcPartyState::IsAnyPartyMemberLooting(leader);
     in.partyReady =
-        DcPartyState::IsPartyReady(leader, minHp, minMp, spread.maxSpread, spread.anchor, spread.maxTankGap);
+        DcPartyState::IsPartyReady(leader, minHp, minMp, spread.maxSpread, spread.anchor, spread.maxTankGap) &&
+        !(smartRest && DcSmartRest::IsLatched(leader));
     Gate const gate = DcHoldTraceRules::GateOf(in);
 
     uint64 digest = DcHoldTraceRules::Mix(DcHoldTraceRules::kDigestSeed, Held::Clear, 0);
@@ -167,6 +169,12 @@ void DcHoldTrace::Note(Player* leader)
 
     if (!DcHoldTraceRules::Step(watch, now, gate, digest))
         return;
+    std::string waits =
+        DcPartyState::DescribePartyNotReady(leader, smartRest ? 0.0f : DcPartyState::RestMinHpPct(leader),
+                                            smartRest ? 0.0f : DcPartyState::RestMinMpPct(leader), spread.maxSpread,
+                                            spread.anchor, spread.maxTankGap);
+    if (smartRest && DcSmartRest::IsLatched(leader))
+        waits += (waits.empty() ? "" : "; ") + DcSmartRest::DescribeWait(leader);
     Engine* const engine = ai->GetCurrentEngine();
     LOG_INFO("playerbots.dungeonclear",
              "[DC:{}] hold: gate {} for {:.1f}s (before: {} for {:.1f}s), at ({:.1f},{:.1f},{:.1f}), engine {} last "
@@ -177,8 +185,5 @@ void DcHoldTrace::Note(Player* leader)
              engine ? engine->GetLastTried() : "",
              appr.flaggedNoEngageSinceMs ? (now - appr.flaggedNoEngageSinceMs) / 1000.0f : 0.0f,
              appr.partyFlaggedNoEngageSinceMs ? (now - appr.partyFlaggedNoEngageSinceMs) / 1000.0f : 0.0f,
-             DcPartyState::DescribePartyNotReady(leader, DcPartyState::RestMinHpPct(leader),
-                                                 DcPartyState::RestMinMpPct(leader), spread.maxSpread, spread.anchor,
-                                                 spread.maxTankGap),
-             members);
+             waits, members);
 }

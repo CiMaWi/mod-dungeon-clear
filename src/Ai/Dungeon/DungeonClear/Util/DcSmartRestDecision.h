@@ -45,6 +45,23 @@ namespace DcSmartRestDecision
     // send bots into the next pull hurt).
     constexpr float kManaReleasePct = 90.0f;
 
+    // What a member eats and drinks up to while the latch holds
+    // (DungeonClearNeeds{Eat,Drink}Trigger). At or above both release bars, so
+    // nobody the leader waits for is ever without a reason to eat or drink.
+    constexpr std::uint32_t kMealTargetPct = 100;
+
+    // The timeout's clock counts rest, not the fights that interrupt it: the latch
+    // is not evaluated in combat, and a rest begun before a six-minute boss fight
+    // would otherwise time out at its end, with the party out of mana (dungeons-3
+    // WF2b, map 429). An evaluation after a gap longer than this moves the start
+    // on by the gap, so all rests of one latch together stay within maxRestMs.
+    constexpr std::uint32_t kClockGapMs = 5000;
+
+    constexpr std::uint32_t ClockStart(std::uint32_t sinceMs, std::uint32_t seenMs, std::uint32_t nowMs)
+    {
+        return nowMs - seenMs > kClockGapMs ? sinceMs + (nowMs - seenMs) : sinceMs;
+    }
+
     // Humans hold to the SAME bars as bots. They used to owe only their role
     // trigger plus a 5% margin, on the reasoning that a human can't be forced
     // to drink and would otherwise deadlock the latch. That made the feature
@@ -77,6 +94,13 @@ namespace DcSmartRestDecision
         float         dpsManaTriggerPct = 10.0f;  // SmartRestDpsManaPct (DPS + tanks)
         float         healerManaTriggerPct = 40.0f;  // SmartRestHealerManaPct
         std::uint32_t maxRestMs = 0;       // timeout failsafe; 0 = never time out
+
+        // Can the party eat and drink at all? False under a combat flag with no
+        // fight behind it (DcCombatFlag::IsPhantomFlag): a rest could then never
+        // be met, so none begins and a running one ends, whatever the members
+        // have. No timeout and no re-arm pause: the next tick with the flag gone
+        // decides afresh.
+        bool          canRest = true;
 
         // The next pull is a BOSS and the tank is inside its engage range. Raises
         // the latch entry from the low role triggers to each member's MANA release
@@ -116,6 +140,7 @@ namespace DcSmartRestDecision
     bool BelowRelease(Member const& m, Inputs const& in);
 
     // The verdict:
+    //   Nobody can eat (canRest false): not latched, no timeout.
     //   Not latched: latch when rearmed and ANY member is BelowTrigger.
     //   Latched:     time out when maxRestMs > 0 and restElapsedMs >= maxRestMs;
     //                otherwise release only when NO member is BelowRelease.

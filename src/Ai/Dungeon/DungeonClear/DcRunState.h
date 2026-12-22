@@ -187,9 +187,11 @@ struct DcRunState
     // followers read it through the party tank (DcSmartRest::IsLatched). Combat does
     // NOT clear it — a patrol interrupting the rest goes inert (out-of-combat
     // triggers), then the still-set latch resumes the rest afterwards. The timeout
-    // clock deliberately spans such interruptions.
+    // clock stands still meanwhile (DcSmartRestDecision::ClockStart): only the time
+    // the party could rest counts.
     bool   smartRestLatched   = false;  // party is in a full-rest cycle
     uint32 smartRestSinceMs   = 0;      // getMSTime() when latched (timeout clock)
+    uint32 smartRestSeenMs    = 0;      // the latch's last evaluation (a gap is an interruption)
     uint32 smartRestRearmAtMs = 0;      // after a timeout release: no re-latch before this
 
     // === post-combat rez recovery (leader-owned, written cross-bot) ===============

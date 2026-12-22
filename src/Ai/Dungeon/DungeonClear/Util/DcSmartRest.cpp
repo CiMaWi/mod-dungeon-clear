@@ -10,6 +10,7 @@
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcCombatFlag.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTickMemo.h"
 
@@ -128,10 +129,17 @@ namespace DcSmartRest
         DcRunState& run = DcRun::Of(leaderCtx);
         uint32 const now = getMSTime();
 
+        if (run.smartRestLatched)
+            run.smartRestSinceMs = DcSmartRestDecision::ClockStart(run.smartRestSinceMs, run.smartRestSeenMs, now);
+        run.smartRestSeenMs = now;
+
         std::vector<Member> members;
         BuildSnapshot(leader, members);
 
-        Inputs const in = BuildInputs(leader, leaderCtx, run, now);
+        Inputs in = BuildInputs(leader, leaderCtx, run, now);
+        // Here and not in BuildInputs: the call moves the flag's grace clock, and
+        // DescribeWait only reads.
+        in.canRest = !DcCombatFlag::IsPhantomFlag(leader, leaderCtx);
         DcSmartRestDecision::Result const verdict =
             DcSmartRestDecision::Decide(in, members);
 
@@ -163,6 +171,14 @@ namespace DcSmartRest
         }
         run.smartRestLatched = verdict.latched;
         return run.smartRestLatched;
+    }
+
+    void BeginRest(DcRunState& run)
+    {
+        run.smartRestLatched = true;
+        run.smartRestSinceMs = getMSTime();
+        run.smartRestSeenMs = run.smartRestSinceMs;
+        run.smartRestRearmAtMs = 0;
     }
 
     bool IsLatched(Player* leaderTank)

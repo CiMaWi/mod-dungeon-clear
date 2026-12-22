@@ -16,10 +16,10 @@ class DcPartyState
 {
 public:
     // The HP/mana percentages the between-pulls rest gate (IsPartyReady) holds
-    // for. These default to mod-playerbots' own drink/eat stop thresholds
-    // (Playerbots.AlmostFullHealth / Playerbots.HighMana): a stock bot only eats
-    // back up to AlmostFullHealth and drinks back up to HighMana, then stops, so
-    // we clamp the gate to those targets to keep it reachable by resting alone.
+    // for while Smart Rest is off (raids, or the setting). They are clamped to
+    // Playerbots.AlmostFullHealth / Playerbots.HighMana (85 / 65). A bot's own meal
+    // starts only below LowHealth / MediumMana (45 / 40) and then runs to full, so
+    // a member between the two is waited for without eating (see DcSmartRest).
     //
     // When the run sets DungeonClear.RestHealthPct / RestManaPct (> 0) the group
     // overrides those targets for this run: the gate uses the override directly

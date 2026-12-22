@@ -120,6 +120,13 @@
             "success": "dc-loot-clock-rules: \\d+ passed, 0 failed"
         },
         {
+            "file": "dc-smart-rest-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-smart-rest: \\d+ passed, 0 failed"
+        },
+        {
             "file": "dc-stranded-rules-selftest.cpp",
             "includes": [
                 "src"

@@ -17,6 +17,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcSmartRest.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcZoneLine.h"
@@ -699,6 +700,8 @@ bool DungeonClearWipeRecoveryAction::Execute(Event /*event*/)
             run.wipeHold = DcWipeHold{};
             run.OnResume();
             DcRezRecovery::ResetRunCursors(botAI);
+            if (DcSmartRest::Enabled(bot))
+                DcSmartRest::BeginRest(run);
             EventLog::DungeonRun(bot, runMap, DcWipeRules::RetryWord(), point);
             return true;
         case DcWalkOutRules::AfterHold::End:

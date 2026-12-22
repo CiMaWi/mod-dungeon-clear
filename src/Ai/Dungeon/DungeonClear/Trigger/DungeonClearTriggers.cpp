@@ -53,6 +53,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcStrandedRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStuckCombatRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSmartRest.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcSmartRestDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearMath.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTickMemo.h"
 #include "Ai/Dungeon/DungeonClear/Action/BetterLootRollAction.h"
@@ -1269,7 +1270,7 @@ namespace
         // the trigger goes inert (target 0; between-rests suppression is the
         // multiplier's job, so nothing fires against a 0-multiplier).
         if (DcSettings::GetBool(bot, "SmartRest"))
-            return DcSmartRest::IsLatched(tank) ? 100 : 0;
+            return DcSmartRest::IsLatched(tank) ? DcSmartRestDecision::kMealTargetPct : 0;
 
         uint32 const configured = DcSettings::GetUInt(bot, key);
 
