@@ -64,10 +64,10 @@ namespace DcStuckCombatRules
         return direct;
     }
 
-    // The party's stand spot toward one boss (WD17-ii round 4): the walkable point nearest the boss that the module's
-    // own corridor search reaches from the tank (Detour's partial corridor and the polygons linked to its end within
-    // kRouteEndReach). DM east: every stock probe to the boss is NOPATH, the boss's surface does not join the party's
-    // floor, while the corridor's end lies 3 to 7 yd from it. Searched once per boss by the tank's at-boss engage and
+    // The party's stand spot toward one boss (WD17-ii round 4): a floor point near the boss that the server's region search
+    // reaches from the tank (within half of kRouteEndReach round it and in height; else the reachable floor point
+    // nearest it on the map). DM east: every stock probe to the boss is NOPATH, the boss's surface does not join the
+    // party's floor, while the party's floor ends a few yd from it. Searched once per boss by the tank's at-boss engage and
     // kept on the run's owner; the at-boss engage, its combat side, the stuck-combat hatch and the members' assist read
     // it, none searches per tick.
     struct StandSpot

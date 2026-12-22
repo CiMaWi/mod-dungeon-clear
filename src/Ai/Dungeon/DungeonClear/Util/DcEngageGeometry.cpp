@@ -69,7 +69,6 @@
 #include "Ai/Dungeon/DungeonClear/Util/NavmeshSnap.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
-#include "Ai/Dungeon/DungeonClear/Util/LongRangePathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Value/DungeonClearLiveBossValue.h"
 
 float DcEngageGeometry::AggroReachYards(float aggroRange, float mobReach,
@@ -1492,7 +1491,7 @@ DcStuckCombatRules::Reach DcEngageGeometry::ReachForFight(Player* bot, Unit* u, 
     // that stops at the nearest polygon a few yards short of a creature off the mesh. A creature on a surface the
     // party's floor does not join has no stock route at all (NOPATH, DM east): the route toward it is then the route
     // to the party's stand spot (DcStuckCombatRules::RouteToward, StandSpot), the walkable point nearest it that the
-    // module's own corridor search reaches, searched once per boss by the tank's at-boss engage and only read here.
+    // server's search reaches, searched once per boss by the tank's at-boss engage and only read here.
     // No mmap (NOT_USING_PATH) walks straight, as IsReachable treats it.
     using DcStuckCombatRules::kContact;
     using DcStuckCombatRules::Route;
@@ -1527,21 +1526,31 @@ DcStuckCombatRules::Reach DcEngageGeometry::ReachForFight(Player* bot, Unit* u, 
     {
         if (searchSpot && DcStuckCombatRules::StandSpotDue(*spot, key))
         {
-            LongRangePathfinder::ReachableEnd const r = LongRangePathfinder::NearestReachable(
-                bot, u->GetPositionX(), u->GetPositionY(), u->GetPositionZ(), DcStuckCombatRules::kRouteEndReach);
+            // A floor point of a small region round the creature, height band included, so that one reached lies
+            // within kRouteEndReach of it in 3D; with none reachable the reachable floor point nearest it on the map
+            // (SHORT_OF_REGION), which ReachOf judges by the same 8 yd.
+            PathRegion region;
+            region.centre = G3D::Vector3(u->GetPositionX(), u->GetPositionY(), u->GetPositionZ());
+            region.greatest = region.below = region.above = DcStuckCombatRules::kRouteEndReach * 0.5f;
+            PathGenerator gen(bot);
+            DcRouteSearch::SetRunWalls(gen, bot);
+            gen.CalculateRegionPath(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), region);
+            bool const found = DcRouteSearch::IsWay(gen);
+            bool const complete = found && !(gen.GetPathType() & PATHFIND_SHORT_OF_REGION);
+            G3D::Vector3 const last = found ? gen.GetPath().back() : G3D::Vector3::zero();
             *spot = DcStuckCombatRules::StandSpot{};
             spot->boss = key;
-            spot->found = r.found;
-            spot->x = r.end.x;
-            spot->y = r.end.y;
-            spot->z = r.end.z;
+            spot->found = found;
+            spot->x = last.x;
+            spot->y = last.y;
+            spot->z = last.z;
             LOG_INFO("playerbots.dungeonclear",
                      "[DC:{}] stand spot toward {}: stock route type 0x{:x}; {} ({:.1f},{:.1f},{:.1f}), {:.1f}yd from "
                      "it, {:.1f}yd from me",
                      bot->GetName(), u->GetName(), type,
-                     !r.found ? "no corridor" : (r.complete ? "corridor complete" : "corridor partial"), r.end.x,
-                     r.end.y, r.end.z, r.found ? u->GetExactDist(r.end.x, r.end.y, r.end.z) : -1.0f,
-                     r.found ? bot->GetExactDist(r.end.x, r.end.y, r.end.z) : -1.0f);
+                     !found ? "no corridor" : (complete ? "corridor complete" : "corridor partial"), last.x, last.y,
+                     last.z, found ? u->GetExactDist(last.x, last.y, last.z) : -1.0f,
+                     found ? bot->GetExactDist(last.x, last.y, last.z) : -1.0f);
         }
         if (holds && spot->found && spot->boss == key)
         {

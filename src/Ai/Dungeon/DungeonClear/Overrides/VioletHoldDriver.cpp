@@ -31,7 +31,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
-#include "Ai/Dungeon/DungeonClear/Util/LongRangePathfinder.h"
+#include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Util/NavmeshSnap.h"
 #include "Util/DcPlayerbotsConfig.h"
 
@@ -346,7 +346,7 @@ namespace
         {
             if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot))
             {
-                ChunkedPathfinder::Result const path = LongRangePathfinder::Build(bot, x, y, z);
+                ChunkedPathfinder::Result const path = ChunkedPathfinder::Build(bot, bot->GetMapId(), 0, x, y, z);
                 // Outcome of the long haul, per bot, throttled. This is the ONLY
                 // way to tell "the glide was issued and is running" from "the
                 // route could not be built" from "the spline was issued and
@@ -401,7 +401,7 @@ namespace
     // floor the party has to stand on: column probes against the live 608 mmtile
     // put portal 0's scripted position 4.0yd above the only walkable surface
     // under it and portal 4's 2.9yd above its own, because the portal model hangs
-    // in the air. Feeding those raw z values to LongRangePathfinder asks it for a
+    // in the air. Feeding those raw z values to ChunkedPathfinder asks it for a
     // route to a point with no polygon under it. NavmeshSnap's vertical extent is
     // a FIXED 10yd (dc-boss-anchor-snap-vertical-extent), which covers every gap
     // in this room with margin; if the snap misses, the raw position is still the

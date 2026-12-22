@@ -41,7 +41,7 @@ namespace DcTransit
     //     caps a generated path at 74 polys / 74 points and truncates, leaving the
     //     bot standing still with no failure to observe at the call site. The
     //     authored legs run to 24yd and a straggler's catch-up is longer, so the
-    //     long haul goes through LongRangePathfinder and a real spline.
+    //     long haul goes through ChunkedPathfinder and a real spline.
     //   * There is NO `if (bot->isMoving()) return;` guard. In combat a bot is
     //     essentially always moving under MoveChase, so such a guard makes the
     //     whole transit a no-op for the entire crossing.

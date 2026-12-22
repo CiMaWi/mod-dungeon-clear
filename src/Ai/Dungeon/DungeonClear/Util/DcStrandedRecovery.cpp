@@ -23,7 +23,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcStatusPublisher.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStrandedDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
-#include "Ai/Dungeon/DungeonClear/Util/LongRangePathfinder.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcFloorPlace.h"
 
 #include <cmath>
 #include <optional>
@@ -182,7 +182,7 @@ namespace DcStrandedRecovery
              appr.floorInstanceId == bot->GetInstanceId() && bot->GetExactDist(&appr.floorPlace) < kSpacing))
             return;
         G3D::Vector3 onFloor;
-        if (!LongRangePathfinder::FloorPlace(bot, onFloor))
+        if (!DcFloorPlace::FloorPlace(bot, onFloor))
             return;
         appr.floorPlace.Relocate(onFloor.x, onFloor.y, onFloor.z);
         appr.floorMapId = bot->GetMapId();
@@ -194,7 +194,7 @@ namespace DcStrandedRecovery
     // stranded grant. False: not off the floor, or no place of this instance to go to.
     bool ReturnToFloor(Player* bot, DcApproachState& appr)
     {
-        if (!LongRangePathfinder::OffFloor(bot))
+        if (!DcFloorPlace::OffFloor(bot))
             return false;
         if (!appr.hasFloorPlace || appr.floorMapId != bot->GetMapId() || appr.floorInstanceId != bot->GetInstanceId())
         {
@@ -345,7 +345,7 @@ namespace DcStrandedRecovery
         // Nobody is brought to a leader who hangs off the floor (pathing-instances PI2): they could not walk from there
         // either. A living one goes back to his own floor instead: his wait on the members keeps the route's own way
         // back from running. The wait starts afresh.
-        if (LongRangePathfinder::OffFloor(leader))
+        if (DcFloorPlace::OffFloor(leader))
         {
             LOG_INFO("playerbots.dungeonclear",
                      "[DC:{}] stranded-recovery: the leader is off the floor at ({:.1f},{:.1f},{:.1f}) -> no member "

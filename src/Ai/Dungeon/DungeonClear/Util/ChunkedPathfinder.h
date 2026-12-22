@@ -13,6 +13,7 @@
 #include "Common.h"
 #include "G3D/Vector3.h"
 
+class PathGenerator;
 class Player;
 
 // One leg of the planned route. Either an anchor lifted from a registered
@@ -64,5 +65,14 @@ public:
     // Costs a search as Build does, without the route's points.
     static bool IsReachable(Player* bot, float tx, float ty, float tz);
 };
+
+// What a caller of the server's PathGenerator outside Build shares with it.
+namespace DcRouteSearch
+{
+    // The run's no-go regions as walls of the search.
+    void SetRunWalls(PathGenerator& gen, Player* bot);
+    // Whether the generator's points lead somewhere.
+    bool IsWay(PathGenerator const& gen);
+}
 
 #endif

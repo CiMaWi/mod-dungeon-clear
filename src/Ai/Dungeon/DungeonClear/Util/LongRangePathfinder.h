@@ -82,34 +82,6 @@ public:
     // within the bot's own AI tick.
     static Result Finalize(Player* bot, RawResult const& raw);
 
-    // The walkable point nearest a target that a route from the start reaches (dungeons WD17-ii, the party's stand
-    // spot, DcStuckCombatRules::StandSpot). The corridor search toward the target; when it stops short (the target
-    // stands on a surface the start's floor does not join: Detour's partial corridor), the polygons linked to the
-    // corridor's last one within `radius`, and on them the point nearest the target. `found` false without a
-    // corridor; `complete` when the corridor reached the target's polygon. WORKER-SAFE like BuildCoreFromMesh.
-    struct ReachableEnd
-    {
-        bool found{false};
-        bool complete{false};
-        G3D::Vector3 end;
-    };
-    static ReachableEnd NearestReachableFromMesh(dtNavMesh const* mesh, uint32 mapId,
-                                                 float sx, float sy, float sz,
-                                                 float tx, float ty, float tz, float radius,
-                                                 std::string const& runWing = {});
-
-    // MAP-THREAD ONLY: NearestReachableFromMesh from the bot's spot on its map's mesh, the end's Z refined as
-    // Finalize refines a route's points.
-    static ReachableEnd NearestReachable(Player* bot, float tx, float ty, float tz, float radius);
-
-    // MAP-THREAD ONLY (pathing-instances PI2). The point of the navmesh under a bot, within the core's place bound
-    // (CORNER_PATH_PLACE_YARDS); false when there is none.
-    static bool FloorPlace(Player* bot, G3D::Vector3& onFloor);
-
-    // MAP-THREAD ONLY: the bot stands off the floor, so no move can start there. False on a map without a navmesh, on a
-    // transport or vehicle, in water and in a fall.
-    static bool OffFloor(Player* bot);
-
     // Synchronous convenience: BuildCoreFromMesh + Finalize in one call on the
     // current thread. Used by the synchronous code path (toggle OFF) and by
     // any caller that doesn't offload. Identical output to the pre-split Build.

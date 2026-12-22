@@ -20,8 +20,35 @@
 #include "PerfMonitor.h"
 #include "Player.h"
 
+namespace DcRouteSearch
+{
+// The run's no-go regions as walls of the search (pathing-instances PI4): the way goes round them where another
+// way leads, else the core asks again without them.
+void SetRunWalls(PathGenerator& gen, Player* bot)
+{
+    uint32 const mapId = bot->GetMapId();
+    std::string const runWing = DcRunWing::FenceWing(bot);
+    if (!DcNavPenaltyRegistry::HasVolumes(mapId, runWing))
+        return;
+
+    gen.SetWalls([mapId, runWing](float x, float y, float z)
+                 { return DcNavPenaltyRegistry::IsInsideRegion(mapId, x, y, z, runWing); });
+}
+
+// Whether the generator's points lead somewhere: the points of "no way" are a straight line nobody may walk.
+// PATHFIND_NOT_USING_PATH (no mesh, a unit told to ignore it) is the core's straight line, which is walked.
+bool IsWay(PathGenerator const& gen)
+{
+    uint32 const type = gen.GetPathType();
+    return (type & PATHFIND_NORMAL) && !(type & PATHFIND_NOPATH) && gen.GetPath().size() >= 2;
+}
+}
+
 namespace
 {
+using DcRouteSearch::IsWay;
+using DcRouteSearch::SetRunWalls;
+
 // The route's end must lie within this distance of the (snapped) target
 // to count as "complete".
 constexpr float ARRIVE_RADIUS = 8.0f;
@@ -55,27 +82,6 @@ ChunkedPathfinder::Result DirectRoute(float tx, float ty, float tz)
     result.reachable = true;
     result.complete = true;
     return result;
-}
-
-// The run's no-go regions as walls of the search (pathing-instances PI4): the way goes round them where another
-// way leads, else the core asks again without them.
-void SetRunWalls(PathGenerator& gen, Player* bot)
-{
-    uint32 const mapId = bot->GetMapId();
-    std::string const runWing = DcRunWing::FenceWing(bot);
-    if (!DcNavPenaltyRegistry::HasVolumes(mapId, runWing))
-        return;
-
-    gen.SetWalls([mapId, runWing](float x, float y, float z)
-                 { return DcNavPenaltyRegistry::IsInsideRegion(mapId, x, y, z, runWing); });
-}
-
-// Whether the generator's points lead somewhere: the points of "no way" are a straight line nobody may walk.
-// PATHFIND_NOT_USING_PATH (no mesh, a unit told to ignore it) is the core's straight line, which is walked.
-bool IsWay(PathGenerator const& gen)
-{
-    uint32 const type = gen.GetPathType();
-    return (type & PATHFIND_NORMAL) && !(type & PATHFIND_NOPATH) && gen.GetPath().size() >= 2;
 }
 
 // A perf monitor row: "dungeon route" (one searched build) and "dungeon reach" (one reachability check). Rows are
