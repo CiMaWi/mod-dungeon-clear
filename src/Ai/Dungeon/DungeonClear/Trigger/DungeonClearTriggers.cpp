@@ -38,6 +38,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcEngageGeometry.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcHazard.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcHoldTrace.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcNoFight.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLootPolicy.h"
 #include "Ai/Dungeon/DungeonClear/Data/DcHazardRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcNoStopZone.h"
@@ -2074,7 +2075,9 @@ bool DungeonClearBreakStuckCombatTrigger::IsActive()
     // combat ladder, so stamping here keeps the heartbeat live for the whole of a
     // fight, when the non-combat ladder above is not being evaluated at all.
     DcTickHeartbeat::Stamp(context);
-    // Both engines run this rung, so the leader's hold is traced from here (dungeons WF1a).
+    // Both engines run this rung, so every member looks for a creature nobody can reach here (dungeons WF1b), and the
+    // leader's hold is traced from here (dungeons WF1a).
+    DcNoFight::Tick(bot);
     if (IsEnabled(context, bot))
         DcHoldTrace::Note(bot);
 

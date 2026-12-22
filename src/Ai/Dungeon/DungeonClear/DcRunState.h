@@ -80,6 +80,11 @@ struct DcTestExtra
 
 struct DcExitWalk;  // Util/DcExitWalk.h
 
+namespace DcNoFightRules
+{
+struct Memory;  // Util/DcNoFightRules.h
+}
+
 struct DcRunState
 {
     // === run session — cleared by Reset() (dc on / dc off / death / all-cleared) ===
@@ -270,6 +275,10 @@ struct DcRunState
     DcLeftBehindRules::Stretch leftBehind;
     // What holds the leader, for the log (dungeons WF1a, Util/DcHoldTrace.h).
     DcHoldTraceRules::Watch holdTrace;
+    // The creatures nobody can reach that the party leaves alone (dungeons WF1b, Util/DcNoFight.h), on the run's owner;
+    // null until a member was in combat. And each bot's own clock of its look at them.
+    std::shared_ptr<DcNoFightRules::Memory> noFight;
+    uint32 noFightTickMs = 0;
 
     // === a fight that never ends (dungeons WD17, DcStuckCombatRules) ==============
     // The party's force-clears at the run's point (any member's, kept on the run's owner): the bound writes one

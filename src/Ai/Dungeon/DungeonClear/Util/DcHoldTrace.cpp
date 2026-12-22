@@ -11,6 +11,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcCombatFlag.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcHoldTraceRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcNoFight.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPartyState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
@@ -125,7 +126,7 @@ void DcHoldTrace::Note(Player* leader)
     };
     DcPullContext const& pull = ctx->GetValue<DcPullContext&>(DcKey::PullContext)->Get();
     bool const engaged = DcCombatFlag::AnyPartyEngagement(leader);
-    bool const phantom = !engaged && DcCombatFlag::AnyPartyCombatFlag(leader) &&
+    bool const phantom = !engaged && DcCombatFlag::AnyPartyCombatFlag(leader) && !DcNoFight::RestCanBeMet(leader) &&
                          graceOver(appr.partyFlaggedNoEngageSinceMs);
     bool const floors = !phantom && !DcSmartRest::Enabled(leader) && !DcRun::Of(ctx).musterRestOverride;
     float const minHp = floors ? DcPartyState::RestMinHpPct(leader) : 0.0f;
@@ -136,7 +137,7 @@ void DcHoldTrace::Note(Player* leader)
     in.leaderFlagged = leader->IsInCombat();
     in.partyEngaged = engaged;
     in.combatEngine = ai->GetState() == BOT_STATE_COMBAT;
-    in.graceOver = graceOver(appr.flaggedNoEngageSinceMs);
+    in.graceOver = graceOver(appr.flaggedNoEngageSinceMs) || DcNoFight::HeldOnly(leader);
     in.scoutHold = pull.HasCamp() && ctx->GetValue<bool>(DcKey::PullMode)->Get() &&
                    pull.ScoutAggroHolding(now, DC_PULL_SCOUT_AGGRO_HOLD_MS);
     in.maneuver = DcLeaderSignal::IsPullPhaseHolding(static_cast<uint32>(pull.phase));

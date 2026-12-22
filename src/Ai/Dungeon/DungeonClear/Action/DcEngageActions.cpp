@@ -59,6 +59,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcDoorPolicy.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcNoFight.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPartyWideChain.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPackLeashDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPartyState.h"
@@ -3581,6 +3582,8 @@ bool DungeonClearBreakStuckCombatAction::Execute(Event /*event*/)
                  from->GetName(), theirs.pathType, theirs.found, theirs.complete, theirs.endToTarget,
                  from->GetExactDist(theirs.end), from->GetExactDist(other), reachWord(tankReach));
     }
+    // A creature nobody can reach lets go of the whole party at once (dungeons WF1b).
+    DcNoFight::LetGo(bot);
     bot->CombatStop();
     bot->GetThreatMgr().RemoveMeFromThreatLists();
     return true;

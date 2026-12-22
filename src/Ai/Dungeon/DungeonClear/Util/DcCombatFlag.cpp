@@ -8,6 +8,7 @@
 #include "Ai/Dungeon/DungeonClear/DcApproachState.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcEngageGeometry.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcNoFight.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTickMemo.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearMath.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearTuning.h"
@@ -84,7 +85,8 @@ namespace DcCombatFlag
                 return false;
             if (p->GetExactDistSq(other) > radiusSq)
                 return false;
-            return !other->GetCombatManager().IsInEvadeMode();
+            // Nor is a creature nobody can reach, in the moments it does not evade (dungeons WF1b).
+            return !other->GetCombatManager().IsInEvadeMode() && !DcNoFight::Is(p, other);
         };
 
         if (inFight(p->GetVictim()))
@@ -201,6 +203,8 @@ namespace DcCombatFlag
                 continue;
             if (other->GetCombatManager().IsInEvadeMode())
                 continue;  // holder is bailing home -> not a real threat
+            if (DcNoFight::Is(p, other))
+                continue;  // nobody can reach it -> no fight (dungeons WF1b)
             // RANGE FIRST, and it is not just an optimisation. DcEngageGeometry::
             // IsReachable delegates to the CHUNKED pathfinder, which by design
             // accepts any path with forward progress so the tank can walk a boss
@@ -252,7 +256,7 @@ namespace DcCombatFlag
             return false;
         for (Unit* const attacker : p->getAttackers())
             if (attacker && attacker->IsInWorld() && attacker->GetMap() == p->GetMap() &&
-                p->IsWithinLOSInMap(attacker))
+                !DcNoFight::Is(p, attacker) && p->IsWithinLOSInMap(attacker))
                 return true;
         return false;
     }
@@ -326,8 +330,9 @@ namespace DcCombatFlag
         if (!bot || !context)
             return false;
         DcApproachState& appr = context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get();
+        // Under the flag of a creature nobody can reach no grace runs: it is no fight (dungeons WF1b).
         return DungeonClearMath::MayDriveWhileFlagged(
-            bot->IsInCombat(), AnyPartyEngagement(bot), getMSTime(),
+            bot->IsInCombat() && !DcNoFight::HeldOnly(bot), AnyPartyEngagement(bot), getMSTime(),
             DC_FLAGGED_NO_ENGAGE_GRACE_MS, appr.flaggedNoEngageSinceMs);
     }
 
@@ -359,7 +364,9 @@ namespace DcCombatFlag
         // tick must clear the streak, or a later phantom flag would inherit a
         // stale timestamp and skip its grace entirely.
         DcApproachState& appr = context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get();
-        bool const flagged = AnyPartyCombatFlag(bot);
+        // A flag that ends once the party stands clear of its creature waives no floor: the party goes back and rests
+        // (dungeons WF1b, DcNoFight::StepBack).
+        bool const flagged = AnyPartyCombatFlag(bot) && !DcNoFight::RestCanBeMet(bot);
         return DungeonClearMath::MayDriveWhileFlagged(
                    flagged, AnyPartyEngagement(bot), getMSTime(),
                    DC_FLAGGED_NO_ENGAGE_GRACE_MS, appr.partyFlaggedNoEngageSinceMs) &&

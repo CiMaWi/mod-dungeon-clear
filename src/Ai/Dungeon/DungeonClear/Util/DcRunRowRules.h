@@ -192,10 +192,14 @@ namespace DcRunRowRules
     {
         Event,
         Combat,
+        Held,  // the wait for rest while a creature nobody can reach held the party ran out (DcNoFightRules)
     };
 
     // The stuck row's word.
-    inline char const* StuckWord(Stuck stuck) { return stuck == Stuck::Combat ? "stuck combat" : "stuck event"; }
+    inline char const* StuckWord(Stuck stuck)
+    {
+        return stuck == Stuck::Combat ? "stuck combat" : stuck == Stuck::Held ? "stuck held" : "stuck event";
+    }
 
     // The stuck row's whole src: an event's carries the failing attempt's reason word (dungeons WE14,
     // DcEventStallRules::ReasonWord): `stuck event cast_started`; no reason, the bare word. `stuck combat` stays.

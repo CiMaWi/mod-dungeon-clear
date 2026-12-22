@@ -185,6 +185,7 @@ int main()
           "stuck combat names no event reason");
     // And a combat force-cleared again and again at one point (dungeons WD17).
     Check(Same(DcRunRowRules::StuckWord(DcRunRowRules::Stuck::Combat), "stuck combat"), "stuck combat");
+    Check(Same(DcRunRowRules::StuckWord(DcRunRowRules::Stuck::Held), "stuck held"), "stuck held");
     // How the leader's wait on a member left behind ended (dungeons WD20, world-log.md's `left behind <how>`).
     Check(Same(DcLeftBehindRules::EndWord(DcLeftBehindRules::End::Resumed), "left behind resumed"),
           "left behind resumed");
