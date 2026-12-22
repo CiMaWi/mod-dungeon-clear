@@ -616,7 +616,7 @@ namespace
     void StartAllInParties(std::unordered_set<uint32>& refused)
     {
         std::shared_ptr<GroupPurposeMgr::View const> const view = GroupPurposeMgr::Instance().CurrentView();
-        if (!view || !view->dungeons)
+        if (!view || view->byGroup.empty())
         {
             refused.clear();
             return;
