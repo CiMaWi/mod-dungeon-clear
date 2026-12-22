@@ -145,6 +145,10 @@ bool DungeonClearBetterLootRollAction::Execute(Event event)
         else if (vote == GREED && !DC_PB_CONFIG(LootGreedRollLevel, lootGreedRollLevel))
             vote = PASS;
 
+        // The group refuses a vote its roll does not allow (AzerothCore #28697), and a refused vote is recorded nowhere
+        if (!roll.IsVoteAllowed(bot->GetGUID(), vote))
+            vote = DC_PB_CONFIG(LootGreedRollLevel, lootGreedRollLevel) ? GREED : PASS;
+
         switch (group->GetLootMethod())
         {
             case MASTER_LOOT:

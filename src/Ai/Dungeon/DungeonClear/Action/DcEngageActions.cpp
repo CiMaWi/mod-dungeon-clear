@@ -93,6 +93,7 @@
 #include "DcActionShared.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Util/DcPlayerbotsConfig.h"
+#include "Util/DcSpellCooldownCompat.h"
 
 using namespace DcActionShared;
 
@@ -3297,7 +3298,7 @@ bool DungeonClearLeaveInstanceAction::Execute(Event /*event*/)
 bool DungeonClearLeaveInstanceAction::StoneReady() const
 {
     return TestConstraints::HearthAllowed(botAI->testConstraints) && bot->HasItemCount(kHearthstoneItem, 1, false) &&
-           !bot->HasSpellCooldown(kHearthstoneSpell) && !bot->IsNonMeleeSpellCast(false);
+           !DcCooldown::Has(bot, kHearthstoneSpell, kHearthstoneItem) && !bot->IsNonMeleeSpellCast(false);
 }
 
 void DungeonClearLeaveInstanceAction::BuildRoute(DcExitWalk& exit)

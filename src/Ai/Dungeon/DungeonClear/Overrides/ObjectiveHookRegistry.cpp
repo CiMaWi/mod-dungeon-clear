@@ -40,6 +40,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRaidMuster.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
+#include "Util/DcSpellCooldownCompat.h"
 
 namespace
 {
@@ -138,7 +139,7 @@ namespace
         SpellInfo const* spellInfo = spellId ? sSpellMgr->GetSpellInfo(spellId) : nullptr;
         if (!spellInfo)
             return -1;
-        if (bot->HasSpellCooldown(spellId))
+        if (DcCooldown::Has(bot, spellId, item->GetEntry()))
             return SPELL_FAILED_NOT_READY;
         Spell* probe = new Spell(bot, spellInfo, TRIGGERED_NONE);
         probe->m_CastItem = item;
