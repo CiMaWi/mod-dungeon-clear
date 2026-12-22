@@ -32,8 +32,9 @@ namespace DcRunRowRules
     // The cause an abandoned or failed end names after its word (dungeons-2 WE1): one token, so the hub splits word
     // and detail at the space. Abandoned: the owner left the run's map alive (left_map), `dc off` (dc_off), `dc skip`
     // of the last boss (skipped), the `.dc test` harness's teardown (test_teardown), the `.dc lab` job (lab). Failed:
-    // an event step that failed twice (stuck_event), a scripted event lost (event_failed), no way back into the
-    // dungeon after dying (no_way_back); the death funnel names its own (DeathCause). `unnamed` is no caller's: the
+    // an event step that failed twice (stuck_event), a scripted event lost (event_failed), the leader could not return
+    // to the dungeon after dying while others were inside (no_way_back; with nobody inside it is a wipe, WF.13); the
+    // death funnel names its own (DeathCause). `unnamed` is no caller's: the
     // fallback DisableDungeonClear logs as an error.
     inline constexpr char kCauseLeftMap[] = "left_map";
     inline constexpr char kCauseDcOff[] = "dc_off";
