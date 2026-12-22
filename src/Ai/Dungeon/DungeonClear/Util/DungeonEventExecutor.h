@@ -98,12 +98,23 @@ struct DungeonEventProgress
     // them, cleared with the retry.
     uint8 lostRewinds{0};
 
+    // The reason the active step names this tick (dungeons WE14, DcEventStallRules::Reason): set by a Custom step
+    // from its hook (ObjectiveHookRegistry::NoteReason), None for the other kinds; its detail is the hook's number (a
+    // cast's result, a spell id). failReason is the reason of the last attempt that failed (Advance), read by the
+    // drive paths for the `stuck event <reason>` row; failCause how it failed.
+    DcEventStallRules::Reason stepReason{DcEventStallRules::Reason::None};
+    int32 stepReasonDetail{0};
+    DcEventStallRules::Reason failReason{DcEventStallRules::Reason::None};
+    DcEventStallRules::Cause failCause{DcEventStallRules::Cause::Timeout};
+
     // Drive-log throttle: the per-tick step line is logged only on a transition
     // (step or result change) or every kLogHeartbeatMs while Running, so a long
     // WaitForSpawn doesn't spam one line per tick.
     int32  lastLoggedStep{-1};
     int32  lastLoggedResult{-1};
     uint32 lastLogMs{0};
+    // The reason last logged at INFO (dungeons WE14): a line on each change, none per tick.
+    int32 lastLoggedReason{-1};
 
     // Re-base every per-activation clock for a NEW event id, leaving only the
     // fields that outlive an event (instanceId, lastDriveMs, the log throttle).
@@ -130,6 +141,10 @@ struct DungeonEventProgress
         escortCombatWedgeMs = 0;
         retry = {};
         lostRewinds = 0;
+        stepReason = DcEventStallRules::Reason::None;
+        stepReasonDetail = 0;
+        failReason = DcEventStallRules::Reason::None;
+        failCause = DcEventStallRules::Cause::Timeout;
     }
 
     void Reset()
@@ -147,9 +162,14 @@ struct DungeonEventProgress
         relocationCombatHoldMs = 0;
         retry = {};
         lostRewinds = 0;
+        stepReason = DcEventStallRules::Reason::None;
+        stepReasonDetail = 0;
+        failReason = DcEventStallRules::Reason::None;
+        failCause = DcEventStallRules::Cause::Timeout;
         lastLoggedStep = -1;
         lastLoggedResult = -1;
         lastLogMs = 0;
+        lastLoggedReason = -1;
     }
 };
 

@@ -25,6 +25,7 @@
 #include "ModelIgnoreFlags.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcBossStandDown.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFormGate.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcGrantItem.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcGrantRow.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
 #include "Log.h"
@@ -809,10 +810,8 @@ StepResult DungeonEventExecutor::RunStep(Player* bot, AiObjectContext* context,
             // Blackened Urn under mod-individual-progression). Grant it first.
             if (step.itemId && !bot->HasItemCount(step.itemId, 1))
             {
-                bot->AddItem(step.itemId, 1);
-                if (!bot->HasItemCount(step.itemId, 1))
-                    return StepResult::Running;  // bags full this tick — retry
-                RecordGrant(bot, DcRunRowRules::Grant::Item, step.itemId);
+                if (!DcGrantItem::Grant(bot, step.itemId))
+                    return StepResult::Running;  // bags full, no junk to make room — retry
                 LOG_INFO("playerbots.dungeonclear",
                          "[DC:{}] event-step Use GO '{}': granted carried item {}",
                          bot->GetName(), go->GetName(), step.itemId);
@@ -957,6 +956,10 @@ StepResult DungeonEventExecutor::RunStep(Player* bot, AiObjectContext* context,
             DungeonBossInfo dummy;  // legacy hooks key off bot/context, not info
             ObjectiveArriveResult const r =
                 ObjectiveHookRegistry::Run(step.hookId, bot, context, dummy);
+            // What the hook waits on (dungeons WE14), for the log lines and a failure's reason.
+            ObjectiveHookRegistry::NotedReason const noted = ObjectiveHookRegistry::TakeReason();
+            prog.stepReason = noted.reason;
+            prog.stepReasonDetail = noted.detail;
             switch (r)
             {
                 case ObjectiveArriveResult::Done:    return StepResult::Done;
@@ -1246,11 +1249,10 @@ StepResult DungeonEventExecutor::RunStep(Player* bot, AiObjectContext* context,
             Item* item = bot->GetItemByEntry(step.itemId);
             if (!item)
             {
-                bot->AddItem(step.itemId, 1);
-                item = bot->GetItemByEntry(step.itemId);
+                if (DcGrantItem::Grant(bot, step.itemId))
+                    item = bot->GetItemByEntry(step.itemId);
                 if (!item)
-                    return StepResult::Running;  // bags full this tick — retry
-                RecordGrant(bot, DcRunRowRules::Grant::Item, step.itemId);
+                    return StepResult::Running;  // bags full, no junk to make room — retry
             }
             LOG_INFO("playerbots.dungeonclear",
                      "[dungeon-clear] {} event-step UseItem {} (encounter trigger)",
@@ -1349,15 +1351,10 @@ StepResult DungeonEventExecutor::RunStep(Player* bot, AiObjectContext* context,
             // that awards it) and USE it on the GO — the item-use cast supplies the
             // lock's key context, the spell hits, and the SmartAI SPELLHIT counts it.
             Item* item = step.itemId ? bot->GetItemByEntry(step.itemId) : nullptr;
-            if (step.itemId && !item)
-            {
-                bot->AddItem(step.itemId, 1);
+            if (step.itemId && !item && DcGrantItem::Grant(bot, step.itemId))
                 item = bot->GetItemByEntry(step.itemId);
-                if (item)
-                    RecordGrant(bot, DcRunRowRules::Grant::Item, step.itemId);
-            }
             if (!item)
-                return StepResult::Running;  // bags full this tick — retry
+                return StepResult::Running;  // bags full, no junk to make room — retry
             LOG_INFO("playerbots.dungeonclear",
                      "[dungeon-clear] {} event-step UseItemOnGO: use item {} (spell {}) "
                      "on GO {} '{}' (dist {:.1f})",
@@ -1426,11 +1423,10 @@ StepResult DungeonEventExecutor::RunStep(Player* bot, AiObjectContext* context,
             Item* item = bot->GetItemByEntry(step.itemId);
             if (!item)
             {
-                bot->AddItem(step.itemId, 1);
-                item = bot->GetItemByEntry(step.itemId);
+                if (DcGrantItem::Grant(bot, step.itemId))
+                    item = bot->GetItemByEntry(step.itemId);
                 if (!item)
-                    return StepResult::Running;  // bags full this tick — retry
-                RecordGrant(bot, DcRunRowRules::Grant::Item, step.itemId);
+                    return StepResult::Running;  // bags full, no junk to make room — retry
             }
 
             // 4. WAIT OUT THE ITEM'S OWN COOLDOWN. 37888 carries a 10s
@@ -1500,16 +1496,24 @@ EventDriveOutcome DungeonEventExecutor::Advance(DungeonEvent const& ev, DungeonE
     // stepStartMs is re-stamped on each Done. The high-water step index is the one
     // clock a rewind cannot forge — if it has not moved in this long, the event is
     // going nowhere no matter what the individual steps keep claiming.
+    DcEventStallRules::Cause cause =
+        result == StepResult::Blocked ? DcEventStallRules::Cause::Blocked : DcEventStallRules::Cause::Failed;
     if (!watchdogOwned && timeout > 0 &&
         static_cast<uint32>(nowMs - prog.progressMs) >= timeout * DC_EVENT_NO_PROGRESS_FACTOR)
+    {
         result = StepResult::Failed;
+        cause = DcEventStallRules::Cause::NoProgress;
+    }
     else if (result == StepResult::Running)
     {
         // Escalate a step that has run too long to Failed. uint32 subtraction is
         // wrap-safe for an elapsed interval.
         if (!watchdogOwned && timeout > 0 &&
             static_cast<uint32>(nowMs - prog.stepStartMs) >= timeout)
+        {
             result = StepResult::Failed;
+            cause = DcEventStallRules::Cause::Timeout;
+        }
         else
             return EventDriveOutcome::Running;
     }
@@ -1530,6 +1534,11 @@ EventDriveOutcome DungeonEventExecutor::Advance(DungeonEvent const& ev, DungeonE
         return (prog.stepIndex >= ev.steps.size()) ? EventDriveOutcome::Completed
                                                    : EventDriveOutcome::Running;
     }
+
+    // The failing attempt's reason (dungeons WE14): the step's own, else how it failed. Kept for the failure lines
+    // and the `stuck event <reason>` row; a retry's failure overwrites it with the retried attempt's.
+    prog.failCause = cause;
+    prog.failReason = DcEventStallRules::FailReason(prog.stepReason, cause);
 
     // Failed, Blocked or timed out (dungeons WD18): the same step once more with
     // fresh clocks, then the event ends. Nothing stalls for a human: in a party of
@@ -1637,10 +1646,25 @@ EventDriveOutcome DungeonEventExecutor::Drive(Player* bot, AiObjectContext* cont
     }
 
     EventStep const& active = ev.steps[prog.stepIndex];
+    prog.stepReason = DcEventStallRules::Reason::None;  // a Custom step's hook names one (dungeons WE14)
+    prog.stepReasonDetail = 0;
     StepResult const result = RunStep(bot, context, active, prog, now);
 
     uint32 const defaultTimeoutMs =
         bot ? DcSettings::GetUInt(bot, "EventStepTimeout") * 1000u : 30000u;
+
+    // A step's reason at INFO on each change (dungeons WE14), with where and how the bot stands: the place to read why
+    // a step kept running, without one line per tick.
+    if (bot && prog.stepReason != DcEventStallRules::Reason::None &&
+        (prog.lastLoggedReason != static_cast<int32>(prog.stepReason) ||
+         prog.lastLoggedStep != static_cast<int32>(prog.stepIndex)))
+        LOG_INFO("playerbots.dungeonclear",
+                 "[DC:{}] event '{}' step {} reason {} (detail {}) elapsed {}ms at ({:.1f},{:.1f},{:.1f}) alive {} "
+                 "combat {} moving {}",
+                 bot->GetName(), ev.name, prog.stepIndex, DcEventStallRules::ReasonWord(prog.stepReason),
+                 prog.stepReasonDetail, static_cast<uint32>(now - prog.stepStartMs), bot->GetPositionX(),
+                 bot->GetPositionY(), bot->GetPositionZ(), bot->IsAlive(), bot->IsInCombat(), bot->isMoving());
+    prog.lastLoggedReason = static_cast<int32>(prog.stepReason);
 
     if (bot)
     {
@@ -1655,9 +1679,9 @@ EventDriveOutcome DungeonEventExecutor::Drive(Player* bot, AiObjectContext* cont
         {
             uint32 const timeout = active.timeoutMs ? active.timeoutMs : defaultTimeoutMs;
             LOG_DEBUG("playerbots.dungeonclear",
-                      "[DC:{}] event '{}' step {} kind {} result {} elapsed {}ms timeout {}ms",
-                      bot->GetName(), ev.name, prog.stepIndex,
-                      static_cast<uint32>(active.kind), static_cast<uint32>(result),
+                      "[DC:{}] event '{}' step {} kind {} result {} reason {} elapsed {}ms timeout {}ms",
+                      bot->GetName(), ev.name, prog.stepIndex, static_cast<uint32>(active.kind),
+                      static_cast<uint32>(result), DcEventStallRules::ReasonWord(prog.stepReason),
                       static_cast<uint32>(now - prog.stepStartMs), timeout);
             // An instance-data gate is the one gate whose reason for not clearing
             // is invisible from the line above — "result 0" for ten minutes reads
@@ -1722,12 +1746,18 @@ EventDriveOutcome DungeonEventExecutor::Drive(Player* bot, AiObjectContext* cont
     int32 const retriedBefore = prog.retry.step;
     uint32 const failedStep = prog.stepIndex;
     EventDriveOutcome const outcome = Advance(ev, prog, result, now, defaultTimeoutMs);
+    // The failure lines name the failing attempt's reason and how it failed (dungeons WE14); the stuck row carries
+    // the same reason word.
     if (bot && retriedBefore < 0 && prog.retry.step >= 0)
-        LOG_INFO("playerbots.dungeonclear", "[DC:{}] event '{}' step {} failed (result {}) — retrying it once",
-                 bot->GetName(), ev.name, failedStep, static_cast<uint32>(result));
+        LOG_INFO("playerbots.dungeonclear",
+                 "[DC:{}] event '{}' step {} failed (result {}, reason {}, by {}) — retrying it once", bot->GetName(),
+                 ev.name, failedStep, static_cast<uint32>(result), DcEventStallRules::ReasonWord(prog.failReason),
+                 DcEventStallRules::CauseWord(prog.failCause));
     else if (bot && (outcome == EventDriveOutcome::Failed || outcome == EventDriveOutcome::Dropped))
-        LOG_INFO("playerbots.dungeonclear", "[DC:{}] event '{}' step {} failed again (result {}) — {}",
-                 bot->GetName(), ev.name, failedStep, static_cast<uint32>(result),
+        LOG_INFO("playerbots.dungeonclear",
+                 "[DC:{}] event '{}' step {} failed again (result {}, reason {}, by {}) — {}", bot->GetName(), ev.name,
+                 failedStep, static_cast<uint32>(result), DcEventStallRules::ReasonWord(prog.failReason),
+                 DcEventStallRules::CauseWord(prog.failCause),
                  outcome == EventDriveOutcome::Failed ? "the run ends failed" : "the clear moves on without it");
     return outcome;
 }

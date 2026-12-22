@@ -69,8 +69,8 @@ namespace
         bool const wasEnabled = run.enabled;
         bool const keeps = run.wipe.active;
         if (wasEnabled && !keeps)
-            DcActionShared::DisableDungeonClear(
-                botAI, "Left the dungeon \xe2\x80\x94 dungeon clear disabled.");
+            DcActionShared::DisableDungeonClear(botAI, "Left the dungeon \xe2\x80\x94 dungeon clear disabled.",
+                                                DcRunRowRules::End::Abandoned, DcRunRowRules::kCauseLeftMap);
         // The trace of a run's end at a map change (dungeons WD19: who writes `end abandoned`)
         if (wasEnabled || keeps || !bot->IsAlive())
             LOG_INFO("playerbots.dungeonclear",

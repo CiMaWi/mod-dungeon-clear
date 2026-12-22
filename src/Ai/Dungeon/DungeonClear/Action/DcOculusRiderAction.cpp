@@ -31,6 +31,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcCoreCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFlightLeg.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFormGate.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcGrantItem.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcGrantRow.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcOculusDriverDecision.h"
@@ -444,8 +445,7 @@ bool DungeonClearOculusRiderAction::Execute(Event /*event*/)
         }
 
         case RiderAction::FabricateEssence:
-            if (bot->AddItem(colour.essence, 1))
-                RecordGrant(bot, DcRunRowRules::Grant::Item, colour.essence);
+            DcGrantItem::Grant(bot, colour.essence);
             if (in.island == SITE_R1_GIVERS)
                 LOG_WARN("playerbots.dungeonclear",
                          "[DC:{}] DcOc WARN essence fabricated: {} has had no {} essence for {}s on Drakos's "

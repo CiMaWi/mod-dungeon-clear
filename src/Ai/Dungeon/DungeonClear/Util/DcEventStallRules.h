@@ -69,6 +69,95 @@ namespace DcEventStallRules
         ++taken;
         return true;
     }
+
+    // Why a step is still running, or why it failed (dungeons WE14). A step that works through a hook (a Custom step)
+    // names what it is waiting on each tick; the executor keeps the last one of the attempt, writes it in its log
+    // lines and, for a step that failed after its retry, as the last word of the `stuck event <reason>` row
+    // (world-log.md). A step that names none fails with how it failed (the first four after None).
+    enum class Reason : uint8_t
+    {
+        None,         // no reason named: a step that gives none, an old row
+        Timeout,      // the step ran its whole timeout
+        NoProgress,   // the event's forward-progress backstop: its furthest step did not move
+        Blocked,      // the step reported it cannot be done unaided
+        Failed,       // the step reported a failure
+        Dead,         // the bot that drives the step is dead
+        Casting,      // another cast of the bot is in flight; the step waits for it
+        NoTarget,     // the object the step works on is not within reach of the bot
+        BagsFull,     // the item the step needs could not be put in the bags
+        CastRefused,  // the step's cast did not start (the log line names the cast's result)
+        CastStarted,  // the step's cast started; the step waits for its effect
+    };
+
+    inline char const* ReasonWord(Reason reason)
+    {
+        switch (reason)
+        {
+            case Reason::Timeout:
+                return "timeout";
+            case Reason::NoProgress:
+                return "no_progress";
+            case Reason::Blocked:
+                return "blocked";
+            case Reason::Failed:
+                return "failed";
+            case Reason::Dead:
+                return "dead";
+            case Reason::Casting:
+                return "casting";
+            case Reason::NoTarget:
+                return "no_target";
+            case Reason::BagsFull:
+                return "bags_full";
+            case Reason::CastRefused:
+                return "cast_refused";
+            case Reason::CastStarted:
+                return "cast_started";
+            default:
+                return "none";
+        }
+    }
+
+    // How a step failed (DungeonEventExecutor::Advance): its timeout ran out, the backstop tripped, or the step
+    // reported Blocked or Failed.
+    enum class Cause : uint8_t
+    {
+        Timeout,
+        NoProgress,
+        Blocked,
+        Failed,
+    };
+
+    // The failure's reason: the step's own, named in the failing attempt, else how it failed.
+    inline Reason FailReason(Reason stepReason, Cause cause)
+    {
+        if (stepReason != Reason::None)
+            return stepReason;
+        switch (cause)
+        {
+            case Cause::Timeout:
+                return Reason::Timeout;
+            case Cause::NoProgress:
+                return Reason::NoProgress;
+            case Cause::Blocked:
+                return Reason::Blocked;
+            default:
+                return Reason::Failed;
+        }
+    }
+
+    inline char const* CauseWord(Cause cause) { return ReasonWord(FailReason(Reason::None, cause)); }
+
+    // A hook's item cast that started (dungeons WE14): the item is spent at the cast's end and its effect (a scripted
+    // object's answer) comes a moment later, so for kCastSettleMs after the cast's start a spent item means the cast
+    // worked: the hook waits (reason cast_started) instead of granting and casting again. Past it the cast missed and
+    // the hook grants and casts once more, well inside the step's timeout.
+    constexpr uint32_t kCastSettleMs = 5000;
+
+    inline bool AwaitCastEffect(bool castStarted, uint32_t sinceCastMs)
+    {
+        return castStarted && sinceCastMs < kCastSettleMs;
+    }
 }  // namespace DcEventStallRules
 
 #endif

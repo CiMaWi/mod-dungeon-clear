@@ -322,37 +322,30 @@ bool DungeonClearFollowTankAction::Execute(Event /*event*/)
     // items pending, bags full) otherwise wastes 15s here AND keeps the tank's
     // IsAnyPartyMemberLooting true, stalling the whole party on it.
     DcLootPolicy::MaybeGiveUpCampedLoot(botAI, DC_LOOT_CAMP_TIMEOUT_MS, DC_LOOT_GIVEUP_TTL_MS);
-    uint32& lootYieldStart =
-        context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get().lootYieldStartMs;
-    bool const lootYield =
-        AI_VALUE(bool, DcKey::Stock::HasAvailableLoot) || AI_VALUE(bool, DcKey::Stock::CanLoot);
-    if (lootYield)
+    DcLootClockRules::Clock& lootClock = context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get().lootClock;
+    bool const lootYield = AI_VALUE(bool, DcKey::Stock::HasAvailableLoot) || AI_VALUE(bool, DcKey::Stock::CanLoot);
+    uint32 const lootNow = getMSTime();
+    DcLootClockRules::Result const lootClockResult =
+        DcLootClockRules::Step(lootClock, lootNow, lootYield, DC_LOOT_YIELD_TIMEOUT_MS);
+    if (lootClockResult == DcLootClockRules::Result::Waiting)
     {
-        uint32 const now = getMSTime();
-        if (lootYieldStart == 0)
-            lootYieldStart = now;
-
-        if (now - lootYieldStart < DC_LOOT_YIELD_TIMEOUT_MS)
-        {
-            // Hand the tick to move-to-loot / open-loot. Don't issue a follow
-            // move that would drag the bot off the corpse.
-            LOG_DEBUG("playerbots.dungeonclear",
-                      "[DC:{}] follow-tank yielding: loot in progress ({}ms)",
-                      bot->GetName(), now - lootYieldStart);
-            return false;
-        }
+        // Hand the tick to move-to-loot / open-loot. Don't issue a follow
+        // move that would drag the bot off the corpse.
+        LOG_DEBUG("playerbots.dungeonclear", "[DC:{}] follow-tank yielding: loot in progress ({}ms)", bot->GetName(),
+                  DcLootClockRules::Age(lootClock, lootNow));
+        return false;
+    }
+    if (lootClockResult == DcLootClockRules::Result::TimedOut || lootClockResult == DcLootClockRules::Result::Expired)
+    {
         // Waited long enough — give up on THIS corpse (blacklist it so the
         // flags drop next tick and we stop being yanked back to it), then resume
-        // following to rejoin the tank. Leave lootYieldStart expired so we keep
-        // following until the flags clear (which resets the timer).
+        // following to rejoin the tank. The clock stays expired (one log per arm)
+        // until the flags clear.
         DcLootPolicy::GiveUpCurrentLoot(botAI, DC_LOOT_GIVEUP_TTL_MS);
-        LOG_INFO("playerbots.dungeonclear",
-                 "[DC:{}] follow-tank loot-yield timed out after {}ms -> giving up on corpse, following",
-                 bot->GetName(), now - lootYieldStart);
-    }
-    else
-    {
-        lootYieldStart = 0;  // not looting -> reset the commit timer
+        if (lootClockResult == DcLootClockRules::Result::TimedOut)
+            LOG_INFO("playerbots.dungeonclear",
+                     "[DC:{}] follow-tank loot-yield timed out after {}ms -> giving up on corpse, following",
+                     bot->GetName(), DcLootClockRules::Age(lootClock, lootNow));
     }
 
     // A transit is driving the column to a published cursor: every branch below
@@ -868,34 +861,29 @@ bool DungeonClearCampHoldActionBase::Execute(Event /*event*/)
     {
         DcLootPolicy::StripSkippedLoot(botAI);
         DcLootPolicy::MaybeSkipUnworthyLoot(botAI);
-        DcLootPolicy::MaybeGiveUpCampedLoot(botAI, DC_LOOT_CAMP_TIMEOUT_MS,
-                                                DC_LOOT_GIVEUP_TTL_MS);
-        uint32& lootYieldStart =
-            context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get().lootYieldStartMs;
-        bool const lootYield =
-            AI_VALUE(bool, DcKey::Stock::HasAvailableLoot) || AI_VALUE(bool, DcKey::Stock::CanLoot);
-        if (lootYield)
+        DcLootPolicy::MaybeGiveUpCampedLoot(botAI, DC_LOOT_CAMP_TIMEOUT_MS, DC_LOOT_GIVEUP_TTL_MS);
+        DcLootClockRules::Clock& lootClock = context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get().lootClock;
+        bool const lootYield = AI_VALUE(bool, DcKey::Stock::HasAvailableLoot) || AI_VALUE(bool, DcKey::Stock::CanLoot);
+        uint32 const nowMs = getMSTime();
+        DcLootClockRules::Result const lootClockResult =
+            DcLootClockRules::Step(lootClock, nowMs, lootYield, DC_LOOT_YIELD_TIMEOUT_MS);
+        if (lootClockResult == DcLootClockRules::Result::Waiting)
         {
-            uint32 const nowMs = getMSTime();
-            if (lootYieldStart == 0)
-                lootYieldStart = nowMs;
-            if (nowMs - lootYieldStart < DC_LOOT_YIELD_TIMEOUT_MS)
-            {
-                // Hand the tick to move-to-loot / open-loot; do NOT yank back to
-                // camp (that is the ping-pong).
-                DC_PULL_TRACE("[DC:{}] hold-at-camp yielding: loot in progress ({}ms)",
-                              bot->GetName(), nowMs - lootYieldStart);
-                return false;
-            }
+            // Hand the tick to move-to-loot / open-loot; do NOT yank back to
+            // camp (that is the ping-pong).
+            DC_PULL_TRACE("[DC:{}] hold-at-camp yielding: loot in progress ({}ms)", bot->GetName(),
+                          DcLootClockRules::Age(lootClock, nowMs));
+            return false;
+        }
+        if (lootClockResult == DcLootClockRules::Result::TimedOut ||
+            lootClockResult == DcLootClockRules::Result::Expired)
+        {
             // Waited long enough — blacklist THIS corpse so the flags drop and we
             // stop being drawn back to it, then resume holding at camp.
             DcLootPolicy::GiveUpCurrentLoot(botAI, DC_LOOT_GIVEUP_TTL_MS);
-            DC_PULL_TRACE("[DC:{}] hold-at-camp loot-yield timed out -> giving up corpse",
-                          bot->GetName());
-        }
-        else
-        {
-            lootYieldStart = 0;  // not looting -> reset the commit timer
+            if (lootClockResult == DcLootClockRules::Result::TimedOut)
+                DC_PULL_TRACE("[DC:{}] hold-at-camp loot-yield timed out after {}ms -> giving up corpse",
+                              bot->GetName(), DcLootClockRules::Age(lootClock, nowMs));
         }
     }
 
@@ -907,8 +895,7 @@ bool DungeonClearCampHoldActionBase::Execute(Event /*event*/)
     // party ended up trailing the tank to the mob). Clear it once; follow-tank
     // re-installs it when the pull releases. Same persistent-generator gotcha as
     // the DC-tank-gone teardown / [[selfbot-stale-movefollow]].
-    if (bot->GetMotionMaster() &&
-        bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == FOLLOW_MOTION_TYPE)
+    if (bot->GetMotionMaster() && bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == FOLLOW_MOTION_TYPE)
     {
         DcMovement::StopBot(bot, DcMovement::Stop::Hold);
         context->GetValue<ObjectGuid>(DcKey::FollowedTank)->Set(ObjectGuid::Empty);

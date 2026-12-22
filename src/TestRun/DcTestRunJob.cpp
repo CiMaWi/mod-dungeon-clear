@@ -2565,7 +2565,8 @@ void DcTestRunJob::Teardown()
 
         if (PlayerbotAI* tankAI = GET_PLAYERBOT_AI(tank))
             if (DcRun::Of(tankAI).enabled)
-                DcActionShared::DisableDungeonClear(tankAI, "test run teardown");
+                DcActionShared::DisableDungeonClear(tankAI, "test run teardown", DcRunRowRules::End::Abandoned,
+                                                    DcRunRowRules::kCauseTestTeardown);
     }
 
     if (_tankGuid)

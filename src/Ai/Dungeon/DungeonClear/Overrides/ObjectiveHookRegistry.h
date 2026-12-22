@@ -9,6 +9,7 @@
 #include <functional>
 #include <unordered_map>
 
+#include "Ai/Dungeon/DungeonClear/Util/DcEventStallRules.h"
 #include "Common.h"
 
 class Player;
@@ -72,6 +73,18 @@ public:
     // hookId 0 is "no hook" and returns false). Used by the registry-integrity
     // gtest and callers that want to distinguish "no hook" from "broken hook".
     static bool Has(uint32 hookId);
+
+    // The reason a hook names with its result (dungeons WE14): a hook that returns Running notes what it waits on,
+    // and the event executor's Custom step takes it right after Run, on the same thread, for its log lines and the
+    // `stuck event <reason>` row. Run clears it before the hook, so a hook that notes none reads None and nothing
+    // carries over to another hook or bot. The detail is the hook's number (a cast's result, a spell id).
+    struct NotedReason
+    {
+        DcEventStallRules::Reason reason = DcEventStallRules::Reason::None;
+        int32 detail = 0;
+    };
+    static void NoteReason(DcEventStallRules::Reason reason, int32 detail = 0);
+    static NotedReason TakeReason();
 };
 
 // Generic hook 40: the RAID MUSTER, at an objective. DcRaidMuster (stage the

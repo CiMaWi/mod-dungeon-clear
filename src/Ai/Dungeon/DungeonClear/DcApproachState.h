@@ -10,6 +10,7 @@
 #include "ObjectGuid.h"
 #include "Position.h"
 #include "Timer.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcLootClockRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcProgressWatchdog.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearMath.h"
 #include <algorithm>
@@ -134,7 +135,7 @@ struct DcApproachState
     uint32 lastTickLogMs       = 0;  // advance-tick debug-log throttle (getMSTime)
     uint32 lastObjectiveDiagMs = 0;  // at-objective "near but not arrived" diag throttle (getMSTime)
     uint32 lastTargetEntry     = 0;  // committed boss entry the approach is for
-    uint32 lootYieldStartMs    = 0;  // loot-yield commit anchor (getMSTime)
+    DcLootClockRules::Clock lootClock;  // loot-yield wait clock (getMSTime; DcLootClockRules.h)
 
     // --- room-aggro skirt orbit latch -------------------------------------
     // When the room-clear must reach a trash pack on the far side of a boss's

@@ -336,7 +336,7 @@ bool DungeonClearFindCorpseAction::GiveUp(char const* why)
         DcActionShared::DisableDungeonClear(botAI,
                                             "Couldn't get back into the dungeon after dying \xe2\x80\x94 dungeon "
                                             "clear ended.",
-                                            DcRunRowRules::End::Failed);
+                                            DcRunRowRules::End::Failed, DcRunRowRules::kCauseNoWayBack);
     return false;
 }
 
