@@ -14,6 +14,9 @@
 
 class Player;
 
+// Without a caller that runs since pathing-instances PI5: ChunkedPathfinder::Build asks the server's search. It stays
+// compiled for the drain of DcPathWorker's jobs, which nothing submits any more, until both are deleted (PI6).
+//
 // StridedPathfinder replaces the v1 ChunkedPathfinder::Build with a
 // bee-line stride approach. Each stride asks PathGenerator for a path
 // shorter than its safe-output envelope (~180yd vs. PathGenerator's ~296yd
@@ -23,8 +26,8 @@ class Player;
 // don't change.
 //
 // Algorithm:
-//   1. If a hand-tuned anchor route is registered for the boss, use it.
-//   2. Otherwise, every stride, probe straight at the boss target. Detour
+//   1. The anchor route and the maps without path finding are ChunkedPathfinder::Build's.
+//   2. Every stride, probe straight at the boss target. Detour
 //      follows the real corridor around bends and returns either a full
 //      path (NORMAL) or a valid partial (INCOMPLETE, truncated at its
 //      74-poly cap); we chunk along that real corridor, advancing to the
@@ -48,17 +51,12 @@ public:
     // Build a chained path from the bot's current position to the boss
     // target. Caller (Advance) walks each segment sequentially.
     //
-    // skipLongRange skips the LongRangePathfinder primary tier (anchor route +
-    // strided fallback only). The async path uses this on the map thread after
+    // skipLongRange skips the LongRangePathfinder primary tier (strided
+    // fallback only). The async path uses this on the map thread after
     // the offloaded LongRangePathfinder build already came back unreachable, so
     // we don't redo that heavy A* synchronously just to reach the fallback.
     static Result Build(Player* bot, uint32 mapId, uint32 bossEntry, float tx, float ty, float tz,
                         uint32 maxStrides = 16, bool skipLongRange = false);
-
-    // Cheap reachability check. Equivalent to Build(...).reachable but
-    // exits as soon as one usable segment is produced. Used by the stall
-    // classifier and FindNearestReachableHostile.
-    static bool IsReachable(Player* bot, float tx, float ty, float tz);
 };
 
 #endif

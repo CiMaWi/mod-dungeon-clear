@@ -1458,15 +1458,7 @@ float DcEngageGeometry::DistAlongPathToClosedDoor(
 }
 bool DcEngageGeometry::IsReachable(Player* bot, float x, float y, float z)
 {
-    // Delegate to the chunked pathfinder. Strict PATHFIND_NORMAL was too
-    // restrictive — most dungeon boss-rooms exceed PathGenerator's ~296yd
-    // single-call cap, so the strict check returned false for every
-    // medium-distance boss and the tank stalled with "no navigable route"
-    // before getting a chance to walk the first chunk.
-    //
-    // The chunked check accepts a path with any forward progress and lets
-    // Advance walk the remaining chunks on subsequent ticks. The position-
-    // based stuck detector still catches truly unreachable destinations.
+    // The route builder's own search: a way of any length, no part of one.
     return ChunkedPathfinder::IsReachable(bot, x, y, z);
 }
 bool DcEngageGeometry::FightsParty(Player* bot, Unit* u)

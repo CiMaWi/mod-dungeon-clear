@@ -650,17 +650,9 @@ namespace DcActionShared
     // Rebuild the cached long-path when the boss entry changes or the TTL
     // expires. Idempotent — safe to call every Advance tick.
     //
-    // With DungeonClear.AsyncPathfinding ON (default) the heavy navmesh A* runs
-    // on DcPathWorker's background thread so it can't micro-stutter the map
-    // tick. This call then becomes: drain a finished job and install it, or (if
-    // a rebuild is due and nothing is in flight) submit one and keep serving the
-    // current path until it lands. Boss changes briefly clear the cache (no
-    // valid path for the new target exists yet); TTL refreshes keep walking.
-    //
-    // Hand-tuned anchor routes are cheap (snap-only, no A*) and must take
-    // precedence over the LongRange corridor, so when one is registered for the
-    // boss we build synchronously and skip the worker entirely. The worker only
-    // ever runs LongRangePathfinder::BuildCoreFromMesh.
+    // The route is built here, on the map's thread, by ChunkedPathfinder::Build: one search of the server's. Its time is
+    // the perf monitor's row "dungeon route" and the log's "route search" line. The worker's half below (the drain, the
+    // submit) runs the old search and gets no job any more; it goes with DcPathWorker (pathing-instances PI6).
     void EnsureLongPath(Player* bot, AiObjectContext* ctx, DcApproachState& appr,
                         DungeonBossInfo const& target)
     {
@@ -677,7 +669,8 @@ namespace DcActionShared
         if (bot->IsBeingTeleported())
             return;
 
-        bool const asyncEnabled = DcSettings::GetBool(bot, "AsyncPathfinding");
+        // DungeonClear.AsyncPathfinding is no longer read: the worker knows the old search only.
+        bool const asyncEnabled = false;
 
         // ---- 1. Drain a completed async build ----
         if (pendingJob)
@@ -798,12 +791,7 @@ namespace DcActionShared
             return;
         }
 
-        // ---- 3. Anchor route OR sync mode → build inline ----
-        // Anchor-route lookup is O(1)-ish and navmesh-only; a registered route
-        // means the synchronous build is cheap (no A*), so there's nothing to
-        // offload. Sync mode (toggle OFF) always builds inline.
-        // A map the core runs without pathfinding has no navmesh tile to offload
-        // a query against; its route is the builder's straight line, just as cheap.
+        // ---- 3. Build inline ----
         Map* map = bot->GetMap();
         bool hasAnchorRoute = false;
         bool directRoute = false;
@@ -819,7 +807,7 @@ namespace DcActionShared
             ChunkedPathfinder::Result built =
                 ChunkedPathfinder::Build(bot, target.mapId, target.entry, target.x, target.y, target.z);
             InstallLongPath(bot, ctx, appr, target, std::move(built), now,
-                            !asyncEnabled ? "sync" : directRoute ? "sync (no pathfinding)" : "sync (anchor route)");
+                            directRoute ? "sync (no pathfinding)" : hasAnchorRoute ? "sync (anchor route)" : "sync");
             return;
         }
 

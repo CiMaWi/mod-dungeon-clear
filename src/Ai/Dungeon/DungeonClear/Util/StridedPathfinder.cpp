@@ -8,14 +8,12 @@
 #include <algorithm>
 #include <cmath>
 
-#include "DisableMgr.h"
 #include "Log.h"
 #include "Map.h"
 #include "ModelIgnoreFlags.h"
 #include "PathGenerator.h"
 #include "Player.h"
 #include "Ai/Dungeon/DungeonClear/Data/DcNavPenaltyRegistry.h"
-#include "Ai/Dungeon/DungeonClear/Data/DungeonClearRouteRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonSpawnGraph.h"
 #include "Ai/Dungeon/DungeonClear/Util/CorridorCenter.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
@@ -248,24 +246,6 @@ namespace
         outPoints = std::move(candidate);
         return true;
     }
-
-    // The route on a map the core runs WITHOUT pathfinding: one straight segment
-    // to the target, shaped like an anchored leg (a single-point polyline the
-    // follower walks straight to). See the call site in Build for why.
-    StridedPathfinder::Result DirectRoute(float tx, float ty, float tz)
-    {
-        StridedPathfinder::Result result;
-        PathSegment seg;
-        seg.ex = tx;
-        seg.ey = ty;
-        seg.ez = tz;
-        seg.arriveRadius = ARRIVE_RADIUS;
-        seg.polyline.push_back(G3D::Vector3(tx, ty, tz));
-        result.segments.push_back(seg);
-        result.reachable = true;
-        result.complete = true;
-        return result;
-    }
 }
 
 StridedPathfinder::Result StridedPathfinder::Build(Player* bot, uint32 mapId, uint32 bossEntry, float tx, float ty,
@@ -285,18 +265,6 @@ StridedPathfinder::Result StridedPathfinder::Build(Player* bot, uint32 mapId, ui
         return result;
     }
 
-    // NO NAVMESH TO ROUTE ON. The core switches pathfinding off outright for Eye
-    // of Eternity and both Trials (DisableMgr::IsPathfindingEnabled), so their
-    // navmesh never loads a single tile: every Detour tier below answers "bot off
-    // navmesh", and Advance's FARFROMPOLY nudge then probes with PathGenerator —
-    // which on such a map answers every probe with a straight shortcut, so each
-    // nudge walked the tank another 5yd along +X. tr-20260910-233100-1: 23s of
-    // nudges between the Argent champion and the Black Knight marched the whole
-    // party out through the Trial of the Champion arena's north side. The core
-    // moves every unit on these maps in a straight line; route the same way.
-    if (!DisableMgr::IsPathfindingEnabled(map))
-        return DirectRoute(tx, ty, tz);
-
     // Snap the target so its position is guaranteed on-mesh. The boss list
     // values already snap, but Build() is also called for non-boss targets
     // (Advance recovery, IsReachable for arbitrary hostile pulls) where the
@@ -311,63 +279,6 @@ StridedPathfinder::Result StridedPathfinder::Build(Player* bot, uint32 mapId, ui
         }
         // Snap failure is OK — we still try to path to the original coord.
         // The final stride's failure mode will surface as failureReason.
-    }
-
-    // Anchor route fast-path: trust the hand-tuned data, walk anchors in
-    // order. Each anchor is snapped to the navmesh before we hand it off;
-    // anchors that won't snap are dropped with a log so the route author
-    // sees the typo at server start instead of getting a silent stall.
-    if (bossEntry)
-    {
-        Difficulty const difficulty = map->GetDifficulty();
-        if (std::vector<WaypointHint> const* hints = DungeonClearRouteRegistry::Get(mapId, difficulty, bossEntry))
-        {
-            for (WaypointHint const& h : *hints)
-            {
-                NavmeshSnap::Result const snapped = NavmeshSnap::Snap(map, h.x, h.y, h.z, STRIDE_SNAP_RADIUS);
-                if (!snapped.ok)
-                {
-                    // Off-mesh anchor → drop it. Pathing to the boss still
-                    // works via the next anchor (or the anchor-free stride
-                    // fallback if every anchor is bad).
-                    LOG_ERROR("playerbots",
-                              "[dungeon-clear] Anchor for map {} boss {} at ({:.1f}, {:.1f}, {:.1f}) "
-                              "is off the navmesh; dropping. Edit the override route or widen "
-                              "STRIDE_SNAP_RADIUS.",
-                              mapId, bossEntry, h.x, h.y, h.z);
-                    continue;
-                }
-                PathSegment seg;
-                seg.ex = snapped.x;
-                seg.ey = snapped.y;
-                seg.ez = snapped.z;
-                seg.arriveRadius = h.arriveRadius;
-                seg.anchored = true;
-                seg.jumpDown = HasFlag(h.flags, AnchorFlag::JUMP_DOWN);
-                seg.jumpGap = HasFlag(h.flags, AnchorFlag::JUMP_GAP);
-                seg.doorGoEntry = HasFlag(h.flags, AnchorFlag::DOOR_AHEAD) ? h.doorGoEntry : 0u;
-                // Anchored segments collapse to a single polyline point —
-                // no PathGenerator ran for this leg. The follower walks
-                // straight to the anchor.
-                seg.polyline.push_back(G3D::Vector3(snapped.x, snapped.y, snapped.z));
-                result.segments.push_back(seg);
-            }
-            // If every anchor was off-mesh the route is unusable — fall
-            // through to the anchor-free stride loop below.
-            if (!result.segments.empty())
-            {
-                PathSegment goal;
-                goal.ex = tx;
-                goal.ey = ty;
-                goal.ez = tz;
-                goal.arriveRadius = ARRIVE_RADIUS;
-                goal.polyline.push_back(G3D::Vector3(tx, ty, tz));
-                result.segments.push_back(goal);
-                result.reachable = true;
-                result.complete = true;
-                return result;
-            }
-        }
     }
 
     // PRIMARY producer: a single long-range Detour query (own big node pool +
@@ -631,35 +542,4 @@ StridedPathfinder::Result StridedPathfinder::Build(Player* bot, uint32 mapId, ui
               "[dungeon-clear] pathfind boss {}: exhausted {} strides, {} segment(s) (partial route)",
               bossEntry, maxStrides, result.segments.size());
     return result;
-}
-
-bool StridedPathfinder::IsReachable(Player* bot, float tx, float ty, float tz)
-{
-    if (!bot || !bot->IsInWorld())
-        return false;
-
-    // Lightweight gate: a single engine PathGenerator call on the shared
-    // pooled query — NO big-pool alloc, no smoothing, no CorridorCenter
-    // raycasts, no LOS screen. This is only a "does a navmesh corridor make
-    // forward progress toward the target" probe (used by boss selection and
-    // the stalled-fallback's nearest-hostile pick); the real route is built
-    // later by the full producer in EnsureLongPath, so routing quality is
-    // unchanged. Previously this delegated to Build(), which front-ran the
-    // whole LongRangePathfinder (a full-dungeon A* + ~2MB query) just to
-    // return a bool.
-    //
-    // PATHFIND_NORMAL is a complete path; PATHFIND_INCOMPLETE is a valid
-    // partial corridor truncated at Detour's 74-poly cap (a far-but-reachable
-    // target) — both count as reachable, matching Build's direct-probe tier.
-    // NOPATH / SHORT / SHORTCUT are straight-line non-corridors and don't.
-    PathGenerator gen(bot);
-    gen.CalculatePath(tx, ty, tz, /*forceDest*/ false);
-    uint32 const type = gen.GetPathType();
-    if (type & (PATHFIND_NOPATH | PATHFIND_SHORT | PATHFIND_SHORTCUT))
-        return false;
-    // NOT_USING_PATH (no mmap / flying / swimming) goes straight to the dest;
-    // treat as reachable, same as Build's TryProbe.
-    if (type & PATHFIND_NOT_USING_PATH)
-        return true;
-    return gen.GetPath().size() >= 2;
 }

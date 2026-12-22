@@ -340,10 +340,10 @@ void RegisterAzjolNerubRoster(std::vector<BossRosterPatch>& t)
 // anchor fast-path bypasses the filter entirely — a route authored here has to
 // price the water itself. t/TestAzjolNerubRouteProbe is the guard.
 //
-// StridedPathfinder::Build takes the anchor list as a fast path: each anchor
+// ChunkedPathfinder::Build takes the anchor list as a fast path: each anchor
 // becomes a one-point segment the follower walks to IN A STRAIGHT LINE, the
-// boss position is appended as the goal, and LongRangePathfinder is never
-// called. So every leg below has to be a straight walk, and every leg was
+// boss position is appended as the goal, and no search is ever
+// asked. So every leg below has to be a straight walk, and every leg was
 // validated against the live 601 mmtiles: sampled every 0.25yd, each sample on
 // a NAV_GROUND poly of the lower-kingdom component and at least 1.75yd from the
 // nearest wall edge — the mmap's own walkableRadius is 0.53.
