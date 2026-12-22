@@ -39,6 +39,7 @@ namespace
         {
             case Act::None: return "gone, the way is clear";
             case Act::FightWithNext: return "fought with the next boss";
+            case Act::LeaveToPullBack: return "left to the next boss's pull-back";
             case Act::NextBoss: return "a boss, now the next one";
             case Act::Pull: return "the next pull";
             case Act::WalkOn: return "walking on";
@@ -94,15 +95,14 @@ namespace
         std::optional<DungeonBossInfo> const next = nextValue->Get();
         if (!next.has_value())
             return;
-        // A pull-back boss is never walked to, so neither he nor what stands with him is named
-        // (BossPullbackRegistry; the advance rung leaves him out the same way)
-        if (BossPullbackRegistry::Find(bot->GetMapId(), next->entry))
-            return;
         Creature const* const nextBoss =
             next->kind == DungeonAnchorKind::Boss ? DcTargeting::GetLiveBoss(bot, context, next->entry) : nullptr;
 
         DcWayPullRules::Run facts;
         facts.nextEntry = next->entry;
+        // Never walked to, so neither he nor what stands with him is named (the advance rung leaves him out the same
+        // way); any other creature on the way to his camp is a pull as elsewhere
+        facts.nextPulledBack = BossPullbackRegistry::Find(bot->GetMapId(), next->entry) != nullptr;
         facts.choiceTaken = run.selectedBossEntry != 0 || EventRuns(context, bot->GetMapId());
         facts.togetherYd = sWorld->getFloatConfig(CONFIG_CREATURE_FAMILY_ASSISTANCE_RADIUS);
         for (ObjectGuid const& guid : by)
@@ -110,10 +110,11 @@ namespace
             Unit* const unit = ObjectAccessor::GetUnit(*bot, guid);
             DcWayPullRules::Blocker const blocker = Read(bot, context, unit, nextBoss);
             Act const act = DcWayPullRules::Decide(blocker, facts);
-            LOG_INFO("playerbots.dungeonclear", "[DC:{}] way blocked by {} ({:.1f}yd, {:.1f}yd from the next boss {}): {}",
+            LOG_INFO("playerbots.dungeonclear",
+                     "[DC:{}] way blocked by {} ({:.1f}yd, {:.1f}yd from the next boss {}): {}",
                      bot->GetName(), guid.ToString(), unit ? bot->GetExactDist(unit) : -1.0f, blocker.toNextBossYd,
                      next->entry, WordOf(act));
-            if (act == Act::None)
+            if (act == Act::None || act == Act::LeaveToPullBack)
                 continue;
             DcWayPullRules::Keep(run.wayPulls, guid.GetRawValue(), act == Act::Pull);
             if (act != Act::NextBoss)

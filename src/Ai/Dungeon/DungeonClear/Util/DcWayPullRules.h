@@ -34,6 +34,7 @@ namespace DcWayPullRules
     struct Run
     {
         uint32_t nextEntry = 0;        // the next boss (an objective's entry matches no creature)
+        bool nextPulledBack = false;   // the next boss is fought at a camp and never walked to (BossPullbackRegistry)
         bool choiceTaken = false;      // a boss chosen before this one, or a running event, says what comes next
         float togetherYd = 0.0f;       // creatures this near each other fight together: the engine's assistance radius
     };
@@ -42,6 +43,7 @@ namespace DcWayPullRules
     {
         None,            // gone meanwhile: nothing to fight, the way is clear
         FightWithNext,   // the next boss, or what stands with him: his own path pulls it
+        LeaveToPullBack, // the same where he is pulled back: neither kept nor named, so no walk goes into his reach
         NextBoss,        // another boss: he becomes the next one
         Pull,            // the next pull
         WalkOn,          // no pull of its own: the driver walks on, and a fight it opens is fought
@@ -51,10 +53,9 @@ namespace DcWayPullRules
     {
         if (!b.alive)
             return Act::None;
-        if (b.bossEntry && b.bossEntry == run.nextEntry)
-            return Act::FightWithNext;
-        if (b.toNextBossYd >= 0.0f && b.toNextBossYd <= run.togetherYd)
-            return Act::FightWithNext;
+        if ((b.bossEntry && b.bossEntry == run.nextEntry) ||
+            (b.toNextBossYd >= 0.0f && b.toNextBossYd <= run.togetherYd))
+            return run.nextPulledBack ? Act::LeaveToPullBack : Act::FightWithNext;
         if (b.bossEntry)
             return b.bossOpen && !run.choiceTaken ? Act::NextBoss : Act::WalkOn;
         return b.attackable && !b.bossSummon ? Act::Pull : Act::WalkOn;

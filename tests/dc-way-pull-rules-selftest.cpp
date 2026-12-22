@@ -77,6 +77,12 @@ void CaseDecide()
     Check(Decide(Trash(0.2f), Facts()) == Act::FightWithNext, "a companion is pulled away from the next boss");
     Check(Decide(Trash(10.0f), Facts()) == Act::FightWithNext, "the assistance radius is not included");
     Check(Decide(Trash(10.1f), Facts()) == Act::Pull, "trash past the assistance radius is not pulled");
+    // A next boss who is pulled back to a camp: he and what stands with him are not named, trash on the way is a pull
+    Run pulledBack = Facts();
+    pulledBack.nextPulledBack = true;
+    Check(Decide(Boss(NEXT, 0.0f), pulledBack) == Act::LeaveToPullBack, "a pulled-back boss is walked to");
+    Check(Decide(Trash(5.0f), pulledBack) == Act::LeaveToPullBack, "a pulled-back boss's companion is walked to");
+    Check(Decide(Trash(), pulledBack) == Act::Pull, "trash on the way to a pull-back camp is no pull");
     // A summon: its boss owns it
     Blocker summon = Boss(NEXT, 30.0f);
     summon.bossSummon = true;
