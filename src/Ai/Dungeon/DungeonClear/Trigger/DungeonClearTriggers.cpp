@@ -37,6 +37,8 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcCombatFlag.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcEngageGeometry.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcHazard.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcHoldTrace.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcNoFight.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLootPolicy.h"
 #include "Ai/Dungeon/DungeonClear/Data/DcHazardRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcNoStopZone.h"
@@ -51,6 +53,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcStrandedRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStuckCombatRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSmartRest.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcSmartRestDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearMath.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTickMemo.h"
 #include "Ai/Dungeon/DungeonClear/Action/BetterLootRollAction.h"
@@ -1268,7 +1271,7 @@ namespace
         // the trigger goes inert (target 0; between-rests suppression is the
         // multiplier's job, so nothing fires against a 0-multiplier).
         if (DcSettings::GetBool(bot, "SmartRest"))
-            return DcSmartRest::IsLatched(tank) ? 100 : 0;
+            return DcSmartRest::IsLatched(tank) ? DcSmartRestDecision::kMealTargetPct : 0;
 
         uint32 const configured = DcSettings::GetUInt(bot, key);
 
@@ -1879,14 +1882,13 @@ bool DungeonClearObjectiveEngageCombatTrigger::IsActive()
     if (!map || !map->IsDungeon())
         return false;
 
-    // While the active objective's event HAS a KillCreature-ENGAGE step. anyStep:
+    // While the active objective's event HAS a KillCreature-ENGAGE step:
     // arm even during the leading MoveTo (step 0), so a sapper that flags us into
     // combat before the tank reaches the anchor (and the non-combat driver advances
     // to the engage step) still gets its stealth broken — that pre-arrival window
     // is the exact deadlock this rung exists to break.
-    uint32 entry = 0;
-    float search = 0.0f;
-    if (!DungeonEventExecutor::ActiveEngageStep(context, entry, search, /*anyStep*/ true))
+    EventStep const* step = DungeonEventExecutor::ObjectiveEngageStep(context);
+    if (!step)
         return false;
 
     // Deadlock signature: a live creature of the step's entry sits nearby and is
@@ -1897,7 +1899,7 @@ bool DungeonClearObjectiveEngageCombatTrigger::IsActive()
     // nearest instance as the probe is sufficient: if the nearest is detectable the
     // party is NOT deadlocked (stock combat has a target and makes progress), and a
     // farther stealthed one becomes the nearest once that kill completes.
-    Creature* c = bot->FindNearestCreature(entry, search, /*alive*/ true);
+    Creature* c = DungeonEventExecutor::FindKillTarget(bot, *step);
     if (!c)
         return false;
     if (bot->CanSeeOrDetect(c))
@@ -2074,6 +2076,11 @@ bool DungeonClearBreakStuckCombatTrigger::IsActive()
     // combat ladder, so stamping here keeps the heartbeat live for the whole of a
     // fight, when the non-combat ladder above is not being evaluated at all.
     DcTickHeartbeat::Stamp(context);
+    // Both engines run this rung, so every member looks for a creature nobody can reach here (dungeons WF1b), and the
+    // leader's hold is traced from here (dungeons WF1a).
+    DcNoFight::Tick(bot);
+    if (IsEnabled(context, bot))
+        DcHoldTrace::Note(bot);
 
     // Only meaningful while flagged in combat. Out of combat -> nothing to break;
     // reset the streak so a fresh stall later starts its clock clean.

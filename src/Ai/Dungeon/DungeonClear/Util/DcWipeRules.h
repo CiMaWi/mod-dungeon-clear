@@ -133,21 +133,25 @@ namespace DcWipeRules
         return Rise::Rejoin;
     }
 
-    // A ghost past kRecoveryMs (or with no entrance on its map) gives up its way back.
+    // A ghost past kRecoveryMs (or with no entrance on its map) gives up its way back. The owner's ends the run.
     enum class GiveUp : uint8_t
     {
         Healer,       // a member: the spirit healer; the run goes on without it (after a wipe the hold ends at
                       // its bound)
-        EndWipedOut,  // the owner after a wipe: the run ends wiped out (WD3b)
-        EndFailed,    // the owner's own way back: the run fails and the members inside leave (WD.23's walk out)
+        EndWipedOut,  // the owner after a wipe, or its own way back with nobody inside: wiped out (WD3b, WF.13)
+        EndFailed,    // the owner's own way back with members inside: the run fails and they leave (WD.23's walk out)
     };
 
-    inline GiveUp OnGiveUp(bool owner, bool alone)
+    // `memberInside`: another member online is on the run's map, alive or not.
+    inline GiveUp OnGiveUp(bool owner, bool alone, bool memberInside)
     {
         if (!owner)
             return GiveUp::Healer;
-        return alone ? GiveUp::EndFailed : GiveUp::EndWipedOut;
+        return alone && memberInside ? GiveUp::EndFailed : GiveUp::EndWipedOut;
     }
+
+    // The `wipe all` row an ending own way back still owes; after a wipe the row is already written.
+    inline bool GiveUpWritesWipe(GiveUp decision, bool alone) { return alone && decision == GiveUp::EndWipedOut; }
 
     // The row a member writes when it rises inside after its own way back (index = the place, value 0).
     inline char const* BackWord() { return "back"; }
@@ -297,6 +301,7 @@ struct DcWipeRecovery
     bool leaveAfter = false;   // the run ended at this wipe: once risen inside, the member leaves (WD3a's way out)
     uint32_t map = 0;          // the run's map: the ghost walks to the zone line that leads there
     uint32_t instanceId = 0;   // the run's instance
+    uint32_t point = 0;        // the owner's own way back: the run's place at its death, for a late `wipe all` row
     uint32_t sinceMs = 0;      // getMSTime() of the wipe (never 0)
     uint32_t triggerId = 0;    // the entrance zone line the ghost walks to (0: not chosen yet)
     uint32_t triggerSentMs = 0;

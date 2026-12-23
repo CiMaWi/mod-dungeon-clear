@@ -10,6 +10,7 @@
 
 class AiObjectContext;
 class Player;
+struct DcRunState;
 
 // Engine glue for Smart Rest (the hysteresis rest latch — see
 // DcSmartRestDecision.h for the semantics). This is the only place the feature
@@ -31,6 +32,16 @@ namespace DcSmartRest
     // within a tick: same live snapshot + stored latch => same verdict, so the
     // strict and loose memo slots may both call it safely.
     bool UpdateLatch(Player* leader, AiObjectContext* leaderCtx);
+
+    // Start a rest whatever the triggers say: after a wipe the party stands at
+    // about half health and mana, above them. The latch then ends by the ordinary
+    // rules (release bars, timeout, nobody can eat). Call only when Enabled.
+    void BeginRest(DcRunState& run);
+
+    // The same before a scripted stage, whose muster asks for more than the
+    // triggers do; but not in the pause after a timed-out rest: a member that
+    // cannot drink would cost the party a second full timeout at once.
+    void BeginRestUnlessPaused(DcRunState& run);
 
     // Cross-bot read for followers (triggers/multiplier): reads the latch off
     // the resolved party tank's own context — the same pattern the ZF

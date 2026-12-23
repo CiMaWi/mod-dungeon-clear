@@ -246,15 +246,21 @@ DungeonClear.RestManaPct = 0
 #        Boss pulls are special-cased: at the boss the party always rests mana
 #        back up to ~90% before pulling, whatever the triggers say — a hard
 #        boss is never opened on a party just above its trash thresholds.
+#        No rest begins, and a running one ends, while nobody can eat (a combat
+#        flag with no fight behind it); a rest lasts 3 minutes at the most. A
+#        party that starts again after a wipe begins with a rest.
 #        While on, the legacy RestHealthPct/RestManaPct targets are ignored.
-#        Overridable per run from the companion addon.
-#            0 = off (legacy rest behavior)
+#        On in dungeons; raids keep the legacy gate (see RAID DEFAULTS), where
+#        one member of 40 would stop everybody. Overridable per run from the
+#        companion addon.
+#            0 = off (legacy: the leader waits for 85% health and 65% mana of
+#                every member, and a bot eats by itself only below 45% / 40%)
 #            1 = on
 #
-#        Default: 0
+#        Default: 1 (raids: 0)
 #
 
-DungeonClear.SmartRest = 0
+DungeonClear.SmartRest = 1
 
 #
 #    DungeonClear.SmartRestHealthPct
@@ -1456,13 +1462,11 @@ DungeonClear.SpectateSpeed = 2.5
 #    still keeps a lvl-70 elite's clamped 45yd notice out of band.
 # DungeonClear.TrashWidthCap.Heroic = 42.0
 
-#    Smart Rest is NOT part of the heroic profile. It was, briefly, forced on
-#    with high triggers; it made heroic runs crawl, because the high triggers
-#    latch the whole party at nearly every pack and the stop-and-eat cycles cost
-#    more run time than the deaths they prevent. It is opt-in on both
-#    difficulties now (DungeonClear.SmartRest above, or the addon per run). To
-#    bring it back for heroics only, uncomment these:
-# DungeonClear.SmartRest.Heroic = 1
+#    Smart Rest has no heroic values: its low triggers hold on both
+#    difficulties. The heroic profile briefly used higher ones, and heroic runs
+#    crawled: they latch the whole party at nearly every pack, and the
+#    stop-and-eat cycles cost more run time than the deaths they prevent. To
+#    try them for heroics only, uncomment these:
 # DungeonClear.SmartRestHealthPct.Heroic = 70
 # DungeonClear.SmartRestDpsManaPct.Heroic = 35
 # DungeonClear.SmartRestHealerManaPct.Heroic = 60
@@ -1484,6 +1488,10 @@ DungeonClear.SpectateSpeed = 2.5
 #    dungeon spread would hold the advance behind every straggler. (The clamp
 #    ceiling for overrides is 120.)
 # DungeonClear.PartyMaxSpread.Raid = 40
+
+#    Smart Rest stops everybody when one member is under its trigger; with 10-40
+#    members that is nearly always. Raids keep the readiness quorum below.
+# DungeonClear.SmartRest.Raid = 0
 
 #    Raid-only settings (no ".Raid" suffix — these keys are consulted only on
 #    raid maps in the first place).

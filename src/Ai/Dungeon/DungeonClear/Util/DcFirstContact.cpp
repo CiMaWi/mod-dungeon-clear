@@ -9,6 +9,7 @@
 #include "Ai/Dungeon/DungeonClear/DcPullContext.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcHoldTrace.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearTuning.h"
@@ -106,14 +107,14 @@ void DcFirstContact::OnEnterCombat(Player* bot, Unit* enemy)
     // party member per fight — a handful per pack, not a per-tick stream.
     DC_PULL_INFO("[DC:{}] first contact: {}{} (entry {}) at {:.1f}yd, {} from its "
                  "spawn, refs={} | party already fighting: {} | pull phase {} camp {} "
-                 "stage {}",
+                 "stage {} | {}",
                  bot->GetName(), enemy->GetName(), isObjective ? " [OBJECTIVE]" : "",
                  entry, bot->GetExactDist(enemy),
                  homeDist >= 0.0f ? Acore::StringFormat("{:.1f}yd", homeDist)
                                   : std::string("n/a"),
                  refs, alreadyFighting,
                  static_cast<uint32>(pull.phase), pull.HasCamp() ? "set" : "none",
-                 pull.scriptedStage);
+                 pull.scriptedStage, DcHoldTrace::ActWord(bot, enemy));
 
     // An OBJECTIVE arriving with the party already fighting is the shape that has
     // no other record anywhere, so it gets its own greppable line at WARN. This is

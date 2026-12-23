@@ -20,6 +20,7 @@
 #include "Timer.h"
 
 #include "Ai/Dungeon/DungeonClear/Util/DcChessConductor.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcHoldTraceRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeftBehindRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcProgressWatchdog.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunProgress.h"
@@ -79,6 +80,11 @@ struct DcTestExtra
 };
 
 struct DcExitWalk;  // Util/DcExitWalk.h
+
+namespace DcNoFightRules
+{
+struct Memory;  // Util/DcNoFightRules.h
+}
 
 struct DcRunState
 {
@@ -186,9 +192,10 @@ struct DcRunState
     // followers read it through the party tank (DcSmartRest::IsLatched). Combat does
     // NOT clear it — a patrol interrupting the rest goes inert (out-of-combat
     // triggers), then the still-set latch resumes the rest afterwards. The timeout
-    // clock deliberately spans such interruptions.
+    // clock counts at most 30 s of each interruption (DcSmartRestDecision::ClockStart).
     bool   smartRestLatched   = false;  // party is in a full-rest cycle
     uint32 smartRestSinceMs   = 0;      // getMSTime() when latched (timeout clock)
+    uint32 smartRestSeenMs    = 0;      // the latch's last evaluation (a gap is an interruption)
     uint32 smartRestRearmAtMs = 0;      // after a timeout release: no re-latch before this
 
     // === post-combat rez recovery (leader-owned, written cross-bot) ===============
@@ -272,6 +279,12 @@ struct DcRunState
     // The leader's wait on a member left behind (dungeons WD20, DcLeftBehindRules): one stretch per member, kept by
     // Util/DcLeftBehind.cpp, ended by the member inside the gate, another stray, or the recovery's bound.
     DcLeftBehindRules::Stretch leftBehind;
+    // What holds the leader, for the log (dungeons WF1a, Util/DcHoldTrace.h).
+    DcHoldTraceRules::Watch holdTrace;
+    // The creatures nobody can reach that the party leaves alone (dungeons WF1b, Util/DcNoFight.h), on the run's owner;
+    // null until a member was in combat. And each bot's own clock of its look at them.
+    std::shared_ptr<DcNoFightRules::Memory> noFight;
+    uint32 noFightTickMs = 0;
 
     // === a fight that never ends (dungeons WD17, DcStuckCombatRules) ==============
     // The party's force-clears at the run's point (any member's, kept on the run's owner): the bound writes one

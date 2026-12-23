@@ -143,16 +143,23 @@ inline constexpr DcSettingDef kDcSettings[] =
     // tops mana off to the release bar first, whatever the triggers say. OFF =
     // the legacy rest behavior, untouched.
     //
-    // NO HEROIC LAYER, deliberately. The heroic profile briefly forced Smart
-    // Rest on (with high triggers) on the theory that entering a heroic pull at
-    // 40% mana was the other half of the over-pull problem. In practice it made
-    // heroic runs crawl: the high triggers latch the whole party at nearly every
-    // pack, and the stop-and-eat cycles cost far more run time than the deaths
-    // they prevented. Smart Rest is now purely opt-in on BOTH difficulties —
-    // conf, or the addon per run. Re-adding a heroic default here also means
-    // re-adding the four keys to the pinned membership list in
+    // ON in dungeons (dungeons-3 WF2b), with the low triggers below. The legacy
+    // gate waits for 85 % health and 65 % mana of every member, but a bot starts
+    // a meal of its own only below 45 % / 40 % (Playerbots.LowHealth /
+    // MediumMana): in between the party stood and nobody drank. A latched rest
+    // makes everybody eat and drink, so whoever is waited for is recovering.
+    //
+    // RAIDS KEEP THE LEGACY GATE (raid value 0): one member of 40 under its
+    // trigger would stop all of them; the quorum (RaidReadyQuorumPct) does not.
+    //
+    // NO HEROIC LAYER, deliberately. The heroic profile briefly raised the
+    // triggers (health 70, dealers 35, healer 60), and heroic runs crawled: high
+    // triggers latch the whole party at nearly every pack, and the stop-and-eat
+    // cycles cost far more run time than the deaths they prevented. The low
+    // triggers hold on both difficulties. Re-adding a heroic default here also
+    // means re-adding the keys to the pinned membership list in
     // t/TestSettingsRegistry.cpp.
-    { "SmartRest",              DcType::Bool,   0,   0,   1,  true  },
+    { "SmartRest",              DcType::Bool,   1,   0,   1,  true, kDcNoHeroic, 0 },
     { "SmartRestHealthPct",     DcType::UInt,  50,   0, 100,  true  },
     { "SmartRestDpsManaPct",    DcType::UInt,  10,   0, 100,  true  },
     { "SmartRestHealerManaPct", DcType::UInt,  40,   0, 100,  true  },

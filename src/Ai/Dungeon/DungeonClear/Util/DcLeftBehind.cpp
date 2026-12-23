@@ -11,6 +11,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcCombatFlag.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeftBehindRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcNoFight.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 
 #include <algorithm>
@@ -194,6 +195,9 @@ namespace DcLeftBehind
     {
         if (!leader || !context || !leader->IsAlive())
             return Move::None;
+        // Held by a creature nobody can reach, the party goes back to rest out of its reach (dungeons WF1b).
+        if (bool riding = false; DcNoFight::StepBack(leader, stepTo, riding))
+            return riding ? Move::Riding : Move::Step;
         Player* owner = nullptr;
         PlayerbotAI* const ownerAI = OwnerOf(leader, owner);
         Group* const group = leader->GetGroup();
