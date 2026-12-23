@@ -757,7 +757,7 @@ Unit* DcTargeting::FindPullTarget(PlayerbotAI* botAI, DungeonBossInfo const& nex
     DcPullContext const& pullCtx =
         context->GetValue<DcPullContext&>(DcKey::PullContext)->Get();
     if (next.kind == DungeonAnchorKind::Boss &&
-        BossPullbackRegistry::Find(bot->GetMapId(), next.entry) &&
+        BossPullbackRegistry::Find(bot, bot->GetMapId(), next.entry) &&
         (pullCtx.bossPullback || DcTickMemoAccess::AtBossEngage(bot, context, next)))
     {
         Creature* const pullbackBoss = GetLiveBoss(bot, context, next.entry);
@@ -1286,7 +1286,7 @@ bool DcTargeting::ResetCompletionLatchesForNewInstance(Player* bot, AiObjectCont
 }
 bool DcTargeting::RoomHoldsBossPull(Player* bot, AiObjectContext* ctx, DungeonBossInfo const& next)
 {
-    if (!bot || !ctx || !RoomAggroRegistry::Find(bot->GetMapId(), next.entry))
+    if (!bot || !ctx || !RoomAggroRegistry::Find(bot, bot->GetMapId(), next.entry))
         return false;
 
     auto* value = ctx->GetValue<GuidVector>(DcKey::RoomTrashRemaining);
@@ -1306,7 +1306,7 @@ bool DcTargeting::IsRoomClearActive(Player* bot, AiObjectContext* ctx)
         ctx->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Get();
     if (!next.has_value())
         return false;
-    if (!RoomAggroRegistry::Find(bot->GetMapId(), next->entry))
+    if (!RoomAggroRegistry::Find(bot, bot->GetMapId(), next->entry))
         return false;
 
     // Cheap cached read first; the envelope probe (level-reachability) runs only
@@ -1335,7 +1335,7 @@ bool DcTargeting::IsPullbackBossDue(Player* bot, AiObjectContext* ctx)
         ctx->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Get();
     if (!next.has_value() || next->kind != DungeonAnchorKind::Boss)
         return false;
-    if (!BossPullbackRegistry::Find(bot->GetMapId(), next->entry))
+    if (!BossPullbackRegistry::Find(bot, bot->GetMapId(), next->entry))
         return false;
 
     // At the ANCHOR (IsAtBossEngage measures the anchor for a pull-back boss), and
@@ -1357,7 +1357,7 @@ bool DcTargeting::RoomClearForcesAdvanced(Player* bot, AiObjectContext* ctx)
         ctx->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Get();
     if (!next.has_value())
         return false;
-    RoomAggroBoss const* room = RoomAggroRegistry::Find(bot->GetMapId(), next->entry);
+    RoomAggroBoss const* room = RoomAggroRegistry::Find(bot, bot->GetMapId(), next->entry);
     if (!room || room->pullOutRadius <= 0.0f)
         return false;
 
@@ -1375,7 +1375,7 @@ float DcTargeting::ActiveRoomSkirt(Player* bot, AiObjectContext* ctx)
         ctx->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Get();
     if (!next.has_value())
         return 0.0f;
-    float const skirt = RoomAggroRegistry::SkirtOverride(bot->GetMapId(), next->entry);
+    float const skirt = RoomAggroRegistry::SkirtOverride(bot, bot->GetMapId(), next->entry);
     if (skirt <= 0.0f)
         return 0.0f;
 
@@ -1391,7 +1391,7 @@ RoomAggroBoss const* DcTargeting::ActiveRoomCampBox(Player* bot, AiObjectContext
         ctx->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Get();
     if (!next.has_value())
         return nullptr;
-    RoomAggroBoss const* room = RoomAggroRegistry::Find(bot->GetMapId(), next->entry);
+    RoomAggroBoss const* room = RoomAggroRegistry::Find(bot, bot->GetMapId(), next->entry);
     if (!room || !room->hasCampBox)
         return nullptr;
 
@@ -1463,7 +1463,7 @@ namespace
         RoomPickOrder order;
         if (std::optional<DungeonBossInfo> const next =
                 ctx->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Get())
-            if (RoomAggroBoss const* const room = RoomAggroRegistry::Find(bot->GetMapId(), next->entry))
+            if (RoomAggroBoss const* const room = RoomAggroRegistry::Find(bot, bot->GetMapId(), next->entry))
             {
                 order.offLevelLast = room->detourReachable;
                 order.bossSideLast = room->bossSideLastRadius;

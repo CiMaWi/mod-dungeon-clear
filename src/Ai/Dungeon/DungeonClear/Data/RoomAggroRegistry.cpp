@@ -5,6 +5,8 @@
 
 #include "RoomAggroRegistry.h"
 
+#include "Ai/Dungeon/DungeonClear/Data/DcBossKnowledgeBot.h"
+
 #include <algorithm>
 
 namespace
@@ -310,6 +312,18 @@ RoomAggroBoss const* RoomAggroRegistry::Find(uint32 mapId, uint32 bossEntry)
         if (b.mapId == mapId && b.bossEntry == bossEntry)
             return &b;
     return nullptr;
+}
+
+RoomAggroBoss const* RoomAggroRegistry::Find(Player* bot, uint32 mapId, uint32 bossEntry)
+{
+    bool const applies = DcBossKnowledge::Applies(bot, DcBossKnowledge::Registry::RoomAggro, mapId, bossEntry);
+    return applies ? Find(mapId, bossEntry) : nullptr;
+}
+
+float RoomAggroRegistry::SkirtOverride(Player* bot, uint32 mapId, uint32 bossEntry)
+{
+    RoomAggroBoss const* b = Find(bot, mapId, bossEntry);
+    return b ? b->skirtRadius : 0.0f;
 }
 
 float RoomAggroRegistry::SkirtOverride(uint32 mapId, uint32 bossEntry)

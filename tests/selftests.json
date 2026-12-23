@@ -1,6 +1,14 @@
 {
     "tests": [
         {
+            "file": "dc-boss-knowledge-selftest.cpp",
+            "includes": [
+                "src",
+                "../mod-playerbots/src/Bot"
+            ],
+            "success": "dc-boss-knowledge: \\d+ passed, 0 failed"
+        },
+        {
             "file": "dc-run-rows-selftest.cpp",
             "includes": [
                 "src"

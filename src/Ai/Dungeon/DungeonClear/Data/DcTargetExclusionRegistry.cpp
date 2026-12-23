@@ -5,6 +5,7 @@
 
 #include "DcTargetExclusionRegistry.h"
 
+#include "Ai/Dungeon/DungeonClear/Data/DcBossKnowledgeBot.h"
 #include "Creature.h"
 #include "GameObject.h"
 #include "InstanceScript.h"
@@ -305,7 +306,8 @@ bool DcTargetExclusionRegistry::IsExcluded(Player* bot, uint32 mapId, uint32 ent
         {
             if (forTank && !r.alsoTank)
                 return false;
-            return !r.inForce || r.inForce(bot);
+            return DcBossKnowledge::Applies(bot, DcBossKnowledge::Registry::TargetExclusion, mapId, entry) &&
+                   (!r.inForce || r.inForce(bot));
         }
     return false;
 }

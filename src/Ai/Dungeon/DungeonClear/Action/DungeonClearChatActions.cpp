@@ -731,7 +731,7 @@ bool DcBossesAction::Execute(Event event)
     {
         if (info.kind != DungeonAnchorKind::Boss)
             continue;
-        if (!RoomAggroRegistry::Find(bot->GetMapId(), info.entry))
+        if (!RoomAggroRegistry::Find(bot, bot->GetMapId(), info.entry))
             continue;
         if (!haveRoomAggroBoss || BossOrderKey(info) < roomAggroBossKey)
         {
@@ -962,7 +962,7 @@ bool DcBossesAction::Execute(Event event)
     {
         if (info.kind != DungeonAnchorKind::Boss)
             continue;
-        if (!RoomAggroRegistry::Find(bot->GetMapId(), info.entry))
+        if (!RoomAggroRegistry::Find(bot, bot->GetMapId(), info.entry))
             continue;
         if (!haveRoomAggroIndex || BossOrderKey(info) < roomAggroBossIndex)
         {

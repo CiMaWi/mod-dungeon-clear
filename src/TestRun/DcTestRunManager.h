@@ -141,6 +141,7 @@ public:
     // `.dc test start ... trace=1`: arm the Pull Lab trace on a run just
     // started (by its runId). False when no live run has that id.
     bool EnableTrace(std::string const& runId);
+    bool SetKnows(std::string const& runId, bool all);
 
     std::string StatusText() const;
     bool IsActive() const { return !_runs.empty(); }

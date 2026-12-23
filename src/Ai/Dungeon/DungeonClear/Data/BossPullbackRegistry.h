@@ -94,6 +94,8 @@ struct BossPullback
     bool   summonWhenStuckBelow{false};
 };
 
+class Player;
+
 class BossPullbackRegistry
 {
 public:
@@ -101,6 +103,9 @@ public:
     // fought normally. Pure (no game state) so it is unit-testable on its own.
     // Linear scan; the table is tiny.
     static BossPullback const* Find(uint32 mapId, uint32 bossEntry);
+
+    // The same for a bot: nullptr too while the row is knowledge of a fight the bot does not know.
+    static BossPullback const* Find(Player* bot, uint32 mapId, uint32 bossEntry);
 
     // True iff `mapId` has any pull-back boss. Cheap early-out for the per-tick
     // callers (the engage gate and the camp guard) so a map with no rows pays one

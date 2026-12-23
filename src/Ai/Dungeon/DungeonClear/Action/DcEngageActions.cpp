@@ -561,7 +561,7 @@ std::optional<Position> DungeonClearEngageActionBase::RoomAggroSkirtPoint(Unit* 
         AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);
     if (!next.has_value())
         return std::nullopt;
-    if (!RoomAggroRegistry::Find(bot->GetMapId(), next->entry))
+    if (!RoomAggroRegistry::Find(bot, bot->GetMapId(), next->entry))
         return std::nullopt;
     if (AI_VALUE(GuidVector, DcKey::RoomTrashRemaining).empty())
         return std::nullopt;
@@ -1145,7 +1145,7 @@ bool DungeonClearEngageBossAction::Execute(Event event)
     // anchor and say why, rather than substituting the one behaviour that kills the
     // party. The pull re-arms on its own the next tick it can (the boss wanders
     // back, the abort latch clears at the Engage cleanup).
-    if (BossPullbackRegistry::Find(bot->GetMapId(), next->entry))
+    if (BossPullbackRegistry::Find(bot, bot->GetMapId(), next->entry))
     {
         DcMovement::StopBot(bot, DcMovement::Stop::Hold);
 

@@ -1051,7 +1051,7 @@ std::optional<Position> DcPullPlanner::ComputeSafeCamp(PlayerbotAI* botAI, Unit*
     // Cheap gates first (registry Find) — every pull in every dungeon gets here.
     if (std::optional<DungeonBossInfo> const next =
             ctx->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Get())
-        if (RoomAggroRegistry::Find(bot->GetMapId(), next->entry) &&
+        if (RoomAggroRegistry::Find(bot, bot->GetMapId(), next->entry) &&
             DcTargeting::IsRoomClearActive(bot, ctx))
             if (Creature* const boss = DcTargeting::GetLiveBoss(bot, ctx, next->entry))
                 if (!boss->IsInCombat())

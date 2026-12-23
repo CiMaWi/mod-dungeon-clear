@@ -131,6 +131,8 @@ struct RoomAggroBoss
     float  bossSideLastRadius{0.0f};
 };
 
+class Player;
+
 class RoomAggroRegistry
 {
 public:
@@ -138,10 +140,14 @@ public:
     // not a room-aggro boss. Linear scan — the table is small.
     static RoomAggroBoss const* Find(uint32 mapId, uint32 bossEntry);
 
+    // The same for a bot: nullptr too while it does not know the boss's fight (DcBossKnowledge).
+    static RoomAggroBoss const* Find(Player* bot, uint32 mapId, uint32 bossEntry);
+
     // The per-boss skirt override (yd) for (mapId, bossEntry), or 0 when the boss
     // is not flagged or carries no override. Callers widen their computed avoid
     // sphere to at least this. Pure — unit-testable.
     static float SkirtOverride(uint32 mapId, uint32 bossEntry);
+    static float SkirtOverride(Player* bot, uint32 mapId, uint32 bossEntry);
 
     // True when `entry` participates in the boss's room pull: either the boss
     // has no whitelist (any hostile counts) or `entry` is on the whitelist.

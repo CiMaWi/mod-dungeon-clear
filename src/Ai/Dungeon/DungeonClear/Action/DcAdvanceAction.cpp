@@ -2164,7 +2164,7 @@ bool DungeonClearAdvanceAction::Execute(Event /*event*/)
     // / DoPursue, which bee-lines at the creature's current position) can never
     // arm. Fetching the boss is the engage action's job, not the route's.
     bool const pullback =
-        BossPullbackRegistry::Find(bot->GetMapId(), next->entry) != nullptr;
+        BossPullbackRegistry::Find(bot, bot->GetMapId(), next->entry) != nullptr;
     Creature* const liveBoss =
         pullback ? nullptr : DcTargeting::GetLiveBoss(bot, context, next->entry);
     // The walk to this boss is the leader's own: the movement layer names it, so its keep-out does not hold the

@@ -9,6 +9,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -164,6 +165,8 @@ public:
     // reaches Monitoring, and score it with the ten oracles at teardown. Call
     // before Monitoring; a no-op afterwards.
     void EnableTrace() { _traceRequested = true; }
+    // What the run's bots know of the encounters instead of the book; set before they enter.
+    void SetKnows(bool all) { _knows = all; }
     // `.dc test start ... section=K` (pve-development WPE12): the run clears
     // section K alone (`dc sections` lists them) and ends when it is cleared.
     // It starts at K, with the sections before it left as a clear leaves them
@@ -401,6 +404,7 @@ private:
     void ArmTrace(Player* tank, AiObjectContext* ctx);
     void FinishTrace();
     bool _traceRequested = false;
+    std::optional<bool> _knows;
     std::unique_ptr<DcLabRecorder> _trace;
 
     // --- run identity (set in Create) --------------------------------------

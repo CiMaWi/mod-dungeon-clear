@@ -463,6 +463,17 @@ bool DcTestRunManager::EnableTrace(std::string const& runId)
     return false;
 }
 
+bool DcTestRunManager::SetKnows(std::string const& runId, bool all)
+{
+    for (std::unique_ptr<DcTestRunJob> const& job : _runs)
+        if (job->RunId() == runId)
+        {
+            job->SetKnows(all);
+            return true;
+        }
+    return false;
+}
+
 std::string DcTestRunManager::StatusText() const
 {
     if (_runs.empty())

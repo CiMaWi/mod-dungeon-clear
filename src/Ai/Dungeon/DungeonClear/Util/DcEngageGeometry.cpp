@@ -166,7 +166,7 @@ float DcEngageGeometry::BossEngageRange(Player* bot, AiObjectContext* ctx,
     // by the at-boss trigger until the room is clear (RoomAggroRegistry + trash
     // remaining), so this changes only WHERE the tank stands to clear, not when it
     // pulls.
-    if (RoomAggroRegistry::Find(bot->GetMapId(), boss.entry))
+    if (RoomAggroRegistry::Find(bot, bot->GetMapId(), boss.entry))
     {
         // The single-source sphere (same value the room-trash exclusion and the
         // skirt avoid-ring use). The standoff sits a fixed buffer OUTSIDE it; the
@@ -191,7 +191,7 @@ float DcEngageGeometry::RoomAggroSphereRadius(Player* bot, Creature* boss)
     // that WIDENS this avoid sphere when the raw aggro range under-states how far the
     // fight must stay away — a wide CallForHelp, summoned roamers that must not be
     // fought on top of the boss (Sepethrea). Never SHRINKS below the computed sphere.
-    float const skirt = RoomAggroRegistry::SkirtOverride(boss->GetMapId(), boss->GetEntry());
+    float const skirt = RoomAggroRegistry::SkirtOverride(bot, boss->GetMapId(), boss->GetEntry());
     return skirt > computed ? skirt : computed;
 }
 float DcEngageGeometry::PullCommitRange(Player* bot, Unit* target, float staticRange)
@@ -1012,7 +1012,7 @@ bool DcEngageGeometry::IsAtBossEngage(Player* bot, AiObjectContext* ctx,
     // engage action then runs the tag-and-drag that brings the boss to the party.
     // Deliberately skips the live-boss floor probe too — the boss is on the water
     // sheet, a different level by construction.
-    if (BossPullbackRegistry::Find(bot->GetMapId(), boss.entry))
+    if (BossPullbackRegistry::Find(bot, bot->GetMapId(), boss.entry))
     {
         float const engageRange = BossEngageRange(bot, ctx, boss, staticRange);
         return bot->GetDistance(boss.x, boss.y, boss.z) < engageRange;
@@ -1033,7 +1033,7 @@ bool DcEngageGeometry::WithinRoomClearWindow(Player* bot, AiObjectContext* ctx,
     if (!bot || !ctx)
         return false;
 
-    RoomAggroBoss const* room = RoomAggroRegistry::Find(bot->GetMapId(), boss.entry);
+    RoomAggroBoss const* room = RoomAggroRegistry::Find(bot, bot->GetMapId(), boss.entry);
     if (!room)
         return false;   // not a room-aggro boss — no room-clear window
 
@@ -1065,7 +1065,7 @@ bool DcEngageGeometry::TankReachedRoomByPath(Player* bot, AiObjectContext* ctx,
     if (!bot || !ctx)
         return false;
 
-    RoomAggroBoss const* room = RoomAggroRegistry::Find(bot->GetMapId(), boss.entry);
+    RoomAggroBoss const* room = RoomAggroRegistry::Find(bot, bot->GetMapId(), boss.entry);
     if (!room)
         return false;   // not a room-aggro boss — no room-clear envelope
 

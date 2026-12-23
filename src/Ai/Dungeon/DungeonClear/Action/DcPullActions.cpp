@@ -732,7 +732,7 @@ bool DungeonClearPullAction::Execute(Event /*event*/)
             //    yielding to it would just stand still forever. Commit now; the
             //    Advancing leg is what covers the (long) distance out to the boss.
             if (BossPullback const* pb =
-                    BossPullbackRegistry::Find(bot->GetMapId(), trash->GetEntry()))
+                    BossPullbackRegistry::Find(bot, bot->GetMapId(), trash->GetEntry()))
             {
                 pull.PublishCamp(Position(pb->campX, pb->campY, pb->campZ), now);
                 pull.bossPullback = true;
@@ -1360,7 +1360,7 @@ bool DungeonClearPullAction::Execute(Event /*event*/)
             //    before he arrives and does not wait on the engine flip.
             BossPullback const* const forceRow =
                 pull.bossPullback
-                    ? BossPullbackRegistry::Find(bot->GetMapId(), trash->GetEntry())
+                    ? BossPullbackRegistry::Find(bot, bot->GetMapId(), trash->GetEntry())
                     : nullptr;
             if (forceRow && forceRow->forceAggroRange > 0.0f)
             {
@@ -2035,7 +2035,7 @@ namespace
             // the camp fight is then with the trash and the boss never hears of
             // it (tr-20261027-025826-2, bats, twice). Re-forming retries the force.
             BossPullback const* const forceRow = aliveIdle
-                ? BossPullbackRegistry::Find(bot->GetMapId(), pulled->GetEntry())
+                ? BossPullbackRegistry::Find(bot, bot->GetMapId(), pulled->GetEntry())
                 : nullptr;
             bool const forced = forceRow && forceRow->forceAggroRange > 0.0f;
             if (forced)
@@ -2808,7 +2808,7 @@ bool DungeonClearPullManeuverAction::Execute(Event /*event*/)
                 // the way himself, exactly as he should. Opt-in per row on top of
                 // that (summonWhenStuckBelow) — relocating a boss is a big hammer.
                 BossPullback const* const row =
-                    BossPullbackRegistry::Find(bot->GetMapId(), pulled->GetEntry());
+                    BossPullbackRegistry::Find(bot, bot->GetMapId(), pulled->GetEntry());
                 if (row && row->summonWhenStuckBelow && pulled->IsInWater() &&
                     pulled->GetPositionZ() < camp.GetPositionZ())
                 {

@@ -32,6 +32,8 @@
 #include "Util/DcPlayerbotsConfig.h"
 #include "World.h"
 
+#include "Ai/World/Rpg/TestConstraints.h"
+#include "Ai/World/Rpg/TestOrders.h"
 #include "AiFactory.h"
 #include "Playerbots.h"
 #include "PlayerbotAI.h"
@@ -1162,6 +1164,20 @@ void DcTestRunJob::TickGrouping()
             if (Player* bot = ObjectAccessor::FindPlayer(slot.guid))
                 if (bot->GetGroup())
                     bot->RemoveFromGroup();
+
+        // A test's `knows=`: posted here, ticks before the teleport, so each bot holds the constraint when it
+        // copies what it knows on entering the map.
+        if (_knows)
+            for (Slot const& slot : _slots)
+                if (Player* bot = ObjectAccessor::FindPlayer(slot.guid))
+                    if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot))
+                    {
+                        TravelOrder order;
+                        order.on = *_knows ? TestConstraints::KNOWSALL : TestConstraints::KNOWSNONE;
+                        order.off = *_knows ? TestConstraints::KNOWSNONE : TestConstraints::KNOWSALL;
+                        order.postedMs = getMSTime();
+                        TravelOrders::Post(botAI, std::move(order));
+                    }
 
         // Direct group formation (the LFGMgr pattern) — no invite/accept
         // packet round-trips, and Create() makes the tank the leader.
