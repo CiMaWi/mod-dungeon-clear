@@ -221,6 +221,21 @@ namespace DcStrandedRecovery
         return DcSettings::GetBool(bot, "StrandedRecovery");
     }
 
+    // A leader in a fight runs the combat engine, where Evaluate has no rung: without this both clocks would carry the
+    // fight's time, and a member that stood back in it would be teleported on the first tick after.
+    void NoteFight(Player* leader)
+    {
+        PlayerbotAI* const ai = leader ? GET_PLAYERBOT_AI(leader) : nullptr;
+        if (!ai || !leader->IsAlive() || !DcCombatFlag::AnyPartyEngagement(leader))
+            return;
+        DcRunState& run = DcRun::Of(ai);
+        DcRunProgress::Stamp(run.progress, getMSTime());
+        if (!DcCombatFlag::IsEngaged(leader))
+            return;
+        run.strandedSinceMs = 0;
+        run.strandedRearm = static_cast<uint8>(DcStrandedDecision::Rearm::None);
+    }
+
     bool Evaluate(Player* bot)
     {
         if (!bot || bot->isDead())

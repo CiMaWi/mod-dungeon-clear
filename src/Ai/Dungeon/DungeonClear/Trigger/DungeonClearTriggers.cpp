@@ -2080,7 +2080,10 @@ bool DungeonClearBreakStuckCombatTrigger::IsActive()
     // leader's hold is traced from here (dungeons WF1a).
     DcNoFight::Tick(bot);
     if (IsEnabled(context, bot))
+    {
         DcHoldTrace::Note(bot);
+        DcStrandedRecovery::NoteFight(bot);
+    }
 
     // Only meaningful while flagged in combat. Out of combat -> nothing to break;
     // reset the streak so a fresh stall later starts its clock clean.
