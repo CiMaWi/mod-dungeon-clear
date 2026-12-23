@@ -54,6 +54,7 @@
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcSectionStart.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
 #include "TestRun/DcDiagSnapshot.h"
 #include "TestRun/DcTestComp.h"
@@ -90,6 +91,19 @@ namespace
     uint64 NowUnixMs()
     {
         return static_cast<uint64>(std::time(nullptr)) * 1000;
+    }
+
+    // The wing a row's sections are counted in: its own on a map of isolated
+    // wings, "" elsewhere.
+    std::string SectionWing(DcTestDungeonRegistry::Row const& row)
+    {
+        DungeonWingLayout const* const layout = DungeonWingRegistry::Get(row.mapId);
+        if (!layout || !layout->isolated)
+            return "";
+        for (char const* key : {row.token, row.wing})
+            if (key && DungeonWingRegistry::FindWing(*layout, key))
+                return key;
+        return "";
     }
 
     std::string MakeRunId()
@@ -287,6 +301,7 @@ void DcTestRunJob::InitIdentity(Player* gm, DcTestDungeonRegistry::Row const& ro
             _wingMask = wing->encounterMask;
         }
 
+    _sectionWing = SectionWing(row);
     _isScenario = DcTestDungeonRegistry::IsScenario(row);
     _focus = row.focusEntries;
     _success = row.success;
@@ -316,6 +331,21 @@ void DcTestRunJob::InitIdentity(Player* gm, DcTestDungeonRegistry::Row const& ro
     _record.stallGraceS = _limits.stallGraceMs / 1000;
     _record.noProgressS = _limits.noProgressMs / 1000;
     _record.overallS = _limits.overallTimeoutMs / 1000;
+}
+
+std::string DcTestRunJob::SectionRefusal(DcTestDungeonRegistry::Row const& row, uint32 section)
+{
+    if (DcTestDungeonRegistry::IsScenario(row))
+        return "'" + std::string(row.token) + "' is a scenario: section= needs a dungeon or raid";
+    std::string refusal;
+    DcSectionRules::Model const model =
+        DcSectionStart::BotlessModel(row.mapId, SectionWing(row), true, {row.x, row.y, row.z}, refusal);
+    if (!refusal.empty())
+        return refusal;
+    if (section > model.sections.size())
+        return "section " + std::to_string(section) + " is not in 1.." + std::to_string(model.sections.size()) +
+               " of '" + row.token + "' (dc sections " + std::to_string(row.mapId) + ")";
+    return "";
 }
 
 std::unique_ptr<DcTestRunJob> DcTestRunJob::Create(Player* gm, DcTestDungeonRegistry::Row const& row,
@@ -677,6 +707,8 @@ std::string DcTestRunJob::StatusLine() const
         out += ", gear " +
                (_gear.ilvl ? "ilvl<=" + std::to_string(_gear.ilvl) : std::string("unlimited")) +
                " " + DcTestGearTiers::QualityName(_gear.quality);
+    if (_section)
+        out += ", section " + std::to_string(_section);
     if (stage == Stage::Lab && _lab)
         out += ", lab " + _lab->Status();
     if (stage == Stage::Monitoring)
@@ -1530,6 +1562,11 @@ void DcTestRunJob::TickStarting()
 
     AiObjectContext* ctx = tankAI->GetAiObjectContext();
 
+    // The section start's settle and drives have clocks of their own
+    // (DcSectionStart::Tick), which end every one of them.
+    if (_sectionBegun && DcSectionStart::IsPending(_tankGuid))
+        return;
+
     // Run wing first (idempotent; re-asserted each tick until `dc on` takes): it
     // decides which boss list the roster read below — and the whole run — sees.
     // Explicit beats the fallback a bot may already have computed at the portal.
@@ -1540,8 +1577,9 @@ void DcTestRunJob::TickStarting()
 
     // A reused instance with dead bosses would flash an instant (false)
     // all-clear — refuse it rather than record a fake success. A wing-scoped run
-    // only cares about its own wing's bits.
-    if (InstanceScript* inst = DcTargeting::GetInstanceScript(tank))
+    // only cares about its own wing's bits. A section start sets the earlier
+    // sections' bits itself.
+    if (InstanceScript* inst = _sectionBegun ? nullptr : DcTargeting::GetInstanceScript(tank))
         if (uint32 const done = inst->GetCompletedEncounterMask() & (_wingMask ? _wingMask : ~0u))
         {
             FailSetup("stale instance: encounters already completed (mask " +
@@ -1630,6 +1668,9 @@ void DcTestRunJob::TickStarting()
             _record.bossesTotal = focused;
         }
 
+        if (_section && !ScopeToSection(tank))
+            return;
+
         // The event-telemetry block on the leader survives DcRunState::Reset()
         // (see DcRunState) — so it has to be cleared HERE, before `dc on`, or a
         // previous run's extras and progress count would leak into this one.
@@ -1653,11 +1694,45 @@ void DcTestRunJob::TickStarting()
         _dcOnIssued = true;
     }
 
-    // Retry `dc on` each tick until the enabled flag sticks (roster/context
-    // timing) or the stage times out.
-    tankAI->DoSpecificAction("dc on", Event("dc", "", FindGm()), true);
+    // A later section: its start does the earlier sections, moves the party
+    // there and starts the run itself; `dc on` here would start it too early.
+    if (_sectionFrom > 1)
+    {
+        if (!_sectionBegun)
+        {
+            std::string const reply =
+                DcSectionStart::Begin(tank, _sectionFrom, _sectionWing, DcSectionRules::Pos{_x, _y, _z});
+            if (reply.rfind("refused", 0) == 0)
+            {
+                FailSetup("start at section " + std::to_string(_sectionFrom) + " " + reply);
+                return;
+            }
+            _sectionBegun = true;
+            return;
+        }
+        if (!DcRun::Of(ctx).enabled)
+        {
+            FailSetup("the start at section " + std::to_string(_sectionFrom) +
+                      " was dropped (its reason is the DCSECTIONSTART warning in DungeonClear.log)");
+            return;
+        }
+    }
+    else
+        // Retry `dc on` each tick until the enabled flag sticks (roster/context
+        // timing) or the stage times out.
+        tankAI->DoSpecificAction("dc on", Event("dc", "", FindGm()), true);
     if (DcRun::Of(ctx).enabled)
     {
+        if (_section)
+        {
+            // As for a scenario below; a later section's start took the
+            // transition itself, before it marked what lies behind the party.
+            if (_sectionFrom <= 1)
+                DcTargeting::ResetCompletionLatchesForNewInstance(tank, ctx);
+            ApplyScenarioSkips(tank, ctx);
+            // The door and boss states the run starts with, one log line.
+            DcSectionStart::State(tank, _record.runId);
+        }
         if (_isScenario)
         {
             // Take the run-instance transition NOW, before filling Skipped. It
@@ -1697,9 +1772,58 @@ void DcTestRunJob::TickStarting()
         FailSetup("dc on did not take (look for 'DC command refused' in the DC log)");
 }
 
+bool DcTestRunJob::ScopeToSection(Player* tank)
+{
+    DcSectionRules::Pos const entrance{_x, _y, _z};
+    std::string refusal;
+    DcSectionRules::Model const model =
+        DcSectionStart::BotlessModel(_mapId, _sectionWing, true, entrance, refusal);
+    if (!refusal.empty() || _section > model.sections.size())
+    {
+        FailSetup("no section " + std::to_string(_section) + (refusal.empty() ? "" : ": " + refusal));
+        return false;
+    }
+    _sectionFrom = DcSectionStartRules::StartFor(_section, [&](uint32 section)
+    {
+        std::string const why = DcSectionStart::CannotStart(tank, section, _sectionWing, entrance);
+        if (!why.empty())
+            LOG_INFO("playerbots.dungeonclear", "TESTRUN {} section {} cannot be started directly: {}",
+                     _record.runId, section, why);
+        return why;
+    });
+    _record.sectionFrom = _sectionFrom;
+    _focus = DcSectionStartRules::EntriesOf(model, _sectionFrom, _section);
+    _sectionBosses.clear();
+    for (DcSectionRules::Point const& boss : model.sections[_section - 1].bosses)
+        _sectionBosses.push_back(boss.entry);
+
+    // What the run counts is what it clears. A section whose boss the live
+    // roster lacks would skip everything and flash an instant all-cleared.
+    _record.bossRoster.clear();
+    _record.bossesTotal = 0;
+    bool sectionBoss = false;
+    for (BossRef const& ref : _roster)
+        if (std::find(_focus.begin(), _focus.end(), ref.entry) != _focus.end())
+        {
+            ++_record.bossesTotal;
+            if (ref.isBoss)
+                _record.bossRoster.push_back(ref.name);
+            sectionBoss = sectionBoss || std::find(_sectionBosses.begin(), _sectionBosses.end(), ref.entry) !=
+                                             _sectionBosses.end();
+        }
+    if (!sectionBoss)
+    {
+        FailSetup("section " + std::to_string(_section) + "'s boss is not on this map's roster");
+        return false;
+    }
+    LOG_INFO("playerbots.dungeonclear", "TESTRUN {} section {}/{}, from section {}: {} of {} roster entries",
+             _record.runId, _section, model.sections.size(), _sectionFrom, _record.bossesTotal, _roster.size());
+    return true;
+}
+
 void DcTestRunJob::ApplyScenarioSkips(Player* tank, AiObjectContext* ctx)
 {
-    if (!_isScenario || !tank || !ctx)
+    if (_focus.empty() || !tank || !ctx)
         return;
     std::unordered_set<uint32>& skipped =
         ctx->GetValue<std::unordered_set<uint32>&>(DcKey::Skipped)->Get();
@@ -1850,6 +1974,11 @@ void DcTestRunJob::TrackEngagement(Player* tank)
         for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
             if (Player* member = ref->GetSource(); member && member != tank)
                 scan(member);
+
+    if (!_record.firstBossFightS && sample.bossEntry && rosterName(sample.bossEntry) &&
+        (!_section || std::find(_sectionBosses.begin(), _sectionBosses.end(), sample.bossEntry) !=
+                          _sectionBosses.end()))
+        _record.firstBossFightS = std::max<uint32>(_totalMs / 1000, 1);
 
     _engaged = DcTestRun::UpdateEngagement(_engaged, sample);
 }
@@ -2042,12 +2171,22 @@ void DcTestRunJob::TickMonitoring(uint32 dt)
         AiObjectContext* ctx = tankAI->GetAiObjectContext();
         DcRunState const& rs = DcRun::Of(ctx);
 
+        // A section ends when the run finds it cleared (its loot dealt with), not
+        // after the walk out of the instance that follows a whole map: that walk
+        // is minutes long and no part of the section. The next step reads the end.
+        if (_section && rs.enabled && rs.wayOut.stage != DcWalkOutRules::Stage::NotStarted &&
+            rs.wayOut.end == DcWalkOutRules::LegEnd::Done)
+        {
+            DcActionShared::DisableDungeonClear(tankAI, DcActionShared::kReasonAllCleared, DcRunRowRules::End::Done);
+            return;
+        }
+
         // Scenario scope + success. The skip fill is re-asserted every tick (see
         // ApplyScenarioSkips); the predicate is read straight off the instance
         // and latched by the pure grace clock, whose verdict the kernel folds in.
+        ApplyScenarioSkips(tank, ctx);
         if (_isScenario)
         {
-            ApplyScenarioSkips(tank, ctx);
             // No predicate = all-cleared is the only success, as on any row.
             if (_success.IsSet())
             {

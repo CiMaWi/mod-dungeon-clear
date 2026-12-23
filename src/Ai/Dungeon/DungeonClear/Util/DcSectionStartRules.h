@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -57,6 +59,9 @@
 // - The party starts once no creature of an earlier section died for kQuietMs (a death can start a timed sequence
 //   that summons more), the fixture sweeping every kSweepEveryMs, and at the latest after kSettleMaxMs; k = 1 starts
 //   at once.
+// - A test run of section k (`dc test start ... section=k`, pve-development WPE12) starts at k, or, where k cannot be
+//   started directly, at the last section before it that can (StartFor); its scope is the sections from there to k
+//   (EntriesOf), and it ends when all of them are cleared.
 namespace DcSectionStartRules
 {
     using DcSectionRules::Model;
@@ -394,6 +399,49 @@ namespace DcSectionStartRules
     inline bool Settled(Plan const& plan, uint32_t elapsedMs, uint32_t quietMs)
     {
         return plan.section <= 1 || quietMs >= kQuietMs || elapsedMs >= kSettleMaxMs;
+    }
+
+    // The argument of `section=`: a whole number of 1 or more; 0 for anything else.
+    inline uint32_t ParseSection(std::string const& text)
+    {
+        if (text.empty() || text.size() > 3 || text.find_first_not_of("0123456789") != std::string::npos)
+            return 0;
+        return static_cast<uint32_t>(std::strtoul(text.c_str(), nullptr, 10));
+    }
+
+    // Where the map's section 1 starts: the place the caller gives (a test run's own entrance), else the dungeon
+    // catalogue's, else the map's entrance trigger; none when nothing names one.
+    inline std::optional<Pos> ArrivalOf(std::optional<Pos> const& given, std::optional<Pos> const& catalogue,
+                                        std::optional<Pos> const& trigger)
+    {
+        return given ? given : catalogue ? catalogue : trigger;
+    }
+
+    // The section a run of section k starts at: k, else the last one before it that `refusalOf(section)` (empty: it
+    // can be started directly) does not refuse; section 1 is the entrance and is never asked.
+    template <class RefusalOf>
+    uint32_t StartFor(uint32_t k, RefusalOf&& refusalOf)
+    {
+        uint32_t from = k;
+        while (from > 1 && !refusalOf(from).empty())
+            --from;
+        return from;
+    }
+
+    // The roster entries of the sections first..last, bosses and anchors: what a run of them clears.
+    inline std::vector<uint32_t> EntriesOf(Model const& model, uint32_t first, uint32_t last)
+    {
+        std::vector<uint32_t> entries;
+        for (DcSectionRules::Section const& section : model.sections)
+        {
+            if (section.number < first || section.number > last)
+                continue;
+            for (DcSectionRules::Point const& boss : section.bosses)
+                entries.push_back(boss.entry);
+            for (DcSectionRules::Point const& anchor : section.anchors)
+                entries.push_back(anchor.entry);
+        }
+        return entries;
     }
 
     // The bits of a mask, counted (the bosses credited).

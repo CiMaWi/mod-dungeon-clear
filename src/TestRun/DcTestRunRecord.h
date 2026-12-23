@@ -165,7 +165,10 @@ namespace DcTestRunRecord
         //     compare them with a full-dungeon run of the same map.
         // 14: added loot (rare-or-better items received, and how: need/greed
         //     roll or a direct pickup).
-        std::uint32_t schema = 14;
+        // 15: added section, sectionFrom and firstBossFightS (WPE12). With a
+        //     section, bossesTotal / bossRoster count the sections sectionFrom
+        //     to section only.
+        std::uint32_t schema = 15;
         std::string runId;
         std::string planId;       // owning `.dc test plan`, "" for ad-hoc runs
         std::string dungeon;      // registry token
@@ -273,6 +276,14 @@ namespace DcTestRunRecord
             bool numeric = false;
         };
         std::vector<Extra> extras;
+
+        // `section=K` runs: the section asked for and the one the run started at
+        // (an earlier one where K cannot be started directly); 0 = the whole map.
+        std::uint32_t section = 0;
+        std::uint32_t sectionFrom = 0;
+        // Seconds since the run's start when a member first fought a roster boss
+        // (with a section: a boss of that section); 0 = none was fought.
+        std::uint32_t firstBossFightS = 0;
 
         // Full end-of-run diagnostic snapshot, captured before teardown
         // disbands the party. Serialized under "diag"; absent on records

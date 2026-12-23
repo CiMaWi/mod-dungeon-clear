@@ -751,7 +751,7 @@ public:
             return true;
 
         static constexpr char const* kUsage =
-            "Usage: .dc test start <dungeon> [heroic] [size=N|10|25] [level=N] [seed=N] "
+            "Usage: .dc test start <dungeon> [heroic] [section=K] [size=N|10|25] [level=N] [seed=N] "
             "[ilvl=N|none] [quality=normal|uncommon|rare|epic|legendary] [trace=1]\n"
             "   or: .dc test start <dungeon> party=Tank,Heal,Dps1,Dps2,... [heroic] [trace=1]";
 
@@ -760,6 +760,7 @@ public:
         uint32 level = 0;
         uint32 seed = 0;  // 0 = roll a random comp; seed=N replays a specific one
         uint32 size = 0;  // 0 = classic 5-man; size=N (or bare 10/25) fields a raid comp
+        uint32 section = 0;  // 0 = the whole map; section=K (`.dc sections <map>`) runs that section alone
         DcTestGearTiers::Spec gear;
         bool heroic = false;
         bool trace = false;  // Pull Lab trace + oracles (lab_traces/<runId>.jsonl)
@@ -795,6 +796,15 @@ public:
                 party = word.substr(6);
             else if (word.rfind("size=", 0) == 0)
                 size = static_cast<uint32>(std::strtoul(word.c_str() + 5, nullptr, 10));
+            else if (word.rfind("section=", 0) == 0)
+            {
+                section = DcSectionStartRules::ParseSection(word.substr(8));
+                if (!section)
+                {
+                    handler->SendSysMessage("section must be a whole number of 1 or more (.dc sections <map>).");
+                    return true;
+                }
+            }
             else if (word == "heroic")
                 heroic = true;
             else if (word.rfind("trace=", 0) == 0)
@@ -825,10 +835,10 @@ public:
             // Reject rather than silently ignore: somebody passing level= with a
             // roster believes it will be applied, and applying it would mean
             // relevelling their character.
-            if (level || seed || size || !gear.IsDefault())
+            if (level || seed || size || section || !gear.IsDefault())
             {
                 handler->SendSysMessage(
-                    "level=, seed=, size= and ilvl=/quality= do not apply to party= runs: the level "
+                    "level=, seed=, size=, section= and ilvl=/quality= do not apply to party= runs: the level "
                     "comes from the characters (they are never relevelled or re-geared) and the "
                     "roster is the comp (its length is the size).");
                 return true;
@@ -843,7 +853,7 @@ public:
                 return true;
             }
             DcTestRunManager::Instance().Start(issuer, token, level, seed, heroic, gear, &msg,
-                                               "", nullptr, &runId, size);
+                                               "", nullptr, &runId, size, section);
         }
         if (trace && !runId.empty() && DcTestRunManager::Instance().EnableTrace(runId))
             msg += " [trace armed: oracles scored at teardown]";

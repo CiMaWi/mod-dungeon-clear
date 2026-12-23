@@ -48,7 +48,7 @@ bool DcTestRunManager::Start(Player* gm, std::string const& dungeonToken,
                              uint32 levelOverride, uint32 seed, bool heroic,
                              DcTestGearTiers::Spec const& gear, std::string* msg,
                              std::string const& planId, StartErr* errOut, std::string* runIdOut,
-                             uint32 size)
+                             uint32 size, uint32 section)
 {
     if (errOut)
         *errOut = StartErr::None;
@@ -82,6 +82,10 @@ bool DcTestRunManager::Start(Player* gm, std::string const& dungeonToken,
                     "'" + std::string(row->token) + "' admits at most " + std::to_string(cap) +
                     " players (size=" + std::to_string(runSize) + ")");
 
+    if (section)
+        if (std::string const why = DcTestRunJob::SectionRefusal(*row, section); !why.empty())
+            return fail(StartErr::UnknownDungeon, why);
+
     if (!gm || !GET_PLAYERBOT_MGR(gm))
         return fail(StartErr::NoMgr, "no playerbot manager on this account");
 
@@ -104,6 +108,7 @@ bool DcTestRunManager::Start(Player* gm, std::string const& dungeonToken,
                              planId, &err);
     if (!job)
         return fail(StartErr::PoolExhausted, err);
+    job->SetSection(section);
 
     if (runIdOut)
         *runIdOut = job->RunId();

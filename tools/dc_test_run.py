@@ -4,7 +4,7 @@ dc_test_run.py — everything known about one test run, by its id.
 
 `.dc test` scatters a single run's evidence across five places:
 
-  dc_testruns.jsonl        the finished-run record (schema v7-v14): comp, result,
+  dc_testruns.jsonl        the finished-run record (schema v7-v15): comp, result,
                            fail reason, boss timeline, deaths, loot, pulls, status
                            timeline, pauses, watchdog config, and the teardown
                            DcDiag snapshot
@@ -568,6 +568,11 @@ def render_header(rec, live_rec, plan, plan_live, start_s, end_s):
             sc.append("focus " + ",".join(str(e) for e in rec["focus"]))
         sc.append(f"success {rec.get('successPredicate') or 'all-cleared'}")
         lines.append("  " + " · ".join(sc))
+    # Section runs (schema 15): the boss counts below are those sections' only.
+    if rec.get("section"):
+        first = rec.get("firstBossFightS")
+        lines.append(f"  section {rec['section']}, started at section {rec.get('sectionFrom', '?')} · its boss first "
+                     f"fought: {f'{first} s' if first else 'never'}")
 
     if rec:
         result = rec.get("result", "?")

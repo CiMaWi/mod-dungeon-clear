@@ -163,6 +163,18 @@ public:
     // reaches Monitoring, and score it with the ten oracles at teardown. Call
     // before Monitoring; a no-op afterwards.
     void EnableTrace() { _traceRequested = true; }
+    // `.dc test start ... section=K` (pve-development WPE12): the run clears
+    // section K alone (`dc sections` lists them) and ends when it is cleared.
+    // It starts at K, with the sections before it left as a clear leaves them
+    // (DcSectionStart), or, where K cannot be started directly, at the last
+    // section before it that can. Call before the run is ticked; 0 = no-op.
+    void SetSection(uint32 section)
+    {
+        _section = section;
+        _record.section = section;
+    }
+    // Why the row has no section K to run; empty when it has.
+    static std::string SectionRefusal(DcTestDungeonRegistry::Row const& row, uint32 section);
     bool IsMonitoring() const { return _stage.load() == Stage::Monitoring; }
     bool IsLab() const { return _lab != nullptr; }
     bool InLabStage() const { return _stage.load() == Stage::Lab; }
@@ -290,7 +302,10 @@ private:
     void TickTeleporting();
     void TickStarting();
     void TickMonitoring(uint32 dt);
-    // SCENARIO runs: put every roster entry outside the row's focus into the
+    // Section runs: where the run starts, what it clears, its roster. False
+    // after a FailSetup.
+    bool ScopeToSection(Player* tank);
+    // SCENARIO and section runs: put every roster entry outside the focus into the
     // tank's DcKey::Skipped — the same set a hand-typed `dc skip` builds.
     // Idempotent and cheap, so it is re-asserted every monitor tick: DC wipes
     // Skipped on a run-instance change (DcTargeting::
@@ -423,7 +438,7 @@ private:
     // Copied off the registry row at InitIdentity so the job never holds a
     // pointer into the catalogue.
     bool _isScenario = false;
-    std::vector<uint32> _focus;             // roster entries the run is scoped to
+    std::vector<uint32> _focus;             // roster entries the run is scoped to (a section run's too)
     DcTestDungeonRegistry::SuccessPredicate _success;
     uint32 _successGraceMs = 0;
     // The predicate's latch + grace clock (pure — DcTestRunVerdict.h).
@@ -437,6 +452,13 @@ private:
     // the stale-instance guard, so an LBRS run never counts UBRS kills.
     std::string _runWing;
     uint32 _wingMask = 0;
+
+    // --- section (WPE12; all inert without `section=`) ------------------------
+    uint32 _section = 0;
+    uint32 _sectionFrom = 0;            // where the run starts; 1 = the entrance
+    std::string _sectionWing;           // the row's wing on a map of isolated wings
+    std::vector<uint32> _sectionBosses; // the bosses of section `_section`
+    bool _sectionBegun = false;         // DcSectionStart::Begin took the start
 
     // --- stage bookkeeping --------------------------------------------------
     uint32 _stageMs = 0;      // time in current stage (stage timeouts)

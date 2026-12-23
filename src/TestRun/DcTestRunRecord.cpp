@@ -292,6 +292,9 @@ namespace DcTestRunRecord
         s << ",\"successBy\":";
         AppendEscaped(s, rec.successBy);
         s << ",\"tailPending\":" << (rec.tailPending ? "true" : "false")
+          << ",\"section\":" << rec.section
+          << ",\"sectionFrom\":" << rec.sectionFrom
+          << ",\"firstBossFightS\":" << rec.firstBossFightS
           << ",\"extras\":{";
         for (std::size_t i = 0; i < rec.extras.size(); ++i)
         {

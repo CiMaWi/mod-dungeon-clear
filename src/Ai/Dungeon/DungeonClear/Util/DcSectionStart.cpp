@@ -707,7 +707,82 @@ namespace DcSectionStart
         return events;
     }
 
-    std::string Begin(Player* bot, uint32 section, std::string const& wing)
+    namespace
+    {
+        // Plans section `section` of `instance`: its model and its plan, or why it cannot be started directly.
+        // Changes nothing.
+        std::string Prepare(InstanceMap* instance, uint32 section, std::string const& wing,
+                            std::optional<DcSectionRules::Pos> const& given, DcSectionRules::Model& model,
+                            DcSectionStartRules::Plan& plan)
+        {
+            uint32 const mapId = instance->GetId();
+            // The catalogue row of this map and wing, else any row of the map.
+            std::optional<DcSectionRules::Pos> listed;
+            if (std::shared_ptr<DungeonCatalog::Catalogue const> const catalogue = DungeonCatalog::Current())
+                for (DungeonCatalog::Entry const& entry : catalogue->entries)
+                {
+                    if (entry.mapId != mapId || (listed && entry.row.wing != wing))
+                        continue;
+                    listed = DcSectionRules::Pos{entry.insideX, entry.insideY, entry.insideZ};
+                    if (entry.row.wing == wing)
+                        break;
+                }
+            std::optional<DcSectionRules::Pos> trigger;
+            if (AreaTriggerTeleport const* const entrance = sObjectMgr->GetMapEntranceTrigger(mapId))
+                trigger = DcSectionRules::Pos{entrance->target_X, entrance->target_Y, entrance->target_Z};
+            std::optional<DcSectionRules::Pos> const arrival =
+                DcSectionStartRules::ArrivalOf(given, listed, trigger);
+            if (!arrival)
+                return "nothing names the map's entrance";
+            std::string refusal;
+            model = BotlessModel(mapId, wing, true, *arrival, refusal);
+            if (!refusal.empty())
+                return refusal;
+
+            plan = DcSectionStartRules::PlanFor(model, section, Events(mapId, model));
+            if (!plan.refusal.empty())
+                return plan.refusal;
+            InstanceScript* const script = instance->GetInstanceScript();
+            if (plan.creditMask && !script)
+                return "the instance has no script to hold its kill bits";
+            if (script && script->GetEncounterCount())
+                for (uint32 const entry : plan.bossEntries)
+                {
+                    bool spawned = false;
+                    for (auto const& kv : sObjectMgr->GetAllCreatureData())
+                        if (kv.second.mapid == mapId &&
+                            (kv.second.id == entry || kv.second.id2 == entry || kv.second.id3 == entry))
+                        {
+                            spawned = true;
+                            break;
+                        }
+                    if (!spawned)
+                        return "boss " + std::to_string(entry) +
+                               " before the section has no spawn (a script summons it) and the map's script keeps boss "
+                               "states the fixture cannot set";
+                }
+            return "";
+        }
+    }
+
+    std::string CannotStart(Player* bot, uint32 section, std::string const& wing,
+                            std::optional<DcSectionRules::Pos> const& arrival)
+    {
+        InstanceMap* const instance = bot->GetMap() ? bot->GetMap()->ToInstanceMap() : nullptr;
+        if (!instance)
+            return "not in a dungeon instance";
+        DcSectionRules::Model model;
+        DcSectionStartRules::Plan plan;
+        return Prepare(instance, section, wing, arrival, model, plan);
+    }
+
+    bool IsPending(ObjectGuid bot)
+    {
+        return std::any_of(pending.begin(), pending.end(), [bot](Pending const& p) { return p.bot == bot; });
+    }
+
+    std::string Begin(Player* bot, uint32 section, std::string const& wing,
+                      std::optional<DcSectionRules::Pos> const& arrival)
     {
         Map* const map = bot->GetMap();
         InstanceMap* const instance = map ? map->ToInstanceMap() : nullptr;
@@ -726,47 +801,11 @@ namespace DcSectionStart
             if (Player* const other = ObjectAccessor::FindPlayer(p.bot); other && other->GetGroup() == group)
                 return "refused: a section start is already pending for the party";
 
-        // The arrival point: the catalogue row of this map and wing, else any row of the map, else the entrance.
-        bool haveArrival = false;
-        DcSectionRules::Pos arrival;
-        if (std::shared_ptr<DungeonCatalog::Catalogue const> const catalogue = DungeonCatalog::Current())
-            for (DungeonCatalog::Entry const& entry : catalogue->entries)
-            {
-                if (entry.mapId != map->GetId() || (haveArrival && entry.row.wing != wing))
-                    continue;
-                haveArrival = true;
-                arrival = {entry.insideX, entry.insideY, entry.insideZ};
-                if (entry.row.wing == wing)
-                    break;
-            }
-        std::string refusal;
-        DcSectionRules::Model model = BotlessModel(map->GetId(), wing, haveArrival, arrival, refusal);
-        if (!refusal.empty())
+        DcSectionRules::Model model;
+        DcSectionStartRules::Plan plan;
+        if (std::string const refusal = Prepare(instance, section, wing, arrival, model, plan); !refusal.empty())
             return "refused: " + refusal;
-
-        std::vector<DcSectionStartRules::Event> const events = Events(map->GetId(), model);
-        DcSectionStartRules::Plan plan = DcSectionStartRules::PlanFor(model, section, events);
-        if (!plan.refusal.empty())
-            return "refused: " + plan.refusal;
         InstanceScript* const script = instance->GetInstanceScript();
-        if (plan.creditMask && !script)
-            return "refused: the instance has no script to hold its kill bits";
-        if (script && script->GetEncounterCount())
-            for (uint32 const entry : plan.bossEntries)
-            {
-                bool spawned = false;
-                for (auto const& kv : sObjectMgr->GetAllCreatureData())
-                    if (kv.second.mapid == map->GetId() &&
-                        (kv.second.id == entry || kv.second.id2 == entry || kv.second.id3 == entry))
-                    {
-                        spawned = true;
-                        break;
-                    }
-                if (!spawned)
-                    return "refused: boss " + std::to_string(entry) +
-                           " before the section has no spawn (a script summons it) and the map's script keeps boss "
-                           "states the fixture cannot set";
-            }
 
         LoadEarlierGrids(map, model, section);
         uint32 removed = Sweep(map, bot, model, plan);

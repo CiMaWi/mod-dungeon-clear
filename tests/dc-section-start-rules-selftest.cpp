@@ -377,6 +377,45 @@ int main()
               !DcSectionStartRules::DriveStepTimedOut(DcSectionStartRules::kDriveStepMaxMs - 1, 0),
           "a drive step without a timeout ends at the cap");
 
+    // A test run of one section (pve-development WPE12): its argument, its entrance, where it starts, what it clears.
+    using DcSectionStartRules::ParseSection;
+    Check(ParseSection("1") == 1 && ParseSection("10") == 10, "section= takes a whole number");
+    for (char const* bad : {"", "0", "-1", "+1", "2x", "1.5", " 3", "9999"})
+        Check(ParseSection(bad) == 0, "section= refuses anything else");
+    using DcSectionRules::Pos;
+    std::optional<Pos> const nowhere;
+    std::optional<Pos> const given = Pos{1.0f, 0.0f, 0.0f};
+    std::optional<Pos> const listed = Pos{2.0f, 0.0f, 0.0f};
+    std::optional<Pos> const trigger = Pos{3.0f, 0.0f, 0.0f};
+    Check(DcSectionStartRules::ArrivalOf(given, listed, trigger)->x == 1.0f, "the run's own entrance comes first");
+    Check(DcSectionStartRules::ArrivalOf(nowhere, listed, trigger)->x == 2.0f, "then the catalogue's");
+    Check(DcSectionStartRules::ArrivalOf(nowhere, nowhere, trigger)->x == 3.0f, "then the map's entrance trigger");
+    Check(!DcSectionStartRules::ArrivalOf(nowhere, nowhere, nowhere), "no entrance is no place, not the map's origin");
+    auto const refusing = [](std::vector<uint32_t> const& refused)
+    { return [refused](uint32_t k) { return std::string(Has(refused, k) ? "summoned" : ""); }; };
+    Check(DcSectionStartRules::StartFor(4, refusing({})) == 4, "a section that can be started starts there");
+    Check(DcSectionStartRules::StartFor(4, refusing({4})) == 3, "a refused one from the last before it that can");
+    Check(DcSectionStartRules::StartFor(4, refusing({3, 4})) == 2, "past every refused one");
+    Check(DcSectionStartRules::StartFor(3, refusing({1, 2, 3})) == 1, "at worst from the entrance");
+    uint32_t const sections = static_cast<uint32_t>(model.sections.size());
+    std::vector<uint32_t> whole = DcSectionStartRules::EntriesOf(model, 1, sections);
+    std::vector<uint32_t> joined;
+    for (uint32_t k = 1; k <= sections; ++k)
+    {
+        std::vector<uint32_t> const own = DcSectionStartRules::EntriesOf(model, k, k);
+        Plan const start = DcSectionStartRules::PlanFor(model, k, {});
+        for (DcSectionRules::Point const& boss : model.sections[k - 1].bosses)
+            Check(Has(own, boss.entry), "a section's run clears its boss");
+        for (uint32_t const entry : own)
+            Check(!Has(start.latches, entry), "nothing a section's run clears is marked passed at its start");
+        joined.insert(joined.end(), own.begin(), own.end());
+    }
+    Check(joined == whole && !whole.empty(), "the sections' runs together clear the whole roster, each entry once");
+    std::vector<uint32_t> const lastTwo = DcSectionStartRules::EntriesOf(model, sections - 1, sections);
+    Check(Subset(DcSectionStartRules::EntriesOf(model, sections - 1, sections - 1), lastTwo) &&
+              Subset(DcSectionStartRules::EntriesOf(model, sections, sections), lastTwo),
+          "a run started one section early clears both");
+
     // The settle.
     Check(DcSectionStartRules::Settled(one, 0, 0), "k = 1 starts at once");
     Check(!DcSectionStartRules::Settled(two, 5000, 5000), "a party waits while the quiet is short");
