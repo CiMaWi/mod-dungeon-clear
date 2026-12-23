@@ -119,6 +119,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRunStop.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSectionStart.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearUtil.h"
+#include "TestRun/DcDeathWatch.h"
 #include "TestRun/DcTestDriver.h"
 #include "TestRun/DcTestDungeonRegistry.h"
 #include "TestRun/DcTestPlanManager.h"
@@ -1041,6 +1042,7 @@ void AddSC_dungeon_clear_module()
     new DungeonClearIronHallGuardianScript();
     new DungeonClearEranikusCombatReleaseScript();
     new DungeonClearRunRowScript();
+    DcDeathWatch::AddScript();
 
     // `.dc test` harness: receive each changed STATUS frame for the monitored
     // tank (addon messages only reach real players in the bot's group, and the

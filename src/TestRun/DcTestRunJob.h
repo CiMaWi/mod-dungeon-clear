@@ -17,6 +17,7 @@
 #include "ObjectGuid.h"
 #include "TestRun/DcTestDungeonRegistry.h"
 #include "TestRun/DcTestGearTiers.h"
+#include "TestRun/DcEncounterActs.h"
 #include "TestRun/DcTestAreaTriggers.h"
 #include "TestRun/DcTestComp.h"
 #include "TestRun/DcTestRunLiveJson.h"
@@ -317,6 +318,9 @@ private:
     // leader that vanishes at the end still leaves the last values it wrote.
     void CaptureExtras(Player* tank);
     void TrackDeaths(Player* tank);
+    // The party's killing blows and encounter actions, taken where they happen.
+    void WatchParty(Player* tank);
+    BossRef const* BossOfEncounter(Player* tank, uint32 bit, std::string& encounterName) const;
     void TrackEngagement(Player* tank);
     void TrackPulls(Player* tank);
     void ClosePull(bool wipedHere = false);
@@ -536,6 +540,8 @@ private:
     // the map is being seeded, never reported — the first sample must not file
     // a death for someone who was already down when monitoring opened.
     std::unordered_map<ObjectGuid, bool> _aliveLast;
+    bool _deathsWatched = false;
+    DcEncounterActs _encounterActs;
     // The engagement latched at the most recent death. The live latch clears the
     // moment the survivors drop combat, so a run that ends on a failed rez has
     // nothing left to blame; this keeps the killer alive for the post-mortem.

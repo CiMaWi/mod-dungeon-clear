@@ -25,6 +25,7 @@
 #include "Log.h"
 #include "Map.h"
 #include "ObjectAccessor.h"
+#include "ObjectMgr.h"
 #include "Player.h"
 #include "StringFormat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcCoreCompat.h"
@@ -56,6 +57,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSectionStart.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
+#include "TestRun/DcDeathWatch.h"
 #include "TestRun/DcDiagSnapshot.h"
 #include "TestRun/DcTestComp.h"
 #include "Lab/DcLabOracles.h"
@@ -1844,6 +1846,42 @@ void DcTestRunJob::CaptureExtras(Player* tank)
         _record.extras.push_back({e.key, e.value, e.numeric});
 }
 
+void DcTestRunJob::WatchParty(Player* tank)
+{
+    if (!_deathsWatched)
+    {
+        _deathsWatched = true;
+        DcDeathWatch::Watch(BotGuids());
+    }
+    for (Slot const& slot : _slots)
+        if (Player* const member = ObjectAccessor::FindPlayer(slot.guid);
+            member && member->GetMapId() == tank->GetMapId())
+            _encounterActs.Attach(member);
+}
+
+// The roster's boss for a kill bit whose boss carries none of its own: one that
+// never dies as a creature (a script's credit). The client names the encounter
+// after it, and its credit may name it by entry.
+DcTestRunJob::BossRef const* DcTestRunJob::BossOfEncounter(Player* tank, uint32 bit, std::string& encounterName) const
+{
+    Map const* const map = tank->GetMap();
+    DungeonEncounterList const* const encounters =
+        sObjectMgr->GetDungeonEncounterList(map->GetId(), map->GetDifficulty());
+    if (!encounters)
+        return nullptr;
+    for (DungeonEncounter const* encounter : *encounters)
+    {
+        if (!encounter || !encounter->dbcEntry || encounter->dbcEntry->encounterIndex != bit)
+            continue;
+        encounterName = encounter->dbcEntry->encounterName[0] ? encounter->dbcEntry->encounterName[0] : "";
+        for (BossRef const& ref : _roster)
+            if (ref.isBoss && (ref.name == encounterName || (encounter->creditType == ENCOUNTER_CREDIT_KILL_CREATURE &&
+                                                              ref.entry == encounter->creditEntry)))
+                return &ref;
+    }
+    return nullptr;
+}
+
 // File a death for every member who went from standing to a corpse since the
 // last sample, stamped with what the party was fighting at the time.
 //
@@ -1879,6 +1917,15 @@ void DcTestRunJob::TrackDeaths(Player* tank)
         death.opponent = _engaged.name;
         death.opponentEntry = _engaged.entry;
         death.onBoss = _engaged.isBoss;
+        if (DcDeathWatch::Death seen; DcDeathWatch::Take(member->GetGUID(), seen))
+        {
+            death.killer = seen.killer;
+            death.killerEntry = seen.killerEntry;
+            death.killerSpell = seen.spellId;
+            death.killerSpellName = seen.spell;
+            death.blow = seen.blow;
+            death.victimAction = seen.victimAction;
+        }
         _record.deaths.push_back(death);
         // Deliberately overwritten even when the latch is empty: this means
         // "what the LAST death was to", not "the last death that had a killer".
@@ -1939,6 +1986,9 @@ void DcTestRunJob::TrackEngagement(Player* tank)
         if (!creature)
             return;
         std::string const* named = rosterName(creature->GetEntry());
+        if (named)
+            DcTestRunRecord::NoteBossHealth(_record.bossFights, creature->GetEntry(), *named, _totalMs / 1000,
+                                            static_cast<uint32>(creature->GetHealthPct()));
         if (sample.bossName.empty() &&
             (named || creature->IsDungeonBoss() || creature->isWorldBoss()))
         {
@@ -2256,6 +2306,19 @@ void DcTestRunJob::TickMonitoring(uint32 dt)
                         if (ref.isBoss)
                             break;
                     }
+                bool const bossOwnsBit = std::any_of(_roster.begin(), _roster.end(), [bit](BossRef const& ref)
+                                                     { return ref.isBoss && ref.encounterIndex == bit; });
+                if (!bossOwnsBit)
+                {
+                    std::string encounterName;
+                    if (BossRef const* const boss = BossOfEncounter(tank, bit, encounterName))
+                    {
+                        kill.entry = boss->entry;
+                        kill.name = boss->name;
+                    }
+                    else if (kill.name.empty())
+                        kill.name = encounterName;
+                }
                 if (kill.name.empty())
                     kill.name = "encounter #" + std::to_string(bit);
                 _record.bossTimeline.push_back(kill);
@@ -2320,6 +2383,7 @@ void DcTestRunJob::TickMonitoring(uint32 dt)
         // Sampled every monitor step while somebody is still standing, so the
         // wipe verdict below can name what took the party down. Deaths are read
         // first, against the previous tick's latch — see TrackDeaths.
+        WatchParty(tank);
         TrackDeaths(tank);
         TrackEngagement(tank);
         TrackPulls(tank);
@@ -2695,6 +2759,8 @@ void DcTestRunJob::Teardown()
                  "TESTRUN {} areatrigger relay: {} packet(s) over {} volume(s)", _record.runId,
                  _areaTriggers.Relayed(), armed);
     _areaTriggers.Disarm();
+    DcDeathWatch::Forget(BotGuids());
+    _record.encounterActions = _encounterActs.Rows();
 
     // Before anything below disables the run or moves the party: the trace's
     // last frame should show the party where the run actually ended.

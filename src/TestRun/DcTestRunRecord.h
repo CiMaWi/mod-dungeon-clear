@@ -80,6 +80,38 @@ namespace DcTestRunRecord
         std::string opponent;      // what was on the party; "" if out of combat
         std::uint32_t opponentEntry = 0;
         bool onBoss = false;       // opponent is a roster/flagged boss
+        // The killing blow, as the core's hooks saw it (DcDeathWatch); all empty
+        // when they saw none.
+        std::string killer;        // "" when nobody dealt it (a fall, lava)
+        std::uint32_t killerEntry = 0;
+        std::uint32_t killerSpell = 0;     // 0 for a plain swing
+        std::string killerSpellName;
+        std::string blow;          // "melee" | "spell" | "periodic" | "environment" | "other"
+        std::string victimAction;  // the last action the victim's engine executed
+    };
+
+    // A roster boss the party fought, with the least health it was seen at: how
+    // near a lost try came. A boss killed is in bossTimeline too; its least
+    // health is the last sample before the kill.
+    struct BossFight
+    {
+        std::uint32_t entry = 0;
+        std::string name;
+        std::uint32_t t = 0;             // seconds since run start, first seen fighting
+        std::uint32_t lowestPct = 100;
+    };
+
+    // One trigger -> action of the map's dungeon or raid strategy, with how often
+    // the party's bots executed it (DcEncounterActs). Zeros included: a rule that
+    // never ran is a finding.
+    struct EncounterAction
+    {
+        std::string strategy;
+        std::string trigger;
+        std::string action;
+        std::uint32_t ran = 0;
+        std::uint32_t failed = 0;        // tried, and the action refused
+        std::uint32_t bots = 0;          // how many bots executed it
     };
 
     // One rare-or-better item a party member received during the run. Stamped
@@ -168,7 +200,10 @@ namespace DcTestRunRecord
         // 15: added section, sectionFrom and firstBossFightS (WPE12). With a
         //     section, bossesTotal / bossRoster count the sections sectionFrom
         //     to section only.
-        std::uint32_t schema = 15;
+        // 16: added deaths[].killer* / blow / victimAction, bossFights and
+        //     encounterActions (WPE13b). An empty encounterActions says the map
+        //     has no strategy; before 16 it says nothing.
+        std::uint32_t schema = 16;
         std::string runId;
         std::string planId;       // owning `.dc test plan`, "" for ad-hoc runs
         std::string dungeon;      // registry token
@@ -209,6 +244,8 @@ namespace DcTestRunRecord
         std::vector<std::string> bossRoster;
         std::vector<BossKill> bossTimeline;
         std::vector<DeathEntry> deaths;
+        std::vector<BossFight> bossFights;
+        std::vector<EncounterAction> encounterActions;
         std::vector<LootEntry> loot;
         std::vector<PullEntry> pulls;
         // Pulls past kPullLog that were not kept. A run that re-pulls the same
@@ -300,6 +337,10 @@ namespace DcTestRunRecord
     // binds on a run that is re-pulling in a loop; the excess is counted in
     // Record::pullsElided rather than dropped quietly.
     inline constexpr std::size_t kPullLog = 500;
+
+    // Folds one sample of a boss the party is fighting into its row.
+    void NoteBossHealth(std::vector<BossFight>& fights, std::uint32_t entry, std::string const& name,
+                        std::uint32_t t, std::uint32_t healthPct);
 
     std::string EscapeJson(std::string_view s);
     // Strict JSON number grammar check (a numeric extra is emitted bare only

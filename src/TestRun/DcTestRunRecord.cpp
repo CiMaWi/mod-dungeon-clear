@@ -5,6 +5,7 @@
 
 #include "DcTestRunRecord.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -28,6 +29,18 @@ namespace DcTestRunRecord
             AppendEscaped(s, e.detail);
             s << '}';
         }
+    }
+
+    void NoteBossHealth(std::vector<BossFight>& fights, std::uint32_t entry, std::string const& name,
+                        std::uint32_t t, std::uint32_t healthPct)
+    {
+        for (BossFight& fight : fights)
+            if (fight.entry == entry)
+            {
+                fight.lowestPct = std::min(fight.lowestPct, healthPct);
+                return;
+            }
+        fights.push_back({entry, name, t, std::min<std::uint32_t>(healthPct, 100)});
     }
 
     bool IsJsonNumber(std::string_view v)
@@ -181,7 +194,36 @@ namespace DcTestRunRecord
             s << ",\"opponent\":";
             AppendEscaped(s, d.opponent);
             s << ",\"opponentEntry\":" << d.opponentEntry
-              << ",\"onBoss\":" << (d.onBoss ? "true" : "false") << '}';
+              << ",\"onBoss\":" << (d.onBoss ? "true" : "false") << ",\"killer\":";
+            AppendEscaped(s, d.killer);
+            s << ",\"killerEntry\":" << d.killerEntry << ",\"killerSpell\":" << d.killerSpell
+              << ",\"killerSpellName\":";
+            AppendEscaped(s, d.killerSpellName);
+            s << ",\"blow\":";
+            AppendEscaped(s, d.blow);
+            s << ",\"victimAction\":";
+            AppendEscaped(s, d.victimAction);
+            s << '}';
+        }
+        s << "],\"bossFights\":[";
+        for (std::size_t i = 0; i < rec.bossFights.size(); ++i)
+        {
+            BossFight const& f = rec.bossFights[i];
+            s << (i ? "," : "") << "{\"entry\":" << f.entry << ",\"name\":";
+            AppendEscaped(s, f.name);
+            s << ",\"t\":" << f.t << ",\"lowestPct\":" << f.lowestPct << '}';
+        }
+        s << "],\"encounterActions\":[";
+        for (std::size_t i = 0; i < rec.encounterActions.size(); ++i)
+        {
+            EncounterAction const& a = rec.encounterActions[i];
+            s << (i ? "," : "") << "{\"strategy\":";
+            AppendEscaped(s, a.strategy);
+            s << ",\"trigger\":";
+            AppendEscaped(s, a.trigger);
+            s << ",\"action\":";
+            AppendEscaped(s, a.action);
+            s << ",\"ran\":" << a.ran << ",\"failed\":" << a.failed << ",\"bots\":" << a.bots << '}';
         }
         s << "],\"loot\":[";
         for (std::size_t i = 0; i < rec.loot.size(); ++i)

@@ -199,7 +199,7 @@ TEST(DcTestRunRecordTest, BossRosterSerializesInProgressionOrder)
               std::string::npos);
 }
 
-TEST(DcTestRunRecordTest, SchemaIsFifteen)
+TEST(DcTestRunRecordTest, SchemaIsSixteen)
 {
     // 12: added combatHolders[].trigger, and with it a change of meaning in the
     // sibling `legitimate` field — a trigger creature now sinks the verdict.
@@ -207,7 +207,8 @@ TEST(DcTestRunRecordTest, SchemaIsFifteen)
     // tailPending/extras).
     // 14: added loot.
     // 15: added section, sectionFrom and firstBossFightS.
-    EXPECT_NE(ToJsonl(SampleRecord()).find("\"schema\":15"), std::string::npos);
+    // 16: added the killing blow, bossFights and encounterActions.
+    EXPECT_NE(ToJsonl(SampleRecord()).find("\"schema\":16"), std::string::npos);
     EXPECT_NE(ToJsonl(SampleRecord()).find("\"size\":"), std::string::npos);
 }
 
@@ -365,6 +366,36 @@ TEST(DcTestRunRecordTest, FreeTextReasonsAreEscapedInPlace)
 }
 
 // ---- status-timeline cap ---------------------------------------------------------
+
+// Schema 16: the killing blow, the boss's least health and the encounter actions, zeros included.
+TEST(DcTestRunRecordTest, SerializesKillingBlowBossHealthAndEncounterActions)
+{
+    Record r = SampleRecord();
+    DcTestRunRecord::DeathEntry d;
+    d.t = 90;
+    d.name = "Botname";
+    d.killer = "Rhahk'Zor";
+    d.killerEntry = 644;
+    d.killerSpell = 6304;
+    d.killerSpellName = "Rhahk'Zor Slam";
+    d.blow = "spell";
+    d.victimAction = "attack";
+    r.deaths.push_back(d);
+    DcTestRunRecord::NoteBossHealth(r.bossFights, 644, "Rhahk'Zor", 60, 80);
+    DcTestRunRecord::NoteBossHealth(r.bossFights, 644, "Rhahk'Zor", 70, 12);
+    DcTestRunRecord::NoteBossHealth(r.bossFights, 644, "Rhahk'Zor", 80, 100);  // reset: the least stays
+    r.encounterActions.push_back({"moltencore", "in lava", "leave lava", 3, 1, 2});
+    r.encounterActions.push_back({"moltencore", "bomb", "run", 0, 0, 0});
+    std::string const line = ToJsonl(r);
+    EXPECT_NE(line.find("\"schema\":16"), std::string::npos);
+    EXPECT_NE(line.find("\"killer\":\"Rhahk'Zor\",\"killerEntry\":644,\"killerSpell\":6304,"
+                        "\"killerSpellName\":\"Rhahk'Zor Slam\",\"blow\":\"spell\",\"victimAction\":\"attack\"}"),
+              std::string::npos);
+    EXPECT_NE(line.find("\"bossFights\":[{\"entry\":644,\"name\":\"Rhahk'Zor\",\"t\":60,\"lowestPct\":12}]"),
+              std::string::npos);
+    EXPECT_NE(line.find("\"action\":\"leave lava\",\"ran\":3,\"failed\":1,\"bots\":2},{"), std::string::npos);
+    EXPECT_NE(line.find("\"action\":\"run\",\"ran\":0,\"failed\":0,\"bots\":0}],\"loot\":["), std::string::npos);
+}
 
 TEST(DcTestRunRecordTest, ShortStatusTimelineIsKeptWhole)
 {
