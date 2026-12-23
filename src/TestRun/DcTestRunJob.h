@@ -449,6 +449,7 @@ private:
     // party cannot be split across instance copies. See TickTeleporting.
     bool _teleportIssued = false;      // wave 1 (the leader) has been sent
     bool _followersTeleported = false; // wave 2 (everybody else) has been sent
+    uint32 _teleportSentMs = 0;        // stage time of the last send of wave 2 or of a member still outside
     uint32 _destInstanceId = 0;        // the copy the leader landed in; 0 until it does
     bool _dcOnIssued = false;
     // One-shot so ReassertMaster's diagnostic names the first repair per run

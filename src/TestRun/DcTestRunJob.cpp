@@ -75,6 +75,8 @@ namespace
     // Covers BOTH teleport waves (leader, then the rest — see TickTeleporting),
     // and the stage clock does not restart between them.
     constexpr uint32 TELEPORT_TIMEOUT_MS = 45 * 1000;
+    // A member the core refused at the door is sent again this often within that bound.
+    constexpr uint32 TELEPORT_RESEND_MS = 5 * 1000;
     constexpr uint32 START_TIMEOUT_MS = 20 * 1000;
 
     constexpr uint32 MONITOR_STEP_MS = 1000;
@@ -101,6 +103,29 @@ namespace
         return std::string(buf) + "-" + std::to_string(++counter);
     }
 
+    // Brings a dead member back, wherever it stands; the caller's stage names the moment in the log.
+    void ReviveMember(Player* bot, std::string const& runId, char const* when)
+    {
+        // Dead OR a released ghost: DeathState covers the un-released corpse,
+        // PLAYER_FLAGS_GHOST (from the ghost aura, spell 8326) covers the member
+        // that already ran back.
+        if (bot->IsAlive() && !bot->HasPlayerFlag(PLAYER_FLAGS_GHOST))
+            return;
+
+        // Spirit of Redemption is a death the aura is only postponing —
+        // LogoutPlayer kills the character outright when it sees this aura,
+        // so it has to come off before the resurrect, not after.
+        bot->RemoveAurasDueToSpell(27827);
+        // No resurrection sickness. The character did not choose this death,
+        // and a regression harness must not hand somebody's raider ten
+        // minutes of it as the price of being volunteered.
+        bot->ResurrectPlayer(1.0f, /*applySickness*/ false);
+        // Turn the corpse to bones, or the character keeps a resurrectable
+        // corpse inside an instance that is about to be unbound and reset.
+        // Resurrect + SpawnCorpseBones is exactly what `.revive` does.
+        bot->SpawnCorpseBones();
+        LOG_INFO("playerbots.dungeonclear", "TESTRUN {} resurrected {} {}", runId, bot->GetName(), when);
+    }
 }
 
 DcTestRunJob::~DcTestRunJob() = default;
@@ -1403,6 +1428,7 @@ void DcTestRunJob::TickTeleporting()
                 FailSetup("tank vanished before teleport");
             return;
         }
+        ReviveMember(leader, _record.runId, "before its teleport");
         leader->TeleportTo(_mapId, _x, _y, _z, _o);
         _teleportIssued = true;
     }
@@ -1423,8 +1449,14 @@ void DcTestRunJob::TickTeleporting()
         _destInstanceId = tank->GetInstanceId();
         for (std::size_t i = 1; i < _slots.size(); ++i)
             if (Player* bot = ObjectAccessor::FindPlayer(_slots[i].guid))
+            {
+                // A pool bot logs in where it last stood, relevelled for the run: whatever lives there may have killed
+                // it by now, and the core lets no dead player into an instance.
+                ReviveMember(bot, _record.runId, "before its teleport");
                 bot->TeleportTo(_mapId, _x, _y, _z, _o);
+            }
         _followersTeleported = true;
+        _teleportSentMs = _stageMs;
     }
 
     // Arrival is the INSTANCE id, not the map id. Two members of one party can
@@ -1435,6 +1467,9 @@ void DcTestRunJob::TickTeleporting()
     // progressed into a setup failure that names the members and their copies.
     std::string stranded;
     bool allThere = true;
+    bool const resend = _stageMs >= _teleportSentMs + TELEPORT_RESEND_MS;
+    if (resend)
+        _teleportSentMs = _stageMs;
     for (Slot const& slot : _slots)
     {
         Player* bot = ObjectAccessor::FindPlayer(slot.guid);
@@ -1450,6 +1485,11 @@ void DcTestRunJob::TickTeleporting()
                 stranded += ", ";
             stranded += Acore::StringFormat("{} (map {} instance {})", bot->GetName(),
                                             bot->GetMapId(), bot->GetInstanceId());
+            if (resend && bot->GetMapId() != _mapId)
+            {
+                ReviveMember(bot, _record.runId, "before its teleport");
+                bot->TeleportTo(_mapId, _x, _y, _z, _o);
+            }
         }
     }
 
@@ -2438,26 +2478,7 @@ void DcTestRunJob::ReviveAndSendHome()
 
         bot->CombatStop(true);
 
-        // Dead OR a released ghost: DeathState covers the un-released corpse,
-        // PLAYER_FLAGS_GHOST (from the ghost aura, spell 8326) covers the member
-        // that already ran back.
-        if (!bot->IsAlive() || bot->HasPlayerFlag(PLAYER_FLAGS_GHOST))
-        {
-            // Spirit of Redemption is a death the aura is only postponing —
-            // LogoutPlayer kills the character outright when it sees this aura,
-            // so it has to come off before the resurrect, not after.
-            bot->RemoveAurasDueToSpell(27827);
-            // No resurrection sickness. The character did not choose this death,
-            // and a regression harness must not hand somebody's raider ten
-            // minutes of it as the price of being volunteered.
-            bot->ResurrectPlayer(1.0f, /*applySickness*/ false);
-            // Turn the corpse to bones, or the character keeps a resurrectable
-            // corpse inside an instance that is about to be unbound and reset.
-            // Resurrect + SpawnCorpseBones is exactly what `.revive` does.
-            bot->SpawnCorpseBones();
-            LOG_INFO("playerbots.dungeonclear", "TESTRUN {} resurrected {} at teardown",
-                     _record.runId, bot->GetName());
-        }
+        ReviveMember(bot, _record.runId, "at teardown");
 
         // A transfer already in flight owns the destination; issuing a second one
         // would be refused anyway (TeleportTo returns false while a semaphore is
