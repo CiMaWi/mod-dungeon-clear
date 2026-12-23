@@ -6,6 +6,7 @@
 #include "LongRangePathfinder.h"
 
 #include "Ai/Dungeon/DungeonClear/Util/CorridorCenter.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcFloorRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRouteFilter.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearGeometry.h"
@@ -358,6 +359,13 @@ LongRangePathfinder::RawResult LongRangePathfinder::BuildCoreFromMesh(
             return result;
         }
     }
+    // The tall box takes a floor far below or above; no move can start from there.
+    if (DcFloorRules::OffFloor(startPt, startNearest, CORNER_PATH_PLACE_YARDS))
+    {
+        result.startFarFromPoly = true;
+        result.failureReason = "bot off navmesh (start too far from the floor)";
+        return result;
+    }
 
     // End poly. Failure → let the strided fallback try its snap/arc tiers.
     if (dtStatusFailed(query->findNearestPoly(endPt, extents, &filter, &endRef, endNearest)) ||
@@ -537,7 +545,8 @@ LongRangePathfinder::ReachableEnd LongRangePathfinder::NearestReachableFromMesh(
     float endNearest[VERTEX_SIZE]   = { 0, 0, 0 };
     dtPolyRef const startRef = nearestPoly(startPt, startNearest);
     dtPolyRef const endRef = nearestPoly(endPt, endNearest);
-    if (startRef == INVALID_POLYREF || endRef == INVALID_POLYREF)
+    if (startRef == INVALID_POLYREF || endRef == INVALID_POLYREF ||
+        DcFloorRules::OffFloor(startPt, startNearest, CORNER_PATH_PLACE_YARDS))
         return result;
 
     thread_local std::vector<dtPolyRef> corridor(LR_MAX_POLYS);
@@ -595,6 +604,48 @@ LongRangePathfinder::ReachableEnd LongRangePathfinder::NearestReachable(Player* 
     if (r.found)
         bot->UpdateAllowedPositionZ(r.end.x, r.end.y, r.end.z);
     return r;
+}
+
+bool LongRangePathfinder::FloorPlace(Player* bot, G3D::Vector3& onFloor)
+{
+    if (!bot || !bot->IsInWorld() || !bot->GetMap())
+        return false;
+    dtNavMesh const* const mesh = bot->GetMap()->GetMapCollisionData().GetMMapData().GetNavMesh();
+    dtNavMeshQuery* const query = mesh ? AcquireQuery(mesh) : nullptr;
+    if (!query)
+        return false;
+
+    dtQueryFilter filter;
+    filter.setIncludeFlags(static_cast<uint16>(NAV_GROUND | NAV_WATER | NAV_MAGMA));
+    filter.setExcludeFlags(0);
+
+    // Detour coordinate order is {y, z, x}; the boxes are BuildCoreFromMesh's.
+    float const point[VERTEX_SIZE] = { bot->GetPositionY(), bot->GetPositionZ(), bot->GetPositionX() };
+    float extents[VERTEX_SIZE] = { 3.0f, 5.0f, 3.0f };
+    float nearest[VERTEX_SIZE] = { 0, 0, 0 };
+    for (int box = 0; box < 2; ++box)
+    {
+        dtPolyRef ref = INVALID_POLYREF;
+        if (dtStatusSucceed(query->findNearestPoly(point, extents, &filter, &ref, nearest)) && ref != INVALID_POLYREF)
+        {
+            if (DcFloorRules::OffFloor(point, nearest, CORNER_PATH_PLACE_YARDS))
+                return false;
+            onFloor = G3D::Vector3(nearest[2], nearest[0], nearest[1]);
+            return true;
+        }
+        extents[1] = 50.0f;
+    }
+    return false;
+}
+
+bool LongRangePathfinder::OffFloor(Player* bot)
+{
+    // A map without a navmesh has no floor to judge by; a swimmer and a rider are where they are meant to be.
+    if (!bot || !bot->IsInWorld() || !bot->GetMap() || bot->GetTransport() || bot->GetVehicle() || bot->IsFalling() ||
+        bot->Unit::IsInWater() || !bot->GetMap()->GetMapCollisionData().GetMMapData().GetNavMesh())
+        return false;
+    G3D::Vector3 onFloor;
+    return !FloorPlace(bot, onFloor);
 }
 
 LongRangePathfinder::Result LongRangePathfinder::Build(Player* bot, float tx, float ty, float tz)

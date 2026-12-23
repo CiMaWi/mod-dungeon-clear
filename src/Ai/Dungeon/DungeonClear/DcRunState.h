@@ -30,6 +30,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcStuckCombatRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcThrottle.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWalkOutRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcWayPullRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
 
 // The authoritative, leader-owned state of one dungeon-clear RUN — the run's
@@ -124,9 +125,13 @@ struct DcRunState
     // unrelated door can never auto-resume a hand-held pause.
     ObjectGuid  pausedDoor;
 
-    // Boss entry of a manual boss override (0 = no override; normal auto progression).
-    // Set by DcGoAction, cleared by dc on / dc off / dc skip.
+    // Boss entry of a boss override (0 = no override; normal auto progression).
+    // Set by DcGoAction and by a boss that blocks the driver's way (DcWayPull),
+    // cleared by dc on / dc off / dc skip and by his death.
     uint32      selectedBossEntry = 0;
+
+    // The creatures that blocked the driver's way, until they are gone (DcWayPull).
+    std::vector<DcWayPullRules::Held> wayPulls;
 
     // Wait at Boss (DungeonClear.WaitAtBoss): GUID of the last boss the run
     // auto-paused at for the human's go-ahead, stamped AT PAUSE TIME by the

@@ -113,6 +113,13 @@
             "success": "dc-left-behind-rules: \\d+ passed, 0 failed"
         },
         {
+            "file": "dc-way-pull-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-way-pull-rules: \\d+ passed, 0 failed"
+        },
+        {
             "file": "dc-loot-clock-rules-selftest.cpp",
             "includes": [
                 "src"
@@ -153,6 +160,13 @@
                 "src"
             ],
             "success": "dc-own-fight-rules: \\d+ passed, 0 failed"
+        },
+        {
+            "file": "dc-floor-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-floor-rules: \\d+ passed, 0 failed"
         },
         {
             "file": "dc-walk-out-rules-selftest.cpp",

@@ -54,6 +54,8 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcSocialQuarantine.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTickMemo.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcWayPull.h"
+#include "Util/DcWalkGoalCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearTuning.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearUtil.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
@@ -674,6 +676,11 @@ bool DungeonClearPullAction::Execute(Event /*event*/)
     // same tick the plan picks it, and its four neighbours are not.
     // See DcSocialQuarantine.h.
     DcSocialQuarantine::Update(bot, context);
+
+    // The walk to the tag names its pack to the movement layer, and what blocks it is taken (DcWayPull)
+    DcWayPull::Step(botAI, context);
+    if (phase == DcPullPhase::Advancing && !pull.pullTarget.IsEmpty())
+        DcWalkGoal::Note(botAI, pull.pullTarget);
 
     // A druid tank pulls as a BEAR. Every rung of this maneuver — commit, the
     // Forming dwell, the tag walk-in — runs on the NON-combat engine, and the
