@@ -362,7 +362,7 @@ Player* DcLeaderSignal::FindLeaderTank(Player* reference)
     //
     // Which tank is the main tank is mod-playerbots' call, so ask it instead of
     // keeping a second copy of its rule.
-    ObjectGuid const mainTankGuid = PlayerbotAI::GetMainTankGuid(group);
+    ObjectGuid const mainTankGuid = PlayerbotAI::GetMainTankGuid(reference);
 
     std::vector<Player*> members;
     std::vector<DcLeaderElection::Candidate> candidates;
