@@ -10,6 +10,7 @@
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcCombatFlag.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTickMemo.h"
 
@@ -76,13 +77,18 @@ namespace
         }
     }
 
+    // The pause after a timed-out rest
+    bool Rearmed(DcRunState const& run, uint32 now)
+    {
+        return run.smartRestRearmAtMs == 0 || static_cast<int32>(now - run.smartRestRearmAtMs) >= 0;
+    }
+
     Inputs BuildInputs(Player* leader, AiObjectContext* leaderCtx, DcRunState const& run, uint32 now)
     {
         Inputs in;
         in.latched = run.smartRestLatched;
         in.restElapsedMs = run.smartRestLatched ? now - run.smartRestSinceMs : 0;
-        in.rearmed = run.smartRestRearmAtMs == 0 ||
-                     static_cast<int32>(now - run.smartRestRearmAtMs) >= 0;
+        in.rearmed = Rearmed(run, now);
         in.hpTriggerPct = static_cast<float>(DcSettings::GetUInt(leader, "SmartRestHealthPct"));
         in.dpsManaTriggerPct = static_cast<float>(DcSettings::GetUInt(leader, "SmartRestDpsManaPct"));
         in.healerManaTriggerPct = static_cast<float>(DcSettings::GetUInt(leader, "SmartRestHealerManaPct"));
@@ -128,10 +134,17 @@ namespace DcSmartRest
         DcRunState& run = DcRun::Of(leaderCtx);
         uint32 const now = getMSTime();
 
+        if (run.smartRestLatched)
+            run.smartRestSinceMs = DcSmartRestDecision::ClockStart(run.smartRestSinceMs, run.smartRestSeenMs, now);
+        run.smartRestSeenMs = now;
+
         std::vector<Member> members;
         BuildSnapshot(leader, members);
 
-        Inputs const in = BuildInputs(leader, leaderCtx, run, now);
+        Inputs in = BuildInputs(leader, leaderCtx, run, now);
+        // Here and not in BuildInputs: the call moves the flag's grace clock, and
+        // DescribeWait only reads.
+        in.canRest = !DcCombatFlag::IsPhantomFlag(leader, leaderCtx);
         DcSmartRestDecision::Result const verdict =
             DcSmartRestDecision::Decide(in, members);
 
@@ -163,6 +176,20 @@ namespace DcSmartRest
         }
         run.smartRestLatched = verdict.latched;
         return run.smartRestLatched;
+    }
+
+    void BeginRest(DcRunState& run)
+    {
+        run.smartRestLatched = true;
+        run.smartRestSinceMs = getMSTime();
+        run.smartRestSeenMs = run.smartRestSinceMs;
+        run.smartRestRearmAtMs = 0;
+    }
+
+    void BeginRestUnlessPaused(DcRunState& run)
+    {
+        if (Rearmed(run, getMSTime()))
+            BeginRest(run);
     }
 
     bool IsLatched(Player* leaderTank)

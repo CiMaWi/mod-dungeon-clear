@@ -46,6 +46,10 @@ namespace DcSmartRestDecision
     {
         Result out;
 
+        // Nobody can eat: waiting is a deadlock, see Inputs::canRest.
+        if (!in.canRest)
+            return out;
+
         if (!in.latched)
         {
             // The post-timeout cooldown: a timed-out release must not re-latch

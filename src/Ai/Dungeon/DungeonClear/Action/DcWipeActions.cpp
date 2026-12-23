@@ -17,6 +17,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcSmartRest.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcZoneLine.h"
@@ -230,6 +231,8 @@ void DcWipe::NoteBody(Player* bot, bool heldForRaiser)
             bool const isOwner = ownerHere && owner == bot;
             if (isOwner)
             {
+                // Outside, the owner cannot read the instance: kept for a `wipe all` row on giving up
+                way.point = DcActionShared::RunPoint(ownerAI, map);
                 // The run waits for its owner, paused: no rung of the driver runs meanwhile (the terminal rungs read
                 // the owner's values, and an owner in its teleport back in reads as a finished dungeon).
                 self.paused = true;
@@ -325,7 +328,19 @@ bool DungeonClearFindCorpseAction::GiveUp(char const* why)
              bot->GetName(), run.wipe.alone ? "own way back" : "wiped", why);
     // The owner's own run (only the owner's is enabled): it cannot come back, so the run ends here, on its thread.
     // After its own way back the members inside leave at their away marker's bound (dungeons WD19).
-    DcWipeRules::GiveUp const giveUp = DcWipeRules::OnGiveUp(run.enabled, run.wipe.alone);
+    // Another member may be on another thread: only its map id is read.
+    bool memberInside = false;
+    if (Group* const group = bot->GetGroup())
+        for (GroupReference* ref = group->GetFirstMember(); ref && !memberInside; ref = ref->next())
+        {
+            Player* const member = ref->GetSource();
+            memberInside = member && member != bot && member->GetMapId() == run.wipe.map;
+        }
+    DcWipeRules::GiveUp const giveUp = DcWipeRules::OnGiveUp(run.enabled, run.wipe.alone, memberInside);
+    // The party that died while its owner was away gets its row before the run's end row (WF.13)
+    if (DcWipeRules::GiveUpWritesWipe(giveUp, run.wipe.alone))
+        EventLog::DungeonRun(bot, run.runMap ? run.runMap : run.wipe.map,
+                             DcRunRowRules::WipeWord(DcRezDecision::Reason::Wipe), run.wipe.point);
     run.wipe = DcWipeRecovery{};
     if (giveUp == DcWipeRules::GiveUp::EndWipedOut)
         DcActionShared::DisableDungeonClear(botAI,
@@ -685,6 +700,8 @@ bool DungeonClearWipeRecoveryAction::Execute(Event /*event*/)
             run.wipeHold = DcWipeHold{};
             run.OnResume();
             DcRezRecovery::ResetRunCursors(botAI);
+            if (DcSmartRest::Enabled(bot))
+                DcSmartRest::BeginRest(run);
             EventLog::DungeonRun(bot, runMap, DcWipeRules::RetryWord(), point);
             return true;
         case DcWalkOutRules::AfterHold::End:

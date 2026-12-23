@@ -115,6 +115,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcPathWorker.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStratTrapAlley.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFirstContact.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcNoFight.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPullBrake.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunStop.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSectionStart.h"
@@ -440,9 +441,13 @@ public:
         if (!DcModule::IsEnabled())
             return;
 
-        DcPullBrake::OnEnterCombat(player);
+        // A creature nobody can reach starts no fight: no drag-back, no threat lead (dungeons WF1b).
+        bool const fight = !DcNoFight::Is(player, enemy);
+        if (fight)
+            DcPullBrake::OnEnterCombat(player);
         // Same 0->1 edge: a new fight restarts the threat-lead clock.
-        DcLeaderSignal::NoteLeaderEnterCombat(player);
+        if (fight)
+            DcLeaderSignal::NoteLeaderEnterCombat(player);
         // Same hook, second reader: `enemy` was discarded here for as long as this
         // script has existed, and it is the only record anywhere of what STARTED a
         // fight. See DcFirstContact.h for what that cost.
@@ -616,7 +621,7 @@ namespace
     void StartAllInParties(std::unordered_set<uint32>& refused)
     {
         std::shared_ptr<GroupPurposeMgr::View const> const view = GroupPurposeMgr::Instance().CurrentView();
-        if (!view || !view->dungeons)
+        if (!view || view->byGroup.empty())
         {
             refused.clear();
             return;

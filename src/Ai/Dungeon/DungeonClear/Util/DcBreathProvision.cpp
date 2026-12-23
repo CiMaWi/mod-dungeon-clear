@@ -90,7 +90,7 @@ namespace
             if (DcGrantItem::Grant(p, DcBreathSource::ITEM_ELIXIR_OF_WATER_BREATHING))
                 elixir = p->GetItemByEntry(DcBreathSource::ITEM_ELIXIR_OF_WATER_BREATHING);
             if (!elixir)
-                return false;  // bags full, no junk to make room — retry
+                return false;  // bags full, nothing to give up — retry
             LOG_INFO("playerbots.dungeonclear",
                      "[DC:{}] water breathing: granted an Elixir of Water Breathing (no shaman or "
                      "warlock to buff)",

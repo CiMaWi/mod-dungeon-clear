@@ -1,0 +1,159 @@
+/*
+ * Copyright (C) 2016+ AzerothCore <www.azerothcore.org>, released under GNU AGPL v3 license, you may redistribute it
+ * and/or modify it under version 3 of the License, or (at your option), any later version.
+ */
+
+// Standalone check of the creature nobody can reach (src/Ai/Dungeon/DungeonClear/Util/DcNoFightRules.h, dungeons WF1b).
+// Run by the hub's `node tools/selftests.js --repo <mod-dungeon-clear>` (tests/selftests.json).
+#include <cstdint>
+#include <iostream>
+#include <string>
+#include <vector>
+
+#include "Ai/Dungeon/DungeonClear/Util/DcNoFightRules.h"
+
+namespace
+{
+int passed = 0;
+int failed = 0;
+
+void Check(bool ok, std::string const& what)
+{
+    if (ok)
+        ++passed;
+    else
+    {
+        ++failed;
+        std::cout << "FAIL: " << what << "\n";
+    }
+}
+
+using namespace DcNoFightRules;
+
+constexpr uint64_t G = 42;
+
+// One look as the driver takes it: the routes are asked only when they are due.
+bool Look(Memory& memory, Seen const& seen, bool route, uint32_t now, int* asked = nullptr)
+{
+    bool const due = RouteDue(memory, G, seen, now);
+    if (due && asked)
+        ++*asked;
+    return Note(memory, G, seen, !due ? Route::NotAsked : (route ? Route::Some : Route::None), now);
+}
+
+Seen Evading()
+{
+    Seen seen;
+    seen.evading = true;
+    seen.inCombat = true;
+    return seen;
+}
+}  // namespace
+
+int main()
+{
+    // Evading where it stands, no route: no fight at the first look, and remembered when the party is out of combat.
+    // Whom it strikes (a member, a pet) is no input: a pet as its victim changes nothing.
+    {
+        Memory memory;
+        int asked = 0;
+        Check(Look(memory, Evading(), false, 1000, &asked) && asked == 1, "evading, no route: no fight at once");
+        Check(IsNoFight(memory, G) && AnyNoFight(memory), "the run remembers it");
+        Check(Look(memory, Evading(), false, 1500, &asked) && asked == 1, "the routes are not asked every tick");
+        Seen idle;
+        Check(Look(memory, idle, false, 20000), "still no fight once nobody fights it");
+        Seen again;
+        again.inCombat = true;
+        Check(Look(memory, again, false, 21000), "picked up again, not evading yet: no new fight");
+        Check(Look(memory, Evading(), false, 22000), "and evading again");
+    }
+    // Evading and moving: it comes, or goes home.
+    {
+        Memory memory;
+        Seen seen = Evading();
+        seen.moving = true;
+        Check(!RouteDue(memory, G, seen, 1000) && !Look(memory, seen, false, 1000), "evading and moving: a fight");
+        Look(memory, Evading(), false, 2000);
+        Check(!Look(memory, seen, false, 2500) && !IsNoFight(memory, G), "remembered, then it moves: a fight again");
+        Check(Look(memory, Evading(), false, 3000), "it stands and evades again: asked at once");
+    }
+    // Let go, it goes home: that is no coming for the party.
+    {
+        Memory memory;
+        Seen home = Evading();
+        home.moving = true;
+        home.goingHome = true;
+        Check(!RouteDue(memory, G, home, 500) && !Look(memory, home, false, 500), "going home, not known: nothing");
+        Look(memory, Evading(), false, 1000);
+        Check(Look(memory, home, false, 1500) && IsNoFight(memory, G), "remembered, it goes home: still no fight");
+    }
+    // Evading with a route to it.
+    {
+        Memory memory;
+        int asked = 0;
+        Check(!Look(memory, Evading(), true, 1000, &asked), "evading, a member has a route: a fight");
+        Look(memory, Evading(), true, 1500, &asked);
+        Check(asked == 1, "a fight's routes are not asked every tick either");
+        Check(Look(memory, Evading(), false, 1000 + kProbeMs, &asked) && asked == 2, "the route is gone: no fight");
+        Seen idle;
+        Check(!Look(memory, idle, true, 1000 + 2 * kProbeMs, &asked) && asked == 3,
+              "remembered, then a member can reach it: a fight again");
+    }
+    // One that stops evading and fights on from its spot.
+    {
+        Memory memory;
+        Look(memory, Evading(), false, 1000);
+        Seen fights;
+        fights.inCombat = true;
+        Check(Look(memory, fights, false, 2000), "stops evading: not yet a fight");
+        Look(memory, Evading(), false, 3000);
+        Check(Look(memory, fights, false, 4000) && Look(memory, fights, false, 4000 + kFightsOnMs - 1),
+              "evading in between starts the time anew");
+        Check(!Look(memory, fights, false, 4000 + kFightsOnMs), "fights on without evading: a fight");
+        Check(!Look(memory, fights, false, 60000), "and stays one while it does not evade");
+        Check(Look(memory, Evading(), false, 70000), "until it evades again");
+    }
+    // Not evading: no reason to ask.
+    {
+        Memory memory;
+        Seen fights;
+        fights.inCombat = true;
+        Check(!RouteDue(memory, G, fights, 1000) && !Look(memory, fights, false, 1000), "never evaded: a fight");
+    }
+    // A boss is the at-boss path's.
+    {
+        Memory memory;
+        Seen boss = Evading();
+        boss.boss = true;
+        Check(!RouteDue(memory, G, boss, 1000) && !Look(memory, boss, false, 1000), "a boss is never judged");
+    }
+    // The wait for rest.
+    {
+        Wait wait;
+        Check(!WaitStep(wait, 500, false) && wait.sinceMs == 0, "nobody held: no wait");
+        bool early = false;
+        for (uint32_t now = 1000; now < 1000 + kWaitBoundMs; now += 1000)
+            early = WaitStep(wait, now, true) || early;
+        Check(!early && !wait.over, "inside the bound");
+        Check(WaitStep(wait, 1000 + kWaitBoundMs, true) && wait.over, "the bound runs out once");
+        Check(!WaitStep(wait, 2000 + kWaitBoundMs, true) && wait.over, "and stays over while held");
+        Check(!WaitStep(wait, 2000 + kWaitBoundMs + kWaitGapMs, false) && !wait.over && !wait.sinceMs,
+              "free long enough: over");
+        WaitStep(wait, 200000, true);
+        WaitStep(wait, 205000, false);
+        WaitStep(wait, 206000, true);
+        Check(wait.sinceMs == 200000, "let go for a moment: the same wait");
+        WaitStep(wait, 206000 + kWaitGapMs, true);
+        Check(wait.sinceMs == 206000 + kWaitGapMs, "gone on in between: a new wait");
+    }
+    // The place to rest.
+    {
+        Check(RestSpot({60.0f, 50.0f, 40.0f, 30.0f, 20.0f}, 20.0f) == 2, "the newest point clear of it");
+        Check(RestSpot({60.0f, 50.0f}, kClearYards) == kNoSpot, "clear already: it rests where it stands");
+        Check(RestSpot({28.0f, 31.0f, 24.0f, 20.0f}, 20.0f) == 1, "none clear: the farthest");
+        Check(RestSpot({22.0f, 21.0f}, 20.0f) == kNoSpot, "none worth the walk");
+        Check(RestSpot({}, 20.0f) == kNoSpot, "no way walked yet");
+    }
+    std::cout << "dc-no-fight-rules: " << passed << " passed, " << failed << " failed\n";
+    return failed ? 1 : 0;
+}

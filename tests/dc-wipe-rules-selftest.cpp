@@ -41,7 +41,9 @@ bool Same(char const* a, char const* b) { return a && b && std::strcmp(a, b) == 
 // each die, release and rise at most once, in a generated interleaving. After every event each member's AI ticks in
 // a random order and some ticks are skipped (a risen owner whose own tick comes after the others'). The invariant:
 // a party that had nobody alive inside gets exactly one wipe decision, any other none, and no body of the live run
-// takes the stock way.
+// takes the stock way. A ghost may give up instead of rising (past its bound): its way ends and it stays outside; the
+// owner's ends the run. A party that died has its one decision then too, unless the owner gave up with a member inside
+// (no_way_back: others are inside).
 enum class Pos : uint8_t
 {
     Alive,
@@ -54,6 +56,7 @@ enum class Ev : uint8_t
     Die,
     Release,
     Rise,
+    GiveUp,
 };
 
 struct Member
@@ -73,6 +76,8 @@ struct Party
     int wipes = 0;
     bool diedAll = false;
     bool stock = false;
+    bool over = false;          // the owner gave up: the run ended, nothing counts after it
+    bool leftInside = false;    // ... with a member inside (no_way_back)
 
     std::vector<DcWipeRules::Inside> Others(std::size_t self) const
     {
@@ -165,8 +170,29 @@ struct Party
         }
     }
 
+    void GiveUp(std::size_t i)
+    {
+        Member& self = m[i];
+        if (self.pos != Pos::Ghost || !self.wayActive)
+            return;
+        bool memberInside = false;
+        for (std::size_t j = 0; j < m.size(); ++j)
+            memberInside = memberInside || (j != i && m[j].pos != Pos::Ghost);
+        DcWipeRules::GiveUp const decision = DcWipeRules::OnGiveUp(i == owner, self.wayAlone, memberInside);
+        if (DcWipeRules::GiveUpWritesWipe(decision, self.wayAlone))
+            ++wipes;
+        self.wayActive = self.wayAlone = false;
+        if (i == owner)
+        {
+            over = true;
+            leftInside = memberInside;
+        }
+    }
+
     void Tick(std::size_t i)
     {
+        if (over)
+            return;
         Member& self = m[i];
         if (self.pos == Pos::Body)
         {
@@ -187,6 +213,8 @@ struct Party
 
     void Apply(std::size_t i, Ev ev)
     {
+        if (over)
+            return;
         Member& self = m[i];
         switch (ev)
         {
@@ -201,6 +229,9 @@ struct Party
             case Ev::Rise:
                 if (self.wayActive)
                     self.pos = Pos::Alive;
+                break;
+            case Ev::GiveUp:
+                GiveUp(i);
                 break;
         }
         bool anyAlive = false;
@@ -242,6 +273,8 @@ struct Sweep
     int orderings = 0;
     int diedAll = 0;
     int together = 0;
+    int ownerGaveUp = 0;
+    int leftInside = 0;
     int wrongWipes = 0;
     int stock = 0;
     std::string firstWrong;
@@ -264,7 +297,9 @@ Sweep Generated(int count)
         std::vector<std::vector<std::pair<std::size_t, Ev>>> steps;
         for (std::size_t i : slots)
         {
-            Ev const ev = static_cast<Ev>(seen[i]++);
+            Ev ev = static_cast<Ev>(seen[i]++);
+            if (ev == Ev::Rise && rng() % 100u < 20u)
+                ev = Ev::GiveUp;
             if (!steps.empty() && ev != Ev::Release && steps.back().size() == 1 && steps.back()[0].second == ev &&
                 rng() % 100u < 30u)
             {
@@ -294,7 +329,12 @@ Sweep Generated(int count)
         ++sweep.orderings;
         sweep.diedAll += party.diedAll ? 1 : 0;
         sweep.stock += party.stock ? 1 : 0;
-        if (party.wipes != (party.diedAll ? 1 : 0))
+        sweep.ownerGaveUp += party.over ? 1 : 0;
+        sweep.leftInside += party.over && party.leftInside && party.diedAll && party.wipes == 0 ? 1 : 0;
+        bool const right = !party.diedAll                        ? party.wipes == 0
+                           : party.over && party.leftInside      ? party.wipes <= 1
+                                                                 : party.wipes == 1;
+        if (!right)
         {
             ++sweep.wrongWipes;
             if (sweep.firstWrong.empty())
@@ -306,7 +346,8 @@ Sweep Generated(int count)
                     for (auto const& [i, ev] : step)
                         sweep.firstWrong += std::string(ev == Ev::Die       ? "d"
                                                         : ev == Ev::Release ? "r"
-                                                                            : "u") +
+                                                        : ev == Ev::Rise    ? "u"
+                                                                            : "g") +
                                             std::to_string(i);
                 }
             }
@@ -461,11 +502,17 @@ int main()
     Check(DcWipeRules::OnWipe(place, 0) == Next::End, "the same again at that place: the run ends");
 
     // A ghost that never comes back, bounded by kRecoveryMs.
-    Check(DcWipeRules::OnGiveUp(false, true) == GiveUp::Healer, "a member's lone ghost gives up: spirit healer");
-    Check(DcWipeRules::OnGiveUp(false, false) == GiveUp::Healer, "a member after a wipe gives up: spirit healer");
-    Check(DcWipeRules::OnGiveUp(true, true) == GiveUp::EndFailed,
+    Check(DcWipeRules::OnGiveUp(false, true, false) == GiveUp::Healer, "a member's lone ghost gives up: spirit healer");
+    Check(DcWipeRules::OnGiveUp(false, false, false) == GiveUp::Healer,
+          "a member after a wipe gives up: spirit healer");
+    Check(DcWipeRules::OnGiveUp(true, true, true) == GiveUp::EndFailed,
           "the owner's lone ghost never back, others alive: the run fails, the members leave");
-    Check(DcWipeRules::OnGiveUp(true, false) == GiveUp::EndWipedOut, "the owner after a wipe gives up: wiped out");
+    Check(DcWipeRules::OnGiveUp(true, false, false) == GiveUp::EndWipedOut,
+          "the owner after a wipe gives up: wiped out");
+    Check(DcWipeRules::OnGiveUp(true, true, false) == GiveUp::EndWipedOut,
+          "the owner's lone ghost never back, nobody inside: wiped out");
+    Check(DcWipeRules::GiveUpWritesWipe(GiveUp::EndWipedOut, true), "an own way back ending wiped out has the row");
+    Check(!DcWipeRules::GiveUpWritesWipe(GiveUp::EndWipedOut, false), "a counted wipe writes no second row");
     Check(Same(DcWipeRules::BackWord(), "back"), "back row word");
 
     // The party's death while the owner is away (dungeons WD23-ii). WD22's party (ws-289-1-r2): members 0 and 1
@@ -499,6 +546,9 @@ int main()
                   "), parties that did not, and steps of two at once (" + std::to_string(sweep.together) + ")");
         Check(sweep.wrongWipes == 0, "generated orderings: exactly one wipe decision when the party died, else none (" +
                                          std::to_string(sweep.wrongWipes) + " wrong; first: " + sweep.firstWrong + ")");
+        Check(sweep.ownerGaveUp > 2000,
+              "the generator covers owners that give up (" + std::to_string(sweep.ownerGaveUp) +
+                  "), of them a party that died, a member inside, no row: " + std::to_string(sweep.leftInside));
         Check(sweep.stock == 0, "generated orderings: no body of the live run takes the stock way");
     }
 
