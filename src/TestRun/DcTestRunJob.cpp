@@ -2747,6 +2747,9 @@ void DcTestRunJob::LogoutBots(Player* gm)
         if (!slot.guid)
             continue;
 
+        // A run aborted while it spawns has logins in flight, which no holder knows yet
+        PlayerbotHolder::AbandonPendingLogin(slot.guid);
+
         if (mgr && mgr->GetPlayerBot(slot.guid))
             mgr->LogoutPlayerBot(slot.guid);
         else if (sRandomPlayerbotMgr.GetPlayerBot(slot.guid))
