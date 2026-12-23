@@ -27,6 +27,7 @@
 #include "ObjectAccessor.h"
 #include "Player.h"
 #include "StringFormat.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcCoreCompat.h"
 #include "Util/DcPlayerbotsConfig.h"
 #include "World.h"
 
@@ -452,6 +453,14 @@ std::unique_ptr<DcTestRunJob> DcTestRunJob::CreateWithComp(Player* gm, DcTestDun
         }
         slot.guid = guid;
         usedClasses.insert(slot.classId);
+        // A headless issuer (the console's test driver) is not in the session list, so a login filed under its
+        // account finds no master and is given up: those log in masterless, as CreateFromRoster does.
+        if (DcCoreCompat::IsClientless(gm->GetSession()))
+        {
+            sRandomPlayerbotMgr.AddPlayerBot(slot.guid, 0);
+            continue;
+        }
+
         // Harness adds are exempt from Playerbots.MaxAddedBots. That cap is
         // playerbots' per-account limit on hand-added bots, and every run's
         // party is added under the one issuing GM (usually the test driver),
