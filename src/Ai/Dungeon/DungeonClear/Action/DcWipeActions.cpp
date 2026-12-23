@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <string>
 
 #include "Ai/Dungeon/DungeonClear/Action/DcActionShared.h"
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
@@ -20,11 +21,15 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcZoneLine.h"
-#include "Ai/Dungeon/DungeonClear/Util/LongRangePathfinder.h"
+#include "BotTravel.h"
 #include "EventLog.h"
 #include "Group.h"
 #include "Log.h"
 #include "Map.h"
+#include "MotionMaster.h"
+#include "MoveSpline.h"
+#include "MoveSplineInit.h"
+#include "NewRpgStatusEnd.h"
 #include "ObjectMgr.h"
 #include "Opcodes.h"
 #include "Player.h"
@@ -38,16 +43,8 @@ namespace
 {
     uint32 Now() { return std::max<uint32>(getMSTime(), 1u); }
 
-    // The ghost's walk back along its chained route (geometry, not tuning): a move aims about kAheadYd along the
-    // route, far below one path call's reach (~296 yd); a waypoint within kPassedYd of the ghost, among the next
-    // kPassedLookAhead, is passed; two arrival points within kSameArrivalYd are one entrance. Refused moves in a
-    // row rebuild the route from where the ghost stands, at most kMaxRouteBuilds builds per entrance.
-    constexpr float kAheadYd = 40.0f;
-    constexpr float kPassedYd = 5.0f;
-    constexpr size_t kPassedLookAhead = 24;
+    // Two entrances' arrival points within this are one entrance (geometry, not tuning).
     constexpr float kSameArrivalYd = 5.0f;
-    constexpr uint32 kRefusalsToRebuild = 5;
-    constexpr uint32 kMaxRouteBuilds = 3;
 
     // Every online member of the bot's group is a bot (no player decides for it). A solo bot is no party.
     bool AllBots(Player* bot)
@@ -351,7 +348,11 @@ bool DungeonClearFindCorpseAction::WalkBack()
         return true;
     uint32 const now = Now();
     if (DcWipeRules::Overdue(way.sinceMs, now, DcWipeRules::kRecoveryMs))
+    {
+        if (botAI->GetTravel().HoldsGhostTrip())
+            RpgStatus::TripEnded(botAI, StatusEnd::Outcome::TimedOut);
         return GiveUp("past the deadline");
+    }
 
     // The entrance: the zone line on this map into the run's map nearest the corpse, chosen once.
     AreaTrigger const* at = way.triggerId ? sObjectMgr->GetAreaTrigger(way.triggerId) : nullptr;
@@ -362,6 +363,7 @@ bool DungeonClearFindCorpseAction::WalkBack()
             return GiveUp("no entrance on this map");
         way.triggerId = at->entry;
         way.triggerSentMs = 0;
+        tripFor_ = 0;
         LOG_INFO("playerbots.dungeonclear",
                  "[DC:{}] wiped: the ghost walks back to the entrance (trigger {}, {:.0f} yd)", bot->GetName(),
                  at->entry, bot->GetExactDist(at->x, at->y, at->z));
@@ -369,6 +371,10 @@ bool DungeonClearFindCorpseAction::WalkBack()
 
     if (bot->IsInAreaTriggerRadius(at))
     {
+        // There: the trip ends here, or it would outlive the ghost (the resurrection is a far teleport, which keeps a
+        // held trip) and the next wipe would resume it.
+        if (botAI->GetTravel().HoldsGhostTrip())
+            RpgStatus::TripEnded(botAI, StatusEnd::Outcome::Arrived);
         // What a player's client sends on entering the trigger: the core lets a ghost into the instance that holds
         // its corpse and resurrects it there.
         if (way.triggerSentMs && !DcWipeRules::Overdue(way.triggerSentMs, now, DcWipeRules::kTriggerResendMs))
@@ -384,28 +390,45 @@ bool DungeonClearFindCorpseAction::WalkBack()
         return true;
     }
 
-    if (routeWipeMs_ != way.sinceMs || routeTrigger_ != way.triggerId)
+    // The walk there is the ghost's trip (pathing-instances PI8): begun here, stepped by "ghost trip held" while this
+    // action and the stock one yield, its end read once.
+    if (botAI->GetTravel().HoldsGhostTrip())
+        return false;
+    if (tripFor_ == way.sinceMs)
     {
-        routeWipeMs_ = way.sinceMs;
-        routeTrigger_ = way.triggerId;
-        routeBuilds_ = 0;
-        BuildRoute(at);
+        if (!tripArrived_)
+            if (std::optional<StatusEnd::TripEnd> const end = RpgStatus::TakeGhostTripEnd(botAI))
+            {
+                tripArrived_ = end->outcome == StatusEnd::Outcome::Arrived;
+                // No way there (PI.4): the spirit healer at once. An interrupted trip is begun again below.
+                if (!tripArrived_ && end->outcome != StatusEnd::Outcome::Interrupted)
+                {
+                    std::string const why = std::string("the trip to the entrance ended ") + end->word;
+                    return GiveUp(why.c_str());
+                }
+            }
+        if (tripArrived_)
+        {
+            // Beside the trigger: straight in at the ghost's own height. A line, not a path: the centre can lie above
+            // the floor or behind a barrier the volume reaches over, and a bot's MovePoint without a way on the mesh
+            // orders nothing.
+            if (botAI->CanMove() && bot->movespline->Finalized())
+            {
+                bot->GetMotionMaster()->Clear();
+                Movement::MoveSplineInit init(bot);
+                init.MoveTo(at->x, at->y, bot->GetPositionZ(), /*generatePath*/ false);
+                init.Launch();
+            }
+            return true;
+        }
     }
-    if (IsWaitingForLastMove(MovementPriority::MOVEMENT_NORMAL))
-        return true;
-    if (StepAlongRoute())
-        return true;
-    // The route's end (as close as the navmesh goes) or no route: step for the trigger itself.
-    if (routeAt_ >= route_.size() && !IsDuplicateMove(at->x, at->y, at->z) &&
-        MoveTo(bot->GetMapId(), at->x, at->y, at->z, false, false))
-        return true;
-    // Refused: a few refusals in a row rebuild the route from where the ghost stands (bounded); the recovery's
-    // deadline bounds the rest. The stock way would take the spirit healer, which ends the recovery.
-    if (++refusedSteps_ >= kRefusalsToRebuild && routeBuilds_ < kMaxRouteBuilds)
-        BuildRoute(at);
-    LOG_DEBUG("playerbots.dungeonclear", "[DC:{}] wiped: the walk to the entrance trigger {} was refused",
-              bot->GetName(), way.triggerId);
-    return true;
+    tripFor_ = way.sinceMs;
+    tripArrived_ = false;
+    if (!RpgStatus::BeginGhostTrip(botAI, OutsideOf(at, way.map)))
+        return GiveUp("no trip to the entrance can begin here");
+    LOG_INFO("playerbots.dungeonclear", "[DC:{}] wiped: the ghost's trip to the entrance trigger {} begins",
+             bot->GetName(), way.triggerId);
+    return false;
 }
 
 AreaTrigger const* DungeonClearFindCorpseAction::ChooseEntrance(uint32 runMap) const
@@ -438,62 +461,25 @@ AreaTrigger const* DungeonClearFindCorpseAction::ChooseEntrance(uint32 runMap) c
     return best;
 }
 
-void DungeonClearFindCorpseAction::BuildRoute(AreaTrigger const* at)
+WorldPosition DungeonClearFindCorpseAction::OutsideOf(AreaTrigger const* entrance, uint32 runMap) const
 {
-    ++routeBuilds_;
-    refusedSteps_ = 0;
-    route_.clear();
-    routeAt_ = 0;
-    // The ghost walks outdoors, further than one search of the server's reaches (it gives up at its node limit and
-    // costs most of a second on the map's thread), so this leg stays on the long-range search.
-    ChunkedPathfinder::Result const built = LongRangePathfinder::Build(bot, at->x, at->y, at->z);
-    for (PathSegment const& segment : built.segments)
+    WorldPosition best(entrance->map, entrance->x, entrance->y, entrance->z);
+    float bestYd = DcZoneLine::ExitNearArrival;
+    for (auto const& [triggerId, teleport] : sObjectMgr->GetAllAreaTriggerTeleports())
     {
-        if (segment.polyline.empty())
-            route_.emplace_back(segment.ex, segment.ey, segment.ez);
-        else
-            route_.insert(route_.end(), segment.polyline.begin(), segment.polyline.end());
+        if (teleport.target_mapId != entrance->map)
+            continue;
+        AreaTrigger const* const exit = sObjectMgr->GetAreaTrigger(triggerId);
+        if (!exit || exit->map != runMap)
+            continue;
+        WorldPosition const landing(teleport.target_mapId, teleport.target_X, teleport.target_Y, teleport.target_Z);
+        float const yd = landing.GetExactDist(entrance->x, entrance->y, entrance->z);
+        if (yd > bestYd)
+            continue;
+        best = landing;
+        bestYd = yd;
     }
-    LOG_INFO("playerbots.dungeonclear", "[DC:{}] wiped: route to the entrance trigger {} {} ({} waypoints, build {})",
-             bot->GetName(), at->entry,
-             built.complete ? "complete" : (built.reachable ? "partial" : "none: " + built.failureReason),
-             route_.size(), routeBuilds_);
-}
-
-bool DungeonClearFindCorpseAction::StepAlongRoute()
-{
-    // Waypoints the ghost has reached (within kPassedYd, a short look ahead, so a cut corner counts) are passed.
-    for (size_t i = routeAt_; i < route_.size() && i < routeAt_ + kPassedLookAhead; ++i)
-        if (bot->GetExactDist2d(route_[i].x, route_[i].y) < kPassedYd)
-            routeAt_ = i + 1;
-    if (routeAt_ >= route_.size())
-        return false;
-    // The waypoint about kAheadYd along the route: each move stays far below one path call's reach.
-    size_t target = routeAt_;
-    float along = bot->GetExactDist(route_[routeAt_].x, route_[routeAt_].y, route_[routeAt_].z);
-    while (target + 1 < route_.size())
-    {
-        float const leg = (route_[target + 1] - route_[target]).length();
-        if (along + leg > kAheadYd)
-            break;
-        along += leg;
-        ++target;
-    }
-    G3D::Vector3 const& to = route_[target];
-    if (IsDuplicateMove(to.x, to.y, to.z))
-        return true;
-    if (MoveTo(bot->GetMapId(), to.x, to.y, to.z, false, false))
-    {
-        refusedSteps_ = 0;
-        return true;
-    }
-    G3D::Vector3 const& next = route_[routeAt_];
-    if (target != routeAt_ && MoveTo(bot->GetMapId(), next.x, next.y, next.z, false, false))
-    {
-        refusedSteps_ = 0;
-        return true;
-    }
-    return false;
+    return best;
 }
 
 bool DungeonClearWipeRecoveryTrigger::IsActive()

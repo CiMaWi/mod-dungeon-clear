@@ -8,8 +8,8 @@
 
 #include <vector>
 #include "Action.h"
-#include "G3D/Vector3.h"
 #include "ReviveFromCorpseAction.h"
+#include "TravelMgr.h"
 #include "Trigger.h"
 
 class Map;
@@ -45,11 +45,11 @@ namespace DcWipe
 }
 
 // The ghost's way back after a wipe. Overrides mod-playerbots' "find corpse" (the same last-registration seam as
-// "auto release"): a ghost in recovery off the run's map walks to the zone line on its map that leads into the run's
-// map nearest its corpse (a map with several entrances: the one into the corpse's part), along a chained route (a
-// graveyard can lie more than one path call away, through caves), and reports it as a player's client does. Past the
-// recovery's deadline, or with no such zone line on its map, it gives up (its own run ends wiped out) and takes the
-// stock way (the spirit healer). Every other ghost or body gets the stock action.
+// "auto release"): a ghost in recovery off the run's map takes its trip (walks, lifts, area triggers) to the zone line
+// on its map that leads into the run's map nearest its corpse (a map with several entrances: the one into the corpse's
+// part), and reports it as a player's client does. Past the recovery's deadline, with no such zone line on its map or
+// with no way there, it gives up (its own run ends wiped out) and takes the stock way (the spirit healer). Every other
+// ghost or body gets the stock action.
 class DungeonClearFindCorpseAction : public FindCorpseAction
 {
 public:
@@ -64,19 +64,13 @@ private:
     bool GiveUp(char const* why);
     // The entrance into `runMap` on the ghost's map nearest its corpse (ties: nearest the ghost); null: none.
     AreaTrigger const* ChooseEntrance(uint32 runMap) const;
-    // The chained route to the trigger, flattened to its waypoints; built at the entrance's choice, and again (a
-    // bounded number of times) when the walk along it is refused.
-    void BuildRoute(AreaTrigger const* at);
-    // One step along the route: a move to the waypoint about kAheadYd ahead. False: refused or the route is spent.
-    bool StepAlongRoute();
+    // Where the ghost's trip to `entrance` ends: the open floor before the door, where the exit of `runMap` nearest it
+    // sets a player down (the trigger's centre can lie on floor no walk reaches). No exit lands beside it: the centre.
+    WorldPosition OutsideOf(AreaTrigger const* entrance, uint32 runMap) const;
 
     // The bot's own walk back (its own action object, its own thread): never read by another bot.
-    std::vector<G3D::Vector3> route_;
-    size_t routeAt_ = 0;      // the first waypoint not yet passed
-    uint32 routeWipeMs_ = 0;  // the recovery (its wipe's sinceMs) and entrance the route belongs to
-    uint32 routeTrigger_ = 0;
-    uint32 routeBuilds_ = 0;
-    uint32 refusedSteps_ = 0;
+    uint32 tripFor_ = 0;        // the recovery (its wipe's sinceMs) the trip was begun for; 0: none
+    bool tripArrived_ = false;  // that trip's end was read as arrived
 };
 
 // A member risen after a wipe or its own way back, the run's owner holding for the retry, or a member that waits for
