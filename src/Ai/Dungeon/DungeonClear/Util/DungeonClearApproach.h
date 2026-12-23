@@ -19,7 +19,7 @@
 // This function isolates the DECISION — "given the current observation, which
 // phase owns this tick?" — from the EFFECT, which stays in the action. The whole
 // regression-prone threshold graph (posStuck just under/over the tick limit, the
-// pursuit-fail latch boundary, async-pending vs. a genuine unreachable, hopDone
+// pursuit-fail latch boundary, the unreachable rungs, hopDone
 // with engageDist just under/over engageRange, the dead-end escalation budget)
 // becomes one readable, engine-free function the gtest suite can pin at every
 // edge instead of a live raid. The thresholds are inputs (the action's DC_*
@@ -37,7 +37,6 @@ namespace DungeonClearApproach
     {
         StuckRecover,        // posStuckTicks >= stuckTickLimit
         Pursue,              // live boss in LOS+range, pursuit latch not tripped
-        PlanRouteWait,       // no path yet, async build in flight — hold quietly
         FarFromPolyRecover,  // no path, wedged off the navmesh — nudge onto it
         Swim,                // no path / dead-end, water lies between — swim leg
         Stall,               // no navigable route / route dead-ends short
@@ -68,7 +67,6 @@ namespace DungeonClearApproach
 
         // --- long-path state ---
         bool  pathReachable    = true;
-        bool  asyncPending     = false;     // an async build is in flight
         bool  startFarFromPoly = false;     // wedged off the navmesh
         bool  waterBetween     = false;     // a swim leg could span the gap
         bool  offPath          = false;     // off the corridor past OFF_PATH_TICK_LIMIT

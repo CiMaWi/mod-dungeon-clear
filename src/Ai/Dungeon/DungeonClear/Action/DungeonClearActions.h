@@ -336,14 +336,13 @@ private:
 
     Step DoStuckRecover(AdvanceState& st);
     Step DoPursue(AdvanceState& st);                 // Continue = hand off to the long-path
-    Step DoLongPathUnreachable(AdvanceState& st);    // PlanRouteWait / FarFromPoly / Swim / Stall
+    Step DoLongPathUnreachable(AdvanceState& st);    // FarFromPoly / Swim / Stall
     Step DoOffPathRebuild(AdvanceState& st);
     Step TryReanchorStaleCursor(AdvanceState& st);   // never terminates; only re-anchors the cursor
     Step DoHopDoneEscalation(AdvanceState& st, DungeonClearApproach::Verdict v);
     Step DoJumpLeg(AdvanceState& st);
     Step DoRideLiveGlide(AdvanceState& st);
     Step DoOffLineRejoin(AdvanceState& st);
-    bool TryChunkedRejoin(AdvanceState& st);         // long re-entry; one MoveTo can't reach
     Step DoIssueSplineWindow(AdvanceState& st);
     Step DoMoveToFallback(AdvanceState& st);         // terminal: always handles the tick
 };
@@ -896,7 +895,7 @@ private:
 //   is a LONG HAUL: the engine PathGenerator caps a generated path at 74 polys
 //   and a request past that truncates SILENTLY, leaving the bot standing still
 //   with nothing to observe at the call site. So the walk goes through
-//   LongRangePathfinder + one escort spline, exactly like the Violet Hold
+//   ChunkedPathfinder + one escort spline, exactly like the Violet Hold
 //   driver's portal hops, with a bare MovePoint only for the last short leg.
 //
 //   HOLDING — standing at the orb with the platform's three elites still up and

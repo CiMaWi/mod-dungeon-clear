@@ -376,7 +376,7 @@ namespace
         //     to that sheet — a ~130 yard sink. A live summon's own position is
         //     standable by construction, which no hand-authored point is.
         //
-        // Through DcTransit::TravelTo (LongRangePathfinder + a re-issue floor)
+        // Through DcTransit::TravelTo (ChunkedPathfinder + a re-issue floor)
         // because the legs run to 264 yards: a bare MovePoint is capped at 74
         // smoothed points and truncates SILENTLY well before that.
         //

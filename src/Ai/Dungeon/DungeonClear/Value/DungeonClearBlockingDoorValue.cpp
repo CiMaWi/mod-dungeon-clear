@@ -198,7 +198,7 @@ ObjectGuid DungeonClearBlockingDoorValue::Calculate()
     // count — by the time the bot walks there, the value will re-evaluate.
     //
     // CRITICAL #1: chain the per-segment `polyline` points, NOT the segment
-    // endpoints (`seg.ex/ey`). The primary producer (LongRangePathfinder)
+    // endpoints (`seg.ex/ey`). The primary producer (ChunkedPathfinder)
     // emits the ENTIRE winding route as a single PathSegment whose ex/ey is
     // only the final endpoint (the boss) — so chaining endpoints collapses the
     // corridor to a straight bee-line from the bot to the boss. A bee-line

@@ -112,7 +112,6 @@
 #include "Ai/Dungeon/DungeonClear/Data/Events/BlackrockDepthsLyceum.h"
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcCombatPurge.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcPathWorker.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStratTrapAlley.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFirstContact.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcNoFight.h"
@@ -128,12 +127,6 @@
 
 namespace
 {
-    // Completed-but-uncollected async path results older than this are swept
-    // from DcPathWorker's mailbox. Far longer than a normal poll cadence (the
-    // owning bot drains its result on its very next AI tick), so this only ever
-    // catches results orphaned by a logout / dc-off mid-build.
-    constexpr uint32 DC_ASYNC_PATH_RESULT_TTL_MS = 30 * 1000;
-
     // How often the dungeon-gate correctness sweep re-asserts the
     // strategy-install invariant across all bots (see DcStrategyGate). Well under
     // any human-perceptible activation delay — a tank still has to walk in and
@@ -291,16 +284,6 @@ public:
         LOG_INFO("module", "mod-dungeon-clear: registered DungeonClear contexts "
                            "(strategy/action/trigger/value) into all class "
                            "registries of mod-playerbots.");
-    }
-
-    // Stop + join the async pathfinding worker before maps unload (this fires
-    // during the world shutdown sequence, ahead of OnAfterUnloadAllMaps). After
-    // join, the worker's queue and mailbox are cleared, releasing every navmesh
-    // shared_ptr it held — so no worker thread can touch a map being torn down.
-    // Idempotent and safe even if the worker was never started.
-    void OnShutdown() override
-    {
-        DcPathWorker::Instance().Stop();
     }
 
     // The driver's hooks for a run across a server stop (dungeons WD9d): at startup, before the first world update
@@ -725,10 +708,6 @@ public:
         // passive follower taking damage. Runs on the global tick so it fires even
         // for a follower whose own engines are passive-locked in combat.
         DcFollowerLifecycle::ReapStrandedPassives();
-        // Drop async path results that were never collected (the bot logged out
-        // or toggled dc off before polling). Bounds the mailbox; cheap no-op
-        // when empty.
-        DcPathWorker::Instance().Sweep(DC_ASYNC_PATH_RESULT_TTL_MS);
         // Event-driven status: recompute each clearing tank's status and emit a
         // STATUS/BOSS packet only on change (replaces the addon's old poll).
         // Internally throttled; a cheap no-op when no tank is clearing. Runs on

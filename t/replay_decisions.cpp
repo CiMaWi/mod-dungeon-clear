@@ -56,7 +56,6 @@ namespace
         EXPECT_EQ(a.pursuitFailTicks, b.pursuitFailTicks);
         EXPECT_EQ(a.allowRecoveryMoves, b.allowRecoveryMoves);
         EXPECT_EQ(a.pathReachable, b.pathReachable);
-        EXPECT_EQ(a.asyncPending, b.asyncPending);
         EXPECT_EQ(a.startFarFromPoly, b.startFarFromPoly);
         EXPECT_EQ(a.waterBetween, b.waterBetween);
         EXPECT_EQ(a.offPath, b.offPath);
@@ -97,12 +96,6 @@ namespace
         Observation pursue = base;
         pursue.canPursue = true;
         recs.push_back({1, tick++, pursue, Verdict::MoveToFallback});
-
-        // PlanRouteWait
-        Observation wait = base;
-        wait.pathReachable = false;
-        wait.asyncPending = true;
-        recs.push_back({1, tick++, wait, Verdict::MoveToFallback});
 
         // FinalApproach
         Observation fa = base;

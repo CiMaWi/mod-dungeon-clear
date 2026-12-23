@@ -21,12 +21,9 @@ namespace DungeonClearApproach
         if (o.canPursue && o.pursuitFailTicks < o.pursuitFailLimit)
             return Verdict::Pursue;
 
-        // 3. No navigable long-path. An async build still in flight is EXPECTED
-        //    (hold quietly); else try an off-mesh nudge, then a swim, then stall.
+        // 3. No navigable long-path: try an off-mesh nudge, then a swim, then stall.
         if (!o.pathReachable)
         {
-            if (o.asyncPending)
-                return Verdict::PlanRouteWait;
             if (o.allowRecoveryMoves && o.startFarFromPoly)
                 return Verdict::FarFromPolyRecover;
             if (o.waterBetween)

@@ -27,7 +27,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRawPathDrive.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
-#include "Ai/Dungeon/DungeonClear/Util/LongRangePathfinder.h"
+#include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
 
 // --- Blackfathom Deeps (map 48) ----------------------------------------------
 //
@@ -167,7 +167,7 @@ namespace
     constexpr float BFD_FPOOL_MIN_Y = -194.0f, BFD_FPOOL_MAX_Y = 5.0f;
     constexpr float BFD_FPOOL_SURFACE_Z = -30.9f;
     constexpr float BFD_FPOOL_MIN_DEPTH = 3.0f;
-    // Where Detour's floor corridor ends at the foot of the ramp (#1, offline
+    // Where the floor corridor ends at the foot of the ramp (#1, offline
     // pathq from three fall spots), and the top of the ramp (#0, user .gps).
     G3D::Vector3 const BFD_FPOOL_RAMP_FOOT(-746.7f, -10.9f, -35.2f);
     G3D::Vector3 const BFD_FPOOL_RAMP_TOP(-740.39f, -2.38f, -31.28f);
@@ -199,21 +199,17 @@ namespace
         return bot && bot->GetMapId() == 48 && bot->IsAlive() && InForgottenPool(bot);
     }
 
-    // Detour's corridor from the floor under the bot to the ramp foot. The start
-    // is the FLOOR, not the bot: a swimmer's own z snaps to the #7 surface
-    // sheet, whose corridor stops at (-783.7,-133.6), short of the ramp.
-    std::vector<G3D::Vector3> FloorCorridor(Player* bot, float floorZ)
+    // The server's way from the swimmer's own place to the ramp foot; empty where there is none (today's mesh has no
+    // floor under that water, only its surface).
+    std::vector<G3D::Vector3> FloorCorridor(Player* bot)
     {
-        Map* map = bot->GetMap();
-        dtNavMesh const* mesh = map ? map->GetMapCollisionData().GetMMapData().GetNavMesh() : nullptr;
-        if (!mesh)
+        PathGenerator gen(bot);
+        DcRouteSearch::SetRunWalls(gen, bot);
+        gen.CalculatePath(BFD_FPOOL_RAMP_FOOT.x, BFD_FPOOL_RAMP_FOOT.y, BFD_FPOOL_RAMP_FOOT.z, false);
+        if (!DcRouteSearch::IsWay(gen))
             return {};
-        LongRangePathfinder::RawResult const raw = LongRangePathfinder::BuildCoreFromMesh(
-            mesh, 48, bot->GetPositionX(), bot->GetPositionY(), floorZ,
-            BFD_FPOOL_RAMP_FOOT.x, BFD_FPOOL_RAMP_FOOT.y, BFD_FPOOL_RAMP_FOOT.z);
-        if (!raw.reachable)
-            return {};
-        return raw.rawPts;
+        Movement::PointsArray const& points = gen.GetPath();
+        return {points.begin(), points.end()};
     }
 }
 
@@ -260,7 +256,7 @@ namespace
         uint32 const now = getMSTime();
         if (run.poolExitLeg.empty())
         {
-            std::vector<G3D::Vector3> const corridor = FloorCorridor(bot, FloorUnder(bot));
+            std::vector<G3D::Vector3> const corridor = FloorCorridor(bot);
             run.poolExitLeg = DcPoolExit::BuildLeg(pool, corridor);
             run.poolExitCursor = 0;
             run.poolExitWatch.Reset();

@@ -890,7 +890,7 @@ void RegisterBlackwingLairRoster(std::vector<BossRosterPatch>& t)
 // and the transit arms at staging every time because the raid arrives there.
 //
 // Three separate consumers measure against this row and they must measure against
-// the same thing: StridedPathfinder chunks the Broodlord approach along it, the
+// the same thing: ChunkedPathfinder chunks the Broodlord approach along it, the
 // transit driver runs its cursor down the second half, and the pack rung leashes
 // every follower to the leg the leader is on.
 //

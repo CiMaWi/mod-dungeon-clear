@@ -21,16 +21,11 @@
 // reliable lever for a known-bad spot.
 //
 // One row per known-bad spot: an axis-aligned world-space box on a map plus a
-// cost multiplier. DcRouteFilter::getCost multiplies the cost of any A* edge
-// whose midpoint falls inside the box by that factor, so the search prefers the
-// legitimate way around. In the primary producer that is a COST, never a hard
-// rejection (passFilter is untouched) — if the boxed edge is genuinely the only
-// way through, the route still uses it. The StridedPathfinder fallback is the
-// exception: it builds its corridor with the stock engine PathGenerator, which is
-// blind to route costs, so there the region is a hard reject on any probe that
-// ENTERS it.
+// cost multiplier. The route search (ChunkedPathfinder) takes every active
+// region as a wall, dropped again where the walls leave no way. costMult is no
+// longer read as a cost: a row counts when it is above 1.
 //
-// A ROW IS NEVER A CAGE. Both consumers exempt a route that BEGINS inside a
+// A ROW IS NEVER A CAGE. The search exempts a route that BEGINS inside a
 // region, because a party can legitimately be standing in one and a fence is only
 // ever an instruction about where routes may GO. Author rows on that basis: an
 // over-sized row costs you a slower route or a wider berth, not a stranded party.
@@ -54,7 +49,7 @@ struct DcNavPenaltyVolume
     uint32 mapId{0};
     float  minX{0.0f}, minY{0.0f}, minZ{0.0f};
     float  maxX{0.0f}, maxY{0.0f}, maxZ{0.0f};
-    float  costMult{1.0f};   // edge-cost multiplier inside the box (>= 1)
+    float  costMult{1.0f};   // above 1 = a region; the value is unread
     char const* wing{nullptr};  // wing region this row fences off; nullptr = always active
 };
 
@@ -86,8 +81,7 @@ public:
     static bool RowActive(char const* rowWing, std::string_view runWing);
 
     // True iff `mapId` has at least one ACTIVE penalty volume or polygon. Cheap
-    // early-out so getCost only does the per-edge region test on maps that
-    // actually need it.
+    // early-out so the search only asks about regions on maps that have them.
     static bool HasVolumes(uint32 mapId, std::string_view runWing = {});
 
     // The largest costMult of any active volume or polygon on `mapId` that

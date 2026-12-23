@@ -444,7 +444,7 @@ namespace
         // a bare MovePoint delivers — the engine's PathGenerator caps a generated
         // path at 74 points and TRUNCATES SILENTLY, leaving the bot standing still
         // with no failure to observe ([[ac-moveto-caps-at-74-smoothed-points]]).
-        // So it goes through LongRangePathfinder and a real spline, which is what
+        // So it goes through ChunkedPathfinder and a real spline, which is what
         // DcTransit::TravelTo is.
         //
         // No forcePath: the hall is straight, so TravelTo's own straight-line

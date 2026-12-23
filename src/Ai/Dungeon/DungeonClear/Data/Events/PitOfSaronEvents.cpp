@@ -449,7 +449,7 @@ void RegisterPitOfSaronRoute()
     // CREST ANCHORS (12, 17) — THE ESCORT SPLINE IS LINEAR, SO A CHORD OVER A
     // CONVEX RISE PUTS THE BOT INSIDE THE HILL.
     //
-    // An anchored route is not pathfound. StridedPathfinder's anchor fast-path
+    // An anchored route is not pathfound. ChunkedPathfinder's anchor fast-path
     // snaps each anchor to the mesh and returns, one polyline point per segment,
     // before the primary A* producer ever runs — and DcActionShared then flies the
     // window as a single MoveSplinePath, "linear, wall-safe, no per-point stops".

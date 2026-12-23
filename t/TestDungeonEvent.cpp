@@ -378,7 +378,7 @@ TEST(DungeonEventRegistryTest, FindAndHasEvents)
 // Sunken Temple GATE 1: the forcefield is dropped via SIX Anchored ring-anchor
 // events (ids 1/12/13/14/15/16), one per Atal'ai defender, each engage-killing
 // exactly ONE defender. Anchored (not conditional) because each defender sits on
-// its own balcony only boss-nav's LongRangePathfinder can reach — a raw MoveTo
+// its own balcony only boss-nav's ChunkedPathfinder route can reach — a raw MoveTo
 // walks the tank to the wrong floor-level room. Pairing two per anchor skipped
 // the second (far) defender, the reported bug. The kill step has a generous
 // per-step timeout (mini-boss walk + fight).

@@ -221,18 +221,6 @@ struct DcApproachState
     // cursor, deviation ~0), so an episode-scoped latch would re-path forever.
     bool offLevelRepathSpent = false;
 
-    // Deadline (getMSTime) while a LONG re-entry glide owns the bot; 0 = none.
-    // A deliberate re-entry from far off the route reads, to every rung that
-    // measures against the route, exactly like the wedge it is curing: IsOffPath
-    // is true for its whole length, so DoOffPathRebuild would fire on the third
-    // tick and ResolveEscortConflict would cancel the glide DC just launched —
-    // two ticks of travel per attempt, forever. This latch says "the distance is
-    // known and being walked off", and the off-path rebuild stands down while it
-    // holds. A DEADLINE rather than a bool, sized to the glide's own travel time
-    // (the module's longPathExpiresMs idiom), so a glide that dies silently can
-    // never wedge the rung that is meant to notice.
-    uint32 rejoinGlideUntilMs = 0;
-
     // --- chase leash (approach to a MOVING trash target) ------------------
     // A trash target is latched by GUID and read live, so a walking mob turns
     // every approach into a pursuit: the tank follows it across the room and
@@ -333,12 +321,6 @@ struct DcApproachState
     uint32 longPathTargetEntry = 0;  // boss entry the cache was built for (cache key)
     Position longPathTargetPos;      // world pos the cache was built toward (retarget check)
     uint32 longPathExpiresMs   = 0;  // cache TTL deadline (getMSTime); 0 = force rebuild
-    uint64 pendingPathJob      = 0;  // in-flight async build job id (0 = none)
-    uint32 pendingPathSinceMs  = 0;  // when the pending job was submitted (watchdog)
-    Position pendingPathStartPos;    // bot pos at submit; a result whose start the
-                                     // bot has since left far behind (teleport /
-                                     // event relocation mid-build) is stale and
-                                     // discarded at drain instead of installed
 
     // Follower-cursor snapshot at the last install / TTL re-arm. EnsureLongPath
     // defers the TTL rebuild while the cursor has advanced past this baseline
@@ -460,7 +442,6 @@ struct DcApproachState
         rejoinProgressBest  = std::numeric_limits<float>::max();
         rejoinRefusals      = 0;
         offLevelRepathSpent = false;
-        rejoinGlideUntilMs  = 0;
         skirtOrbitTarget.Clear();
         avoidOrbitDir       = 0;
         avoidOrbitSphere.Clear();

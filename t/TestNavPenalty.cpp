@@ -5,10 +5,8 @@
 
 #include "gtest/gtest.h"
 #include "Ai/Dungeon/DungeonClear/Data/DcNavPenaltyRegistry.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcRouteFilter.h"
 
-// Pure tests for the hand-authored no-go volume table, plus the one decision the
-// route filter makes off it (does the fence apply to this query at all). No
+// Pure tests for the hand-authored no-go volume table. No
 // navmesh / map data required, so these run in every build (unlike the Tier-2 nav
 // geometry suite).
 
@@ -123,41 +121,6 @@ TEST(DcNavPenaltyRegistry, IsInsideRegionAgreesWithPenaltyAt)
     EXPECT_FALSE(DcNavPenaltyRegistry::IsInsideRegion(543, -1355.24f, 1641.12f, 68.25f)); // clear floor
     EXPECT_FALSE(DcNavPenaltyRegistry::IsInsideRegion(543, -1351.55f, 1656.98f, 50.0f));  // wrong Z
     EXPECT_FALSE(DcNavPenaltyRegistry::IsInsideRegion(0, -1351.55f, 1656.98f, 68.46f));   // no rows
-}
-
-// A fence says where routes may GO. It must never cage a party that is already
-// standing inside one — which happens for real: the Ramparts strip covers ordinary
-// room floor a few yards from where players zone in, so "started the run on the
-// wrong side of the invisible wall" is a routine start, and taxing the way out at
-// 40x is what sends the tank round the far side of the room instead.
-TEST(DcRouteFilterTest, FenceIsLiveForAnOrdinaryStart)
-{
-    // Map with rows, start on clear floor → the fence applies as before.
-    DcRouteFilter const filter(543, -1355.24f, 1641.12f, 68.25f);
-    EXPECT_TRUE(filter.IsFenceActive());
-}
-
-TEST(DcRouteFilterTest, FenceStandsDownWhenTheRouteStartsInsideIt)
-{
-    // Start inside the Ramparts strip → the fence is off for this query, so the
-    // A* can cost the way out at face value and leave.
-    DcRouteFilter const rampart(543, -1351.55f, 1656.98f, 68.46f);
-    EXPECT_FALSE(rampart.IsFenceActive());
-
-    // Same for a box row (LBRS chasm) and for the RFC funnel wall — the rule is a
-    // property of the registry, not of one hand-authored spot.
-    DcRouteFilter const lbrs(229, -126.1f, -390.3f, 44.4f);
-    EXPECT_FALSE(lbrs.IsFenceActive());
-
-    DcRouteFilter const rfc(389, -271.13f, -20.04f, -57.4f);
-    EXPECT_FALSE(rfc.IsFenceActive());
-}
-
-TEST(DcRouteFilterTest, MapsWithoutRowsNeverArmTheFence)
-{
-    // No rows on the map → nothing to test per edge, whatever the start.
-    DcRouteFilter const none(0, 0.0f, 0.0f, 0.0f);
-    EXPECT_FALSE(none.IsFenceActive());
 }
 
 TEST(DcNavPenaltyRegistry, FencesTheRagefireChasmFunnelWall)
@@ -435,17 +398,4 @@ TEST(DcNavPenaltyRegistry, WingRegionAtNamesTheHalfThePartyStandsIn)
         EXPECT_EQ(DcNavPenaltyRegistry::WingRegionAt(229, p.x, p.y, p.z), nullptr) << p.what;
     // Other maps have no wing regions.
     EXPECT_EQ(DcNavPenaltyRegistry::WingRegionAt(429, 44.45f, -154.82f, -2.71f), nullptr);
-}
-
-TEST(DcRouteFilterTest, WingFenceArmsForTheRunWingAndNeverCages)
-{
-    // An LBRS run leaving the portal: the UBRS rows are armed.
-    DcRouteFilter const lbrsAtPortal(229, 78.5f, -225.0f, 49.8f, "lbrs");
-    EXPECT_TRUE(lbrsAtPortal.IsFenceActive());
-    // An LBRS party that somehow stands in UBRS still routes out.
-    DcRouteFilter const lbrsInUbrs(229, 144.4f, -258.0f, 96.4f, "lbrs");
-    EXPECT_FALSE(lbrsInUbrs.IsFenceActive());
-    // A UBRS run standing in its own wing is not "inside a fence".
-    DcRouteFilter const ubrsAtEmberseer(229, 144.4f, -258.0f, 96.4f, "ubrs");
-    EXPECT_TRUE(ubrsAtEmberseer.IsFenceActive());
 }

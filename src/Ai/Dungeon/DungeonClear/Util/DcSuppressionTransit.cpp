@@ -23,7 +23,6 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearMath.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
-#include "Ai/Dungeon/DungeonClear/Util/LongRangePathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Util/NavmeshSnap.h"
 
 namespace
@@ -97,7 +96,7 @@ bool DcTransit::TravelTo(Player* bot, PlayerbotAI* botAI, float x, float y, floa
 
     if (forcePath || dist > TRANSIT_LONG_HAUL)
     {
-        ChunkedPathfinder::Result const path = LongRangePathfinder::Build(bot, x, y, z);
+        ChunkedPathfinder::Result const path = ChunkedPathfinder::Build(bot, bot->GetMapId(), 0, x, y, z);
         if (path.reachable && !path.segments.empty())
         {
             // Element 0 is the live position — the escort path[0]=start convention

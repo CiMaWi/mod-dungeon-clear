@@ -64,7 +64,6 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcPackLeashDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPartyState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcBreadcrumb.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcPathWorker.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPullPlanner.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStrandedRecovery.h"
@@ -88,8 +87,6 @@
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearTuning.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearUtil.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
-#include "Ai/Dungeon/DungeonClear/Util/LongRangePathfinder.h"
-#include "Ai/Dungeon/DungeonClear/Util/StridedPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Util/SwimPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Value/DungeonClearStateValues.h"
 #include "Playerbots.h"
@@ -846,7 +843,7 @@ bool DungeonClearEngageTrashAction::Execute(Event /*event*/)
     // The raw MoveTo EngageDirect issues builds only the truncated
     // PATHFIND_INCOMPLETE prefix of that route and dead-ends against the
     // geometry — the tank freezes in "clearing trash" and never reaches aggro
-    // range. Hand the approach to Advance's long-path (LongRangePathfinder, no
+    // range. Hand the approach to Advance's long-path (ChunkedPathfinder, no
     // hop cap): it already routes toward the boss straight past this pack, so
     // returning false here yields the tick to it. As the tank descends and the
     // pack comes within a single-call NORMAL route, this action preempts again
@@ -2145,7 +2142,7 @@ bool DungeonClearEngageActionBase::DriveUseItemOnGO(EventStep const& step)
         if (partyLagging())
             return holdForParty();
         SetPhase(context, "objective");
-        DcRecordBreadcrumb(context, bot);  // followers inherit the centered trail
+        DcRecordBreadcrumb(context, bot);  // followers inherit the trail
         DcMoveTo(bot->GetMapId(), step.x, step.y, step.z, /*idle*/ false, /*react*/ false,
                  /*normal_only*/ false, /*exact_waypoint*/ false,
                  MovementPriority::MOVEMENT_NORMAL);
@@ -2213,7 +2210,7 @@ bool DungeonClearEngageActionBase::DriveUseItemOnGO(EventStep const& step)
     // MovePoint spline every tick — never chops the path and the tank actually
     // threads the house doorway to the barrel inside.
     SetPhase(context, "objective");
-    DcRecordBreadcrumb(context, bot);  // followers inherit the centered trail
+    DcRecordBreadcrumb(context, bot);  // followers inherit the trail
     DcMoveTo(bot->GetMapId(), target->GetPositionX(), target->GetPositionY(),
              target->GetPositionZ(), /*idle*/ false, /*react*/ false,
              /*normal_only*/ false, /*exact_waypoint*/ false,
@@ -2270,7 +2267,7 @@ bool DungeonClearEngageActionBase::DriveUseItemAt(EventStep const& step)
     // the point where the engine's 74-point path cap truncates silently — and
     // because the at-objective Hold would chop a plain spline every tick.
     SetPhase(context, "objective");
-    DcRecordBreadcrumb(context, bot);  // followers inherit the centered trail
+    DcRecordBreadcrumb(context, bot);  // followers inherit the trail
     DcMoveTo(bot->GetMapId(), step.x, step.y, step.z, /*idle*/ false, /*react*/ false,
              /*normal_only*/ false, /*exact_waypoint*/ false,
              MovementPriority::MOVEMENT_NORMAL);

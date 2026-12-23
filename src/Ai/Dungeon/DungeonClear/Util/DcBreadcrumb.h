@@ -18,7 +18,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearMath.h"
 
 // Drop a breadcrumb of the tank's current position onto the trail followers
-// walk up (DungeonClearFollowTankAction's centered trail-follow) and the
+// walk up (DungeonClearFollowTankAction's trail-follow) and the
 // advanced pull walks back to place its camp. Called each forward-advance /
 // objective-drive tick; samples only every kSpacing yards of real movement, and
 // RESTARTS the trail on a kJump-sized gap (a pull drag-back or a teleport) so
