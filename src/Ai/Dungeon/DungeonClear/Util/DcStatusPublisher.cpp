@@ -530,10 +530,13 @@ void DcStatusPublisher::TickStatusPushes(uint32 diff)
 
     for (ObjectGuid guid : tanks)
     {
-        Player* bot = ObjectAccessor::FindPlayer(guid);
-        if (!bot || !bot->IsInWorld())
+        Player* bot = ObjectAccessor::FindConnectedPlayer(guid);
+        // Between two maps (a wipe's way out and back in): its run goes on, and only `dc on` would enter it again
+        if (bot && !bot->IsInWorld())
+            continue;
+        if (!bot)
         {
-            // Tank vanished without a clean dc off (logout, instance reset).
+            // Tank vanished without a clean dc off (logout).
             // Drop it; the addon will resync on its next explicit request.
             std::lock_guard<std::mutex> lock(g_dcActiveTanksMutex);
             g_dcActiveTanks.erase(guid);
