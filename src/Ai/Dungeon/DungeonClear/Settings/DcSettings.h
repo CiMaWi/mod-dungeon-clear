@@ -51,7 +51,7 @@
  *      InvalidateConfCache below, so edited values still take effect live.
  *
  * Only player-facing registry rows consult the override store; server-only rows
- * (e.g. WaterPathCost) go straight to conf, which keeps them safe to read from
+ * (e.g. SwimMaxRange) go straight to conf, which keeps them safe to read from
  * worker threads.
  *
  * See DcSettingsRegistry.h for the setting table.

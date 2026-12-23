@@ -846,7 +846,7 @@ bool DungeonClearEngageTrashAction::Execute(Event /*event*/)
     // The raw MoveTo EngageDirect issues builds only the truncated
     // PATHFIND_INCOMPLETE prefix of that route and dead-ends against the
     // geometry — the tank freezes in "clearing trash" and never reaches aggro
-    // range. Hand the approach to Advance's long-path (LongRangePathfinder, no
+    // range. Hand the approach to Advance's long-path (ChunkedPathfinder, no
     // hop cap): it already routes toward the boss straight past this pack, so
     // returning false here yields the tick to it. As the tank descends and the
     // pack comes within a single-call NORMAL route, this action preempts again

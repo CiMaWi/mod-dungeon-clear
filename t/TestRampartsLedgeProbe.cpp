@@ -24,7 +24,6 @@
 
 #include "Ai/Dungeon/DungeonClear/Data/DcNavPenaltyRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
-#include "Ai/Dungeon/DungeonClear/Util/LongRangePathfinder.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -44,13 +43,13 @@ namespace
     void RouteLog(dtNavMesh const* mesh, char const* label,
                   float sx, float sy, float sz)
     {
-        LongRangePathfinder::RawResult const r = LongRangePathfinder::BuildCoreFromMesh(
+        DcNavHarness::RouteResult const r = DcNavHarness::Route(
             mesh, MAP_RAMPARTS, sx, sy, sz, GARGOLMAR[0], GARGOLMAR[1], GARGOLMAR[2]);
 
         float minZ = 1e9f;
         size_t offPlatform = 0;
         G3D::Vector3 worst(0.0f, 0.0f, 0.0f);
-        for (G3D::Vector3 const& p : r.rawPts)
+        for (G3D::Vector3 const& p : r.points)
         {
             if (p.z < minZ) { minZ = p.z; worst = p; }
             if (p.z < PLATFORM_Z_FLOOR)
@@ -62,18 +61,18 @@ namespace
                     DcNavPenaltyRegistry::IsInsideRegion(MAP_RAMPARTS, sx, sy, sz) ? 1 : 0);
         std::printf("    reachable=%d complete=%d startFar=%d pts=%zu  %s\n",
                     r.reachable, r.corridorComplete, r.startFarFromPoly,
-                    r.rawPts.size(), r.failureReason.c_str());
+                    r.points.size(), r.failureReason.c_str());
         std::printf("    minZ=%.2f  points below z%.0f: %zu  (worst %.2f, %.2f, %.2f)\n",
                     minZ, PLATFORM_Z_FLOOR, offPlatform, worst.x, worst.y, worst.z);
 
         // First 14 points — enough to see which way it leaves the platform.
-        size_t const show = r.rawPts.size() < 14 ? r.rawPts.size() : 14;
+        size_t const show = r.points.size() < 14 ? r.points.size() : 14;
         for (size_t i = 0; i < show; ++i)
             std::printf("      %2zu  (%9.2f, %9.2f, %8.2f)%s\n", i,
-                        r.rawPts[i].x, r.rawPts[i].y, r.rawPts[i].z,
-                        r.rawPts[i].z < PLATFORM_Z_FLOOR ? "   <-- OFF THE PLATFORM" : "");
-        if (show < r.rawPts.size())
-            std::printf("      ... %zu more\n", r.rawPts.size() - show);
+                        r.points[i].x, r.points[i].y, r.points[i].z,
+                        r.points[i].z < PLATFORM_Z_FLOOR ? "   <-- OFF THE PLATFORM" : "");
+        if (show < r.points.size())
+            std::printf("      ... %zu more\n", r.points.size() - show);
     }
 }
 

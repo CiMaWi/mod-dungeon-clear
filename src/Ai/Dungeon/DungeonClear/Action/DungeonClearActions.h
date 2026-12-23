@@ -900,7 +900,7 @@ private:
 //   is a LONG HAUL: the engine PathGenerator caps a generated path at 74 polys
 //   and a request past that truncates SILENTLY, leaving the bot standing still
 //   with nothing to observe at the call site. So the walk goes through
-//   LongRangePathfinder + one escort spline, exactly like the Violet Hold
+//   ChunkedPathfinder + one escort spline, exactly like the Violet Hold
 //   driver's portal hops, with a bare MovePoint only for the last short leg.
 //
 //   HOLDING — standing at the orb with the platform's three elites still up and

@@ -776,18 +776,6 @@ inline constexpr DcSettingDef kDcSettings[] =
     // via 0.
     { "AdvanceWindowYards",    DcType::Float,  0,   0, 400,  true,  35 },
 
-    // Liquid avoidance. The route producers include water/magma polys so the
-    // bot CAN swim/wade when there is no dry alternative, but with these per-area
-    // Detour cost multipliers a crossing only wins when it is genuinely shorter:
-    // an all-land detour up to WaterPathCost times longer than the water shortcut
-    // is preferred. 1.0 = no preference (water as cheap as land). MagmaPathCost is
-    // set high so lava is shunned but still traversable as an absolute last
-    // resort (the player nav-filter already excludes slime outright). These feed
-    // dtQueryFilter::setAreaCost in LongRangePathfinder, so they are server-only
-    // (read straight from conf, never the per-run override store). See DungeonClearGeometry::ApplyLiquidAreaCosts.
-    { "WaterPathCost",         DcType::Float,  3,   1,  50,  false },
-    { "MagmaPathCost",         DcType::Float, 20,   1, 1000, false },
-
     // Submerged swim legs (Tier A). When the navmesh route to a target dead-ends
     // AND water lies between, the bot greedily 3D-swims to it instead of stalling
     // (the navmesh has no mesh under liquid — only a surface sheet — so a

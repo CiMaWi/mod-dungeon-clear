@@ -511,7 +511,7 @@ namespace
             return ObjectiveArriveResult::Running;
         }
 
-        // WALKING, both here and below, THROUGH LongRangePathfinder: a bare
+        // WALKING, both here and below, THROUGH ChunkedPathfinder: a bare
         // MovePoint truncates silently past ~30yd and both of these legs are
         // longer than that (the wave-1 kill zone to gate 2 is ~80yd, and a wave
         // mob parked at its home can be 60yd off).

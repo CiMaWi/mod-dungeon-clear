@@ -7,11 +7,9 @@
 //
 // The first 145yd of the lower kingdom are a lake: the mmap generator meshes the
 // liquid SURFACE and stamps those polys NAV_WATER, so a route can sit perfectly
-// on the navmesh and still have the party swimming the whole way. The stock
-// pathfinder prices that in (DungeonClearGeometry::ApplyLiquidAreaCosts charges
-// NAV_WATER edges DungeonClear.WaterPathCost), but the anchor fast-path in
-// ChunkedPathfinder::Build bypasses the filter entirely — an authored route has
-// to be dry by construction. The first cut of this route was not, and the party
+// on the navmesh and still have the party swimming the whole way. The
+// anchor fast-path in ChunkedPathfinder::Build asks no search at all — an
+// authored route has to be dry by construction. The first cut of this route was not, and the party
 // swam ~80yd diagonally across the drop chamber (tp-20260818-200553-1).
 //
 // The test: snap every anchor twice, once permissively and once with NAV_GROUND

@@ -177,7 +177,7 @@ namespace
     // cap) and then silently returns false every tick — the bot never moves, so
     // the position-based stuck counter can't catch it. A short grace absorbs a
     // transient miss (boss mid-step, grid still settling); past it we hand off
-    // to the long-path (LongRangePathfinder, no hop cap), which carries its own
+    // to the long-path (ChunkedPathfinder, no hop cap), which carries its own
     // dead-end -> stall escalation. ~5 ticks ≈ a couple of seconds.
     constexpr uint32 DC_PURSUIT_FAIL_LIMIT = 5;
 
@@ -1161,7 +1161,7 @@ void DungeonClearAdvanceAction::FillPursuitObs(AdvanceState& st, DungeonClearApp
 // LOS-flicker steering it sideways) — the non-moving/ not-closing blind spot the
 // old counter couldn't see. After DC_PURSUIT_FAIL_LIMIT no-closing ticks this
 // returns Step::Continue: pursuit abdicates and Execute hands the tick to the
-// wall-screened long-path (LongRangePathfinder targets the same live boss, no hop
+// wall-screened long-path (ChunkedPathfinder targets the same live boss, no hop
 // cap). The latch stays closed until engage range / boss change so the long-path
 // can travel.
 DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::DoPursue(AdvanceState& st)
