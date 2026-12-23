@@ -26,6 +26,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcPoolExitDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRawPathDrive.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
+#include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
 #include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
 
@@ -254,6 +255,11 @@ namespace
         }
 
         uint32 const now = getMSTime();
+        // A tick out of the pool never comes here (the event is not due then), so a climb left behind is dropped at the
+        // next fall, or after a fight in the water: its clocks would read as a wedge at once.
+        if (getMSTimeDiff(run.poolExitDriveMs, now) > DungeonEventExecutor::EventStaleGapMs())
+            run.ClearPoolExit();
+        run.poolExitDriveMs = now;
         if (run.poolExitLeg.empty())
         {
             std::vector<G3D::Vector3> const corridor = FloorCorridor(bot);

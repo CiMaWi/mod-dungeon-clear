@@ -667,6 +667,7 @@ struct DcRunState
     uint32 poolExitCursor = 0;
     uint32 poolExitWedges = 0;
     DcProgressWatchdog poolExitWatch;
+    uint32 poolExitDriveMs = 0;  // getMSTime() of the climb's last tick
     uint32 poolExits = 0;
 
     // Stratholme's trap-alley pit rescues this run (StratholmeEvents.cpp,
