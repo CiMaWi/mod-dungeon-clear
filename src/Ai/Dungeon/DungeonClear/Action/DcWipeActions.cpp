@@ -46,6 +46,10 @@ namespace
     // Two entrances' arrival points within this are one entrance (geometry, not tuning).
     constexpr float kSameArrivalYd = 5.0f;
 
+    // An exit lands beside the entrance it belongs to: 1 to 46 yd on every 5-man door of the world data, while the
+    // back doors without an exit of their own are over 600 yd from the nearest landing.
+    constexpr float kLandsBesideYd = 50.0f;
+
     // Every online member of the bot's group is a bot (no player decides for it). A solo bot is no party.
     bool AllBots(Player* bot)
     {
@@ -409,14 +413,16 @@ bool DungeonClearFindCorpseAction::WalkBack()
             }
         if (tripArrived_)
         {
-            // Beside the trigger: straight in at the ghost's own height. A line, not a path: the centre can lie above
-            // the floor or behind a barrier the volume reaches over, and a bot's MovePoint without a way on the mesh
-            // orders nothing.
+            // Beside the trigger: straight in at the ghost's own height, kept inside the volume (the floor before a
+            // door can lie at its very edge). A line, not a path: the centre can lie above the floor or behind a
+            // barrier the volume reaches over, and a bot's MovePoint without a way on the mesh orders nothing.
             if (botAI->CanMove() && bot->movespline->Finalized())
             {
+                float const reach = 0.9f * (at->radius > 0.0f ? at->radius : at->height / 2.0f);
+                float const height = std::clamp(bot->GetPositionZ(), at->z - reach, at->z + reach);
                 bot->GetMotionMaster()->Clear();
                 Movement::MoveSplineInit init(bot);
-                init.MoveTo(at->x, at->y, bot->GetPositionZ(), /*generatePath*/ false);
+                init.MoveTo(at->x, at->y, height, /*generatePath*/ false);
                 init.Launch();
             }
             return true;
@@ -464,7 +470,7 @@ AreaTrigger const* DungeonClearFindCorpseAction::ChooseEntrance(uint32 runMap) c
 WorldPosition DungeonClearFindCorpseAction::OutsideOf(AreaTrigger const* entrance, uint32 runMap) const
 {
     WorldPosition best(entrance->map, entrance->x, entrance->y, entrance->z);
-    float bestYd = DcZoneLine::ExitNearArrival;
+    float bestYd = kLandsBesideYd;
     for (auto const& [triggerId, teleport] : sObjectMgr->GetAllAreaTriggerTeleports())
     {
         if (teleport.target_mapId != entrance->map)
