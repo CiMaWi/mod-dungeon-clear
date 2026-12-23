@@ -23,8 +23,8 @@ class Player;
 // asks "is this spot hot" and never has to know which kind answered.
 //
 // MAP THREAD ONLY. These resolve live creature / dynamic-object / gameobject
-// positions through those three 500ms-cached values and must never be called from the
-// DcPathWorker thread — the route producer avoids the creature emitters via the
+// positions through those three 500ms-cached values and must never be called off the
+// map thread; the route producer avoids the creature emitters via the
 // DcNavPenaltyRegistry boxes instead, which need no game state at all. Ground
 // pools and traps have no route-half counterpart at all: their positions are not
 // known until a mob dies / an arrow lands, so the live predicates are the whole

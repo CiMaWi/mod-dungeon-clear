@@ -260,7 +260,7 @@ bool DungeonClearHorStayAheadAction::Execute(Event /*event*/)
     {
         // A FAILED ISSUE STILL CLAIMS THE TICK WHILE ADVANCING, for the reason
         // the driver gives at the same branch: the leg is 100-186yd, the path
-        // comes back off DcPathWorker a tick or two later, and every tick handed
+        // may take a tick or two, and every tick handed
         // to the combat engine in between is one MoveChase spends walking the bot
         // back to the add it is meant to be leaving. Under PRESSURE alone the
         // trade goes the other way — that correction is a few yards, the bot is

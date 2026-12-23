@@ -143,16 +143,23 @@ inline constexpr DcSettingDef kDcSettings[] =
     // tops mana off to the release bar first, whatever the triggers say. OFF =
     // the legacy rest behavior, untouched.
     //
-    // NO HEROIC LAYER, deliberately. The heroic profile briefly forced Smart
-    // Rest on (with high triggers) on the theory that entering a heroic pull at
-    // 40% mana was the other half of the over-pull problem. In practice it made
-    // heroic runs crawl: the high triggers latch the whole party at nearly every
-    // pack, and the stop-and-eat cycles cost far more run time than the deaths
-    // they prevented. Smart Rest is now purely opt-in on BOTH difficulties —
-    // conf, or the addon per run. Re-adding a heroic default here also means
-    // re-adding the four keys to the pinned membership list in
+    // ON in dungeons (dungeons-3 WF2b), with the low triggers below. The legacy
+    // gate waits for 85 % health and 65 % mana of every member, but a bot starts
+    // a meal of its own only below 45 % / 40 % (Playerbots.LowHealth /
+    // MediumMana): in between the party stood and nobody drank. A latched rest
+    // makes everybody eat and drink, so whoever is waited for is recovering.
+    //
+    // RAIDS KEEP THE LEGACY GATE (raid value 0): one member of 40 under its
+    // trigger would stop all of them; the quorum (RaidReadyQuorumPct) does not.
+    //
+    // NO HEROIC LAYER, deliberately. The heroic profile briefly raised the
+    // triggers (health 70, dealers 35, healer 60), and heroic runs crawled: high
+    // triggers latch the whole party at nearly every pack, and the stop-and-eat
+    // cycles cost far more run time than the deaths they prevented. The low
+    // triggers hold on both difficulties. Re-adding a heroic default here also
+    // means re-adding the keys to the pinned membership list in
     // t/TestSettingsRegistry.cpp.
-    { "SmartRest",              DcType::Bool,   0,   0,   1,  true  },
+    { "SmartRest",              DcType::Bool,   1,   0,   1,  true, kDcNoHeroic, 0 },
     { "SmartRestHealthPct",     DcType::UInt,  50,   0, 100,  true  },
     { "SmartRestDpsManaPct",    DcType::UInt,  10,   0, 100,  true  },
     { "SmartRestHealerManaPct", DcType::UInt,  40,   0, 100,  true  },
@@ -776,19 +783,6 @@ inline constexpr DcSettingDef kDcSettings[] =
     // via 0.
     { "AdvanceWindowYards",    DcType::Float,  0,   0, 400,  true,  35 },
 
-    // Liquid avoidance. The route producers include water/magma polys so the
-    // bot CAN swim/wade when there is no dry alternative, but with these per-area
-    // Detour cost multipliers a crossing only wins when it is genuinely shorter:
-    // an all-land detour up to WaterPathCost times longer than the water shortcut
-    // is preferred. 1.0 = no preference (water as cheap as land). MagmaPathCost is
-    // set high so lava is shunned but still traversable as an absolute last
-    // resort (the player nav-filter already excludes slime outright). These feed
-    // dtQueryFilter::setAreaCost in LongRangePathfinder + CorridorCenter; both run
-    // off the map thread, so they are server-only (read straight from conf, never
-    // the per-run override store). See DungeonClearGeometry::ApplyLiquidAreaCosts.
-    { "WaterPathCost",         DcType::Float,  3,   1,  50,  false },
-    { "MagmaPathCost",         DcType::Float, 20,   1, 1000, false },
-
     // Submerged swim legs (Tier A). When the navmesh route to a target dead-ends
     // AND water lies between, the bot greedily 3D-swims to it instead of stalling
     // (the navmesh has no mesh under liquid — only a surface sheet — so a
@@ -879,13 +873,6 @@ inline constexpr DcSettingDef kDcSettings[] =
     { "BgQueueFill.GearIlvl",        DcType::UInt,   0,  0, 100000, false },
     { "BgQueueFill.GearQuality",     DcType::UInt,   0,  0,      7, false },
     { "BgQueueFill.LogoutOnRelease", DcType::Bool,   1,  0,      1, false },
-
-    // Server-only (not overridable from the addon).
-    { "AsyncPathfinding",      DcType::Bool,   1,   0,   1,  false },
-    { "PathCenterEnable",      DcType::Bool,   1,   0,   1,  false },
-    { "PathWallClearance",     DcType::Float,  3,   0,  10,  false },
-    { "PathCenterMaxPush",     DcType::Float,  5,   0,  10,  false },
-    { "PathCenterSmoothIters", DcType::Int,    2,   0,   8,  false },
 };
 
 inline constexpr std::size_t kDcSettingCount =

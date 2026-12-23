@@ -202,7 +202,7 @@ namespace
             if (!gunpowder)
             {
                 ObjectiveHookRegistry::NoteReason(Reason::BagsFull);
-                return ObjectiveArriveResult::Running;  // bags full, no junk to make room
+                return ObjectiveArriveResult::Running;  // bags full, nothing to give up
             }
         }
 
@@ -727,7 +727,7 @@ namespace
         if (bot->GetItemByEntry(OH_ITEM_INCENDIARY_BOMBS))
             return ObjectiveArriveResult::Done;
         if (!DcGrantItem::Grant(bot, OH_ITEM_INCENDIARY_BOMBS))
-            return ObjectiveArriveResult::Running;  // bags full, no junk to make room — retry
+            return ObjectiveArriveResult::Running;  // bags full, nothing to give up — retry
         return ObjectiveArriveResult::Done;
     }
 
@@ -838,7 +838,7 @@ namespace
             if (DcGrantItem::Grant(bot, MECH_ITEM_CACHE_KEY))
                 key = bot->GetItemByEntry(MECH_ITEM_CACHE_KEY);
             if (!key)
-                return ObjectiveArriveResult::Running;  // bags full, no junk to make room — retry
+                return ObjectiveArriveResult::Running;  // bags full, nothing to give up — retry
         }
 
         // Close the final yards if the objective anchor left us just outside the

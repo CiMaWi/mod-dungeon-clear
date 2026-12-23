@@ -131,8 +131,7 @@ AC_ADD_CONFIG_FILE("${CMAKE_CURRENT_LIST_DIR}/conf/mod_dungeon_clear.conf.dist")
 #   DungeonClearDispatch.h, DungeonClearAddonHook.cpp,
 # Action/BetterLootRollAction.{h,cpp} (self-bot no-auto-roll override),
 # Data/DungeonWingRegistry.{h,cpp}, Action/StayDeadAction.{h,cpp},
-# Util/CorridorCenter.{h,cpp}, Value/DungeonClearLiveBossValue.{h,cpp},
-# Util/DcPathWorker.{h,cpp} (async pathfinding worker),
+# Value/DungeonClearLiveBossValue.{h,cpp},
 # Util/DungeonClearGeometry.{h,cpp} (shared LOS/distance primitives),
 # Settings/DcSettingsRegistry.h + Settings/DcSettings.{h,cpp}
 #   (per-run settings registry + override accessor)
@@ -246,12 +245,10 @@ AC_ADD_CONFIG_FILE("${CMAKE_CURRENT_LIST_DIR}/conf/mod_dungeon_clear.conf.dist")
 #    sweep in DungeonClearReaperScript (correctness net across ResetStrategies).
 #    Pure decision kernel DcStrategyGate::Decide is headless-tested by
 #    t/TestStrategyGate.cpp.)
-# Data/DcNavPenaltyRegistry.{h,cpp} + Util/DcRouteFilter.{h,cpp}
-#   (no-go route volumes: DcRouteFilter extends dtQueryFilterExt with a per-map
-#    hand-authored no-go AABB table (DcNavPenaltyRegistry), so the long-range A*
-#    corridor avoids navmesh shortcuts a real player can't follow — e.g. the LBRS
-#    chasm wall-climb. Wired into LongRangePathfinder::BuildCoreFromMesh (now takes
-#    a mapId) and screened in the StridedPathfinder fallback too.)
+# Data/DcNavPenaltyRegistry.{h,cpp}
+#   (no-go route volumes: a per-map hand-authored table ChunkedPathfinder asks as
+#    walls, so a route avoids navmesh shortcuts a real player can't follow — e.g.
+#    the LBRS chasm wall-climb.)
 # Action/DcHakkar.cpp (Sunken Temple Avatar of Hakkar orchestration split out of
 #   DcEngageActions.cpp — fable2 T2.5)
 # REMOVED Data/EventConditionRegistry.{h,cpp}: conditional-event activation is now
@@ -288,7 +285,7 @@ AC_ADD_CONFIG_FILE("${CMAKE_CURRENT_LIST_DIR}/conf/mod_dungeon_clear.conf.dist")
 #    and the escortee fold-in on DungeonClearHealTargetValue (reposition mover).)
 # Util/DcBreadcrumb.h
 #   (RecordBreadcrumb hoisted out of DcAdvanceAction.cpp so the item-on-GO
-#    objective drive records the centered trail too — followers inherit it during
+#    objective drive records the trail too — followers inherit it during
 #    the Old Hillsbrad barrel run. Paired with a party-cohesion spread gate in
 #    DriveUseItemOnGO so the tank waits for the party between houses instead of
 #    sprinting off while the panel reports "waiting".)
@@ -330,7 +327,7 @@ AC_ADD_CONFIG_FILE("${CMAKE_CURRENT_LIST_DIR}/conf/mod_dungeon_clear.conf.dist")
 #    stand outside of — the Arcatraz Sentinel's 15yd/1s Energy Discharge is the
 #    forcing case. Split in two halves because they run on different threads:
 #    the ROUTE half is hand-authored DcNavPenaltyRegistry boxes (the emitters are
-#    rooted, and DcRouteFilter runs on the worker thread where no Map* exists);
+#    rooted, and the wall test is mesh-only, with no Map*);
 #    the LIVE half is DcHazard::PointIsHot/LegIsHot over DungeonClearHazardsValue,
 #    consumed by the camp/standoff solvers on the map thread.)
 # Value/DungeonClearHazardsValue.{h,cpp}
@@ -769,7 +766,7 @@ AC_ADD_CONFIG_FILE("${CMAKE_CURRENT_LIST_DIR}/conf/mod_dungeon_clear.conf.dist")
 #    DcRel::RazorgoreOrb 62 — it has to outrank mod-playerbots' `bwl` nodes at
 #    ACTION_RAID 60/61, one of which walks bots out of Razorgore's frontal cone
 #    and would walk the runner off the orb ledge every tick. The 78yd walk to the
-#    ledge goes through LongRangePathfinder + one escort spline because the
+#    ledge goes through ChunkedPathfinder + one escort spline because the
 #    engine PathGenerator truncates a >74-poly path silently. Yields the tick the
 #    moment the runner is parked, so a possessing DPS still runs its rotation.
 #    While the possession is up it does the OPPOSITE of yielding: 19832 is a

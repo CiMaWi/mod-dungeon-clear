@@ -1206,7 +1206,7 @@ ObjectiveArriveResult DriveSuppressionTransit(Player* bot, AiObjectContext* cont
         return ObjectiveArriveResult::Done;
     }
 
-    // WALKING. Through LongRangePathfinder, because a bare MovePoint truncates
+    // WALKING. Through ChunkedPathfinder, because a bare MovePoint truncates
     // silently past ~30yd and a straggling leader's catch-up leg is longer than
     // the authored 24 (the Black Morass lesson again). DcTransit::TravelTo returns
     // false when the leader is already inside the arrive radius, which the kernel

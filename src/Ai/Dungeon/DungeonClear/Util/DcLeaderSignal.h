@@ -247,9 +247,8 @@ public:
     static bool IsLeaderDynamicScouting(Player* bot);
 
     // Point `lag` yards back along the LEADER tank's breadcrumb trail (the ground
-    // the tank actually walked, which the escort spline already corridor-centered),
-    // for a follower to trail to during dynamic scouting. Walking the leader's
-    // trail keeps followers on the centered route instead of bee-lining a geometric
+    // the tank actually walked), for a follower to trail to during dynamic scouting. Walking the leader's
+    // trail keeps followers on the route instead of bee-lining a geometric
     // lag point through the raw PathGenerator, which hugs walls and ledges. Reads
     // the LEADER's crumbs cross-bot (only the tank records them) and only returns a
     // crumb `bot` can reach over a complete generated path. False if there is no
@@ -267,13 +266,13 @@ public:
     static bool GetLeaderScoutTrailPoint(Player* bot, float lag, Position& out,
                                          bool probeReachable = true);
 
-    // Multi-point variant of GetLeaderScoutTrailPoint: the centered breadcrumb
+    // Multi-point variant of GetLeaderScoutTrailPoint: the breadcrumb
     // POLYLINE a follower should glide to catch up to the tank, rather than the
     // single crumb the point variant returns. `out` is filled with the spline
     // window [follower live pos, ...intermediate crumbs..., the crumb `lag` yards
     // behind the tank] in forward (toward-tank) order, ready to hand to
     // DcMovement::SplinePath. This lets followers ride ONE continuous escort
-    // spline along the centered trail instead of re-issuing a per-tick single-
+    // spline along the trail instead of re-issuing a per-tick single-
     // point MoveTo to each crumb — the per-crumb relaunch made followers visibly
     // half-step (accel/decel at every waypoint), the same stutter the tank's
     // advance shed when it moved to MoveSplinePath. The window only spans from

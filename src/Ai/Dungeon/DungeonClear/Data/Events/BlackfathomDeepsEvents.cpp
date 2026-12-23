@@ -27,7 +27,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRawPathDrive.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
-#include "Ai/Dungeon/DungeonClear/Util/LongRangePathfinder.h"
+#include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
 
 // --- Blackfathom Deeps (map 48) ----------------------------------------------
 //
@@ -167,7 +167,7 @@ namespace
     constexpr float BFD_FPOOL_MIN_Y = -194.0f, BFD_FPOOL_MAX_Y = 5.0f;
     constexpr float BFD_FPOOL_SURFACE_Z = -30.9f;
     constexpr float BFD_FPOOL_MIN_DEPTH = 3.0f;
-    // Where Detour's floor corridor ends at the foot of the ramp (#1, offline
+    // Where the floor corridor ends at the foot of the ramp (#1, offline
     // pathq from three fall spots), and the top of the ramp (#0, user .gps).
     G3D::Vector3 const BFD_FPOOL_RAMP_FOOT(-746.7f, -10.9f, -35.2f);
     G3D::Vector3 const BFD_FPOOL_RAMP_TOP(-740.39f, -2.38f, -31.28f);
@@ -199,21 +199,17 @@ namespace
         return bot && bot->GetMapId() == 48 && bot->IsAlive() && InForgottenPool(bot);
     }
 
-    // Detour's corridor from the floor under the bot to the ramp foot. The start
-    // is the FLOOR, not the bot: a swimmer's own z snaps to the #7 surface
-    // sheet, whose corridor stops at (-783.7,-133.6), short of the ramp.
-    std::vector<G3D::Vector3> FloorCorridor(Player* bot, float floorZ)
+    // The server's way from the swimmer's own place to the ramp foot; empty where there is none (today's mesh has no
+    // floor under that water, only its surface).
+    std::vector<G3D::Vector3> FloorCorridor(Player* bot)
     {
-        Map* map = bot->GetMap();
-        dtNavMesh const* mesh = map ? map->GetMapCollisionData().GetMMapData().GetNavMesh() : nullptr;
-        if (!mesh)
+        PathGenerator gen(bot);
+        DcRouteSearch::SetRunWalls(gen, bot);
+        gen.CalculatePath(BFD_FPOOL_RAMP_FOOT.x, BFD_FPOOL_RAMP_FOOT.y, BFD_FPOOL_RAMP_FOOT.z, false);
+        if (!DcRouteSearch::IsWay(gen))
             return {};
-        LongRangePathfinder::RawResult const raw = LongRangePathfinder::BuildCoreFromMesh(
-            mesh, 48, bot->GetPositionX(), bot->GetPositionY(), floorZ,
-            BFD_FPOOL_RAMP_FOOT.x, BFD_FPOOL_RAMP_FOOT.y, BFD_FPOOL_RAMP_FOOT.z);
-        if (!raw.reachable)
-            return {};
-        return raw.rawPts;
+        Movement::PointsArray const& points = gen.GetPath();
+        return {points.begin(), points.end()};
     }
 }
 
@@ -260,7 +256,7 @@ namespace
         uint32 const now = getMSTime();
         if (run.poolExitLeg.empty())
         {
-            std::vector<G3D::Vector3> const corridor = FloorCorridor(bot, FloorUnder(bot));
+            std::vector<G3D::Vector3> const corridor = FloorCorridor(bot);
             run.poolExitLeg = DcPoolExit::BuildLeg(pool, corridor);
             run.poolExitCursor = 0;
             run.poolExitWatch.Reset();
@@ -392,15 +388,12 @@ void RegisterBlackfathomDeepsEvents(std::vector<DungeonEvent>& out)
     // last wave's death. KillCreatureEngage rather than the passive gate: the
     // adds zone-aggro and run in, but one wedged at its spawn point 43yd away
     // would otherwise hang the gate; 90yd from the fires covers both spawn ends
-    // (+-43yd) with margin. NEVER re-click a lit fire (a second wave): the
-    // click is skipped once the script's TYPE_FIREn reads DONE, and the event
-    // is Persistent so a combat gap cannot rewind to it. The fire clicks search
-    // 100yd: the kill steps engage anything of the wave's entry within 90yd,
-    // and four STATIC Aku'mai Snapjaws stand 50-88yd south past the portal —
-    // chasing them parks the tank 80+yd from the next fire, which a 20yd search
-    // never found again (tp-20261021-232500-1: 3/5 runs stalled on fire 2).
-    // Each fire is its own entry, so the wide search cannot pick a wrong one,
-    // and the step walks the bot back to a fire found out of use range.
+    // (+-43yd) with margin. The script counts only summons: static snapjaws
+    // beyond the portal and crustaceans on the lower floor share wave entries
+    // but must neither hold a wave open nor become seek targets. NEVER re-click
+    // a lit fire (a second wave): the click is skipped once the script's
+    // TYPE_FIREn reads DONE, and the event is Persistent so a combat gap cannot
+    // rewind to it. The wide GO search lets the tank walk back after a chase.
     // Kelris-first is by roster order (bit 6 before key 7); if a human skipped
     // him, lighting fire 21118 pulls him too (5.8yd) — acceptable. A worldserver restart mid-event
     // leaves the door shut forever (_requiredDeaths is not saved; core
@@ -411,13 +404,13 @@ void RegisterBlackfathomDeepsEvents(std::vector<DungeonEvent>& out)
             .Persistent()
             .ClearRadius(BFD_FIRES_X, BFD_FIRES_Y, BFD_FIRES_Z, /*radius*/ 40.0f)
             .UseGO(BFD_GO_FIRE_1, /*search*/ BFD_FIRE_SEARCH).SkipIfInstanceData(BFD_TYPE_FIRE1, BFD_STATE_DONE)
-            .KillCreatureEngage(BFD_NPC_SNAPJAW, 1, /*search*/ 90.0f)
+            .KillCreatureEngage(BFD_NPC_SNAPJAW, 1, /*search*/ 90.0f).SummonsOnly()
             .UseGO(BFD_GO_FIRE_2, /*search*/ BFD_FIRE_SEARCH).SkipIfInstanceData(BFD_TYPE_FIRE2, BFD_STATE_DONE)
-            .KillCreatureEngage(BFD_NPC_SOFTSHELL, 1, /*search*/ 90.0f)
+            .KillCreatureEngage(BFD_NPC_SOFTSHELL, 1, /*search*/ 90.0f).SummonsOnly()
             .UseGO(BFD_GO_FIRE_3, /*search*/ BFD_FIRE_SEARCH).SkipIfInstanceData(BFD_TYPE_FIRE3, BFD_STATE_DONE)
-            .KillCreatureEngage(BFD_NPC_CRUSTACEAN, 1, /*search*/ 90.0f)
+            .KillCreatureEngage(BFD_NPC_CRUSTACEAN, 1, /*search*/ 90.0f).SummonsOnly()
             .UseGO(BFD_GO_FIRE_4, /*search*/ BFD_FIRE_SEARCH).SkipIfInstanceData(BFD_TYPE_FIRE4, BFD_STATE_DONE)
-            .KillCreatureEngage(BFD_NPC_SERVANT, 1, /*search*/ 90.0f)
+            .KillCreatureEngage(BFD_NPC_SERVANT, 1, /*search*/ 90.0f).SummonsOnly()
             .WaitForGOState(BFD_GO_PORTAL, GO_STATE_ACTIVE, /*timeout*/ 60000, /*search*/ 60.0f)
             .Build());
 

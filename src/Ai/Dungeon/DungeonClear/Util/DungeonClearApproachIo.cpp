@@ -19,10 +19,9 @@ namespace DungeonClearApproachIo
         // Verdict <-> name table. Order mirrors the enum for readability only;
         // the lookups below are by value/string, so reordering the enum is safe.
         struct VerdictNamePair { Verdict v; char const* name; };
-        constexpr std::array<VerdictNamePair, 14> kVerdictNames = {{
+        constexpr std::array<VerdictNamePair, 13> kVerdictNames = {{
             { Verdict::StuckRecover,       "StuckRecover"       },
             { Verdict::Pursue,             "Pursue"             },
-            { Verdict::PlanRouteWait,      "PlanRouteWait"      },
             { Verdict::FarFromPolyRecover, "FarFromPolyRecover" },
             { Verdict::Swim,               "Swim"               },
             { Verdict::Stall,              "Stall"              },
@@ -153,7 +152,6 @@ namespace DungeonClearApproachIo
           << ",\"pursuitFailTicks\":" << o.pursuitFailTicks
           << ",\"allowRecoveryMoves\":" << (o.allowRecoveryMoves ? "true" : "false")
           << ",\"pathReachable\":" << (o.pathReachable ? "true" : "false")
-          << ",\"asyncPending\":" << (o.asyncPending ? "true" : "false")
           << ",\"startFarFromPoly\":" << (o.startFarFromPoly ? "true" : "false")
           << ",\"waterBetween\":" << (o.waterBetween ? "true" : "false")
           << ",\"offPath\":" << (o.offPath ? "true" : "false")
@@ -195,7 +193,6 @@ namespace DungeonClearApproachIo
         o.pursuitFailTicks    = GetU(m, "pursuitFailTicks", o.pursuitFailTicks);
         o.allowRecoveryMoves  = GetB(m, "allowRecoveryMoves", o.allowRecoveryMoves);
         o.pathReachable       = GetB(m, "pathReachable", o.pathReachable);
-        o.asyncPending        = GetB(m, "asyncPending", o.asyncPending);
         o.startFarFromPoly    = GetB(m, "startFarFromPoly", o.startFarFromPoly);
         o.waterBetween        = GetB(m, "waterBetween", o.waterBetween);
         o.offPath             = GetB(m, "offPath", o.offPath);

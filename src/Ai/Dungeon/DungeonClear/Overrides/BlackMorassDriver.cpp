@@ -27,7 +27,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
-#include "Ai/Dungeon/DungeonClear/Util/LongRangePathfinder.h"
+#include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
 #include "Util/DcPlayerbotsConfig.h"
 
 // The Black Morass wave driver — the imperative half of map 269's clear.
@@ -286,7 +286,7 @@ namespace
     // (2026-07-24): 151 rift-camp attempts, NONE arrived within 20yd, 94 were
     // still 100+yd out. With the party never reaching the portal, every wave
     // walked into Medivh unopposed. So: keep the cheap MovePoint for a genuine
-    // short hop, and route anything longer through LongRangePathfinder — the
+    // short hop, and route anything longer through ChunkedPathfinder — the
     // module's whole-route Detour A*, the same producer the advance glide uses —
     // issued as ONE escort spline.
     //
@@ -333,7 +333,7 @@ namespace
         {
             if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot))
             {
-                ChunkedPathfinder::Result const path = LongRangePathfinder::Build(bot, x, y, z);
+                ChunkedPathfinder::Result const path = ChunkedPathfinder::Build(bot, bot->GetMapId(), 0, x, y, z);
                 // Outcome of the long haul, per bot, throttled. This is the ONLY
                 // way to tell "the glide was issued and is running" from "the
                 // route could not be built" from "the spline was issued and

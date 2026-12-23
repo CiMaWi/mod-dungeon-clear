@@ -1309,7 +1309,7 @@ bool DcLeaderSignal::GetLeaderScoutTrail(Player* bot, float lag, std::vector<Pos
     //   * nearIdx — the crumb NEAREST the follower among the crumbs at/behind the
     //               lag point: the near end the glide starts from.
     // The window is then crumbs[nearIdx .. lagIdx] (increasing index == forward),
-    // so the follower rides the centered trail from where it stands up to `lag`
+    // so the follower rides the trail from where it stands up to `lag`
     // behind the tank, never closing past the lag. A 3D segment > kJumpGuard is a
     // drag/teleport seam — stop, nothing beyond it is contiguously behind the tank.
     int lagIdx = -1;

@@ -374,6 +374,8 @@ TEST(KarazhanRouteProbe, HomunculusTagAimPointRoutesOnlyOnItsOwnLevel)
     ASSERT_TRUE(own.reachable);
     EXPECT_LT(own.routeLength2d, 15.0f);
     EXPECT_LE(farthestFromPack(own), start + 0.5f);
-    EXPECT_GT(below.routeLength2d, 200.0f);
-    EXPECT_GT(farthestFromPack(below), 45.0f);
+    // The server's search: no floor of the aim's within its place rule (7 yd), so it answers the part of the
+    // way to the reachable floor nearest the aim, on the caller's own level. The long loop is gone.
+    EXPECT_FALSE(below.corridorComplete);
+    EXPECT_LT(below.routeLength2d, 15.0f);
 }

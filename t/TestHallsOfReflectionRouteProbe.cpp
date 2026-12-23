@@ -463,7 +463,7 @@ TEST(HallsOfReflectionRouteProbe, TheDungeonIsOneContinuousWalk)
         { INTRO,    CAMP    },
         { CAMP,     FALRIC  },
         { CAMP,     MARWYN  },
-        { CENTER,   GENERAL },
+        // CENTER -> GENERAL has no way on the mesh (the old search's "reachable" was a 1 yd stub of one)
         { GENERAL,  GEN_HOME },
         { GENERAL,  THRONE  },
         { THRONE,   FORGE   },

@@ -144,7 +144,8 @@ TEST(DcSettingsRegistryTest, ServerOnlyRowsCarryNoRaidDefault)
 
 TEST(DcSettingsRegistryTest, RaidProfileIsExactlyTheScaleSet)
 {
-    // The raid layer is only the numbers that must scale with 10-40 members.
+    // The raid layer is only the numbers that must scale with 10-40 members, and
+    // Smart Rest, whose whole-party stop does not.
     // Pinned like the heroic set: adding a raid default to an unrelated key has
     // to fail here and be justified. Keep in step with the RAID DEFAULTS block
     // in mod_dungeon_clear.conf.dist. (Plan B/C keys — quorum, muster budgets —
@@ -152,6 +153,7 @@ TEST(DcSettingsRegistryTest, RaidProfileIsExactlyTheScaleSet)
     std::vector<std::string> const expected{
         "PartyMaxSpread",
         "PostCombatRezTimeoutSecs",
+        "SmartRest",
     };
 
     std::vector<std::string> actual;
@@ -174,8 +176,8 @@ TEST(DcSettingsRegistryTest, HeroicProfileIsExactlyThePullSafetySet)
     // with the HEROIC DEFAULTS block in mod_dungeon_clear.conf.dist.
     //
     // Smart Rest was in this set and was removed: forcing it on in heroics made
-    // runs crawl (see the SmartRest block in DcSettingsRegistry.h). It is opt-in
-    // on both difficulties now.
+    // runs crawl (see the SmartRest block in DcSettingsRegistry.h). It is on in
+    // every dungeon now, with the same low triggers on both difficulties.
     std::vector<std::string> const expected{
         "PullSetback",
         "PullCampSafeRadius",

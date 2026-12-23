@@ -8,12 +8,17 @@
 // `extract` and compiled in, so this runs the shipped function. A step that times out, reports Failed or Blocked, or
 // trips the no-progress backstop is run once more with fresh clocks, then a required event returns Failed and an
 // optional one Dropped; the retried step done releases the retry; no step gets a third attempt; the escort step
-// keeps its own watchdog. Run by the hub's `node tools/selftests.js --repo <mod-dungeon-clear>` (from the repo root).
+// keeps its own watchdog. Also WaitStepDone and EventBuilder::WaitForInstanceData (dungeons 3 WF11c, upstream #75): a
+// wait ends at its phase or its deadline and never by a timeout, neither here nor in the section fixture. Also the
+// leader's side of a verified crossing (WF11a, upstream #72): a jump that never lands ends the event, as WD18 asks.
+// Run by the hub's `node tools/selftests.js --repo <mod-dungeon-clear>` (from the repo root).
 #include <fstream>
 #include <iostream>
 #include <sstream>
 #include <string>
 
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyWideChain.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcSectionStartRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
 
 namespace
@@ -204,6 +209,60 @@ int main()
         DungeonEventExecutor::Advance(ev, c, R::Running, 5000, 30000);
         c.BeginEvent(2, 6000);
         Check(c.failReason == Reason::None && c.stepReason == Reason::None, "a new event clears the reasons");
+    }
+
+    // A plain wait reads no instance data: it ends at its duration.
+    {
+        DungeonEvent const ev = EventBuilder(0, 1, "e").Wait(10000).Build();
+        Check(!DungeonEventExecutor::WaitStepDone(ev.steps[0], 9999, 100) &&
+                  DungeonEventExecutor::WaitStepDone(ev.steps[0], 10000, 0),
+              "a plain wait ends at its duration only");
+    }
+
+    // A wait for a phase ends when the phase is reached, or at its deadline.
+    {
+        DungeonEvent const ev = EventBuilder(0, 1, "e").WaitForInstanceData(0, 9, 15000).Build();
+        EventStep const& s = ev.steps[0];
+        Check(!DungeonEventExecutor::WaitStepDone(s, 0, 8) && !DungeonEventExecutor::WaitStepDone(s, 14999, 8),
+              "before the phase and the deadline: waiting");
+        Check(DungeonEventExecutor::WaitStepDone(s, 0, 9) && DungeonEventExecutor::WaitStepDone(s, 0, 12),
+              "the phase or a later one: done at once");
+        Check(DungeonEventExecutor::WaitStepDone(s, 15000, 8), "the deadline: done without the phase");
+        Check(!DcSectionStartRules::DriveStepTimedOut(s.durationMs, s.timeoutMs),
+              "the section fixture's timeout does not end the step at its deadline");
+
+        // A phase that never comes, driven tick by tick with a shorter default timeout: no retry, no failure.
+        DungeonEventProgress p = Started(0);
+        Out out = Out::Running;
+        uint32 now = 0;
+        for (; out == Out::Running && now < 60000; now += 250)
+            out = DungeonEventExecutor::Advance(
+                ev, p, DungeonEventExecutor::WaitStepDone(s, now, 8) ? R::Done : R::Running, now, 5000);
+        Check(out == Out::Completed && now == 15250 && p.retry.step == -1, "the event goes on at the deadline");
+    }
+
+    // A verified crossing whose leader never lands: the step runs twice, then the required event fails; no stall.
+    {
+        DungeonEvent const ev = Event(true, 45000, 1, EventStepKind::Jump);
+        EventStep const& s = ev.steps[0];
+        DungeonEventProgress p = Started(0);
+        DcChainState st;
+        st.BeginStep(0);
+        Out out = Out::Running;
+        uint32 now = 0;
+        for (; out == Out::Running && now < 300000; now += 250)
+        {
+            if (DcPartyWideChain::CheckVerifiedStep(st, s, now, 6000, false) !=
+                DcPartyWideChain::StepOutcome::Stalled)
+                continue;  // the action owns the tick
+            st.stalled = true;
+            p.stepStartMs = p.progressMs = now;  // Drive's rebase after a gap
+            out = DungeonEventExecutor::Advance(
+                ev, p, DcPartyWideChain::TakeStall(st, now) ? R::Blocked : R::Running, now, 30000);
+            Check(!st.stalled && st.stepStartMs == now, "a stall is taken once, the next attempt has fresh clocks");
+        }
+        Check(out == Out::Failed && now == 90250, "a leader who never lands: two attempts, then the event fails");
+        Check(!DcPartyWideChain::TakeStall(st, now), "no stall is left over");
     }
 
     std::cout << "dc-event-advance: " << passed << " passed, " << failed << " failed\n";

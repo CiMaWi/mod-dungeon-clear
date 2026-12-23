@@ -41,10 +41,31 @@
             "extract": [
                 {
                     "from": "src/Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.cpp",
-                    "start": "EventDriveOutcome DungeonEventExecutor::Advance(",
+                    "start": "bool DungeonEventExecutor::WaitStepDone(",
                     "end": "EventDriveOutcome DungeonEventExecutor::Drive(",
                     "prefix": "#include \"Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h\"\nnamespace\n{\n    constexpr uint32 DC_EVENT_NO_PROGRESS_FACTOR = 3;\n}\n",
                     "as": "advance.cpp"
+                },
+                {
+                    "from": "src/Ai/Dungeon/DungeonClear/Data/DungeonEventRegistry.cpp",
+                    "start": "EventBuilder::EventBuilder(",
+                    "end": "EventBuilder& EventBuilder::Anchored(",
+                    "prefix": "#include \"Ai/Dungeon/DungeonClear/Data/DungeonEventRegistry.h\"\n#include <utility>\n",
+                    "as": "builder-add.cpp"
+                },
+                {
+                    "from": "src/Ai/Dungeon/DungeonClear/Data/DungeonEventRegistry.cpp",
+                    "start": "DungeonEvent EventBuilder::Build(",
+                    "end": "EventBuilder& EventBuilder::",
+                    "prefix": "#include \"Ai/Dungeon/DungeonClear/Data/DungeonEventRegistry.h\"\n",
+                    "as": "builder-build.cpp"
+                },
+                {
+                    "from": "src/Ai/Dungeon/DungeonClear/Data/DungeonEventRegistry.cpp",
+                    "start": "EventBuilder& EventBuilder::Wait(",
+                    "end": "EventBuilder& EventBuilder::Custom(",
+                    "prefix": "#include \"Ai/Dungeon/DungeonClear/Data/DungeonEventRegistry.h\"\n",
+                    "as": "builder-wait.cpp"
                 }
             ],
             "success": "dc-event-advance: \\d+ passed, 0 failed"
@@ -106,6 +127,13 @@
             "success": "dc-loot-clock-rules: \\d+ passed, 0 failed"
         },
         {
+            "file": "dc-smart-rest-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-smart-rest: \\d+ passed, 0 failed"
+        },
+        {
             "file": "dc-stranded-rules-selftest.cpp",
             "includes": [
                 "src"
@@ -127,13 +155,6 @@
             "success": "dc-torch-looter-rules: \\d+ passed, 0 failed"
         },
         {
-            "file": "dc-bag-room-rules-selftest.cpp",
-            "includes": [
-                "src"
-            ],
-            "success": "dc-bag-room-rules: \\d+ passed, 0 failed"
-        },
-        {
             "file": "dc-own-fight-rules-selftest.cpp",
             "includes": [
                 "src"
@@ -148,11 +169,32 @@
             "success": "dc-floor-rules: \\d+ passed, 0 failed"
         },
         {
+            "file": "dc-route-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-route-rules: \\d+ passed, 0 failed"
+        },
+        {
             "file": "dc-walk-out-rules-selftest.cpp",
             "includes": [
                 "src"
             ],
             "success": "dc-walk-out-rules: \\d+ passed, 0 failed"
+        },
+        {
+            "file": "dc-hold-trace-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-hold-trace-rules: \\d+ passed, 0 failed"
+        },
+        {
+            "file": "dc-no-fight-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-no-fight-rules: \\d+ passed, 0 failed"
         }
     ]
 }

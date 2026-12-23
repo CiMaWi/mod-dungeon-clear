@@ -59,11 +59,11 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcDoorPolicy.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcNoFight.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPartyWideChain.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPackLeashDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPartyState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcBreadcrumb.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcPathWorker.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPullPlanner.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStrandedRecovery.h"
@@ -87,8 +87,6 @@
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearTuning.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearUtil.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
-#include "Ai/Dungeon/DungeonClear/Util/LongRangePathfinder.h"
-#include "Ai/Dungeon/DungeonClear/Util/StridedPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Util/SwimPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Value/DungeonClearStateValues.h"
 #include "Playerbots.h"
@@ -515,21 +513,17 @@ bool DungeonClearEngageActionBase::EngageDirect(Unit* target)
 
 bool DungeonClearEngageActionBase::DriveObjectiveEngage()
 {
-    uint32 entry = 0;
-    float search = 0.0f;
-    // anyStep: match the combat trigger (DungeonClearObjectiveEngageCombatTrigger),
-    // which arms during a leading MoveTo so a pre-arrival sapper's stealth still
-    // gets broken. The action and trigger MUST agree on the target entry/radius.
-    if (!DungeonEventExecutor::ActiveEngageStep(context, entry, search, /*anyStep*/ true))
+    // Match the combat trigger, which can arm during a leading MoveTo so a
+    // pre-arrival sapper's stealth still gets broken.
+    EventStep const* step = DungeonEventExecutor::ObjectiveEngageStep(context);
+    if (!step)
         return false;
 
-    Creature* target = bot->FindNearestCreature(entry, search, /*alive*/ true);
+    Creature* target = DungeonEventExecutor::FindKillTarget(bot, *step);
     if (!target)
         return false;
-    // FindNearestCreature is a flat 2D scan that can return an instance of the
-    // entry across a wall / on another level. Only engage one we can actually
-    // reach (a complete on-level route); requireDirect=false keeps a legitimately
-    // FAR seek alive, since the seek IS this objective's navigation.
+    // The trigger probes the nearest match; only commit to a complete on-level
+    // route. The seek itself may legitimately take a detour.
     if (!DcEngageGeometry::IsEngageReachable(bot, target, /*requireDirect*/ false))
         return false;
     // ResolveEscortConflict cancels a launched escort glide but leaves our own
@@ -849,7 +843,7 @@ bool DungeonClearEngageTrashAction::Execute(Event /*event*/)
     // The raw MoveTo EngageDirect issues builds only the truncated
     // PATHFIND_INCOMPLETE prefix of that route and dead-ends against the
     // geometry — the tank freezes in "clearing trash" and never reaches aggro
-    // range. Hand the approach to Advance's long-path (LongRangePathfinder, no
+    // range. Hand the approach to Advance's long-path (ChunkedPathfinder, no
     // hop cap): it already routes toward the boss straight past this pack, so
     // returning false here yields the tick to it. As the tank descends and the
     // pack comes within a single-call NORMAL route, this action preempts again
@@ -1854,6 +1848,11 @@ bool DungeonClearEngageActionBase::DriveChainStep(DungeonEvent const& ev, EventS
                 st.stepIndex = prog.stepIndex;
                 return true;
             }
+            if (ev.VerifiedPartyJump())
+            {
+                st.stalled = true;
+                return false;  // Drive -> RunStep reports it Blocked: one retry, then the event ends
+            }
             StallDungeonClear(botAI,
                               step.swim ? "Tried to swim the passage but got stuck underwater. "
                                           "Use 'dc skip' to move on."
@@ -1955,7 +1954,7 @@ DungeonClearEngageActionBase::EventRest DungeonClearEngageActionBase::EventRestD
 
     // Post-combat rez recovery: a dead same-map member holds the drive outright.
     // Checked AHEAD of the Smart Rest branch split (and outside it) so it binds
-    // with SmartRest=0, the default — engage/Wait-at-Boss/event set-pieces can
+    // with SmartRest=0 (raids) too — engage/Wait-at-Boss/event set-pieces can
     // never fire over a corpse while a recovery is in progress.
     if (DcRezRecovery::IsPending(bot))
         return EventRest::Hold;
@@ -2143,7 +2142,7 @@ bool DungeonClearEngageActionBase::DriveUseItemOnGO(EventStep const& step)
         if (partyLagging())
             return holdForParty();
         SetPhase(context, "objective");
-        DcRecordBreadcrumb(context, bot);  // followers inherit the centered trail
+        DcRecordBreadcrumb(context, bot);  // followers inherit the trail
         DcMoveTo(bot->GetMapId(), step.x, step.y, step.z, /*idle*/ false, /*react*/ false,
                  /*normal_only*/ false, /*exact_waypoint*/ false,
                  MovementPriority::MOVEMENT_NORMAL);
@@ -2211,7 +2210,7 @@ bool DungeonClearEngageActionBase::DriveUseItemOnGO(EventStep const& step)
     // MovePoint spline every tick — never chops the path and the tank actually
     // threads the house doorway to the barrel inside.
     SetPhase(context, "objective");
-    DcRecordBreadcrumb(context, bot);  // followers inherit the centered trail
+    DcRecordBreadcrumb(context, bot);  // followers inherit the trail
     DcMoveTo(bot->GetMapId(), target->GetPositionX(), target->GetPositionY(),
              target->GetPositionZ(), /*idle*/ false, /*react*/ false,
              /*normal_only*/ false, /*exact_waypoint*/ false,
@@ -2268,7 +2267,7 @@ bool DungeonClearEngageActionBase::DriveUseItemAt(EventStep const& step)
     // the point where the engine's 74-point path cap truncates silently — and
     // because the at-objective Hold would chop a plain spline every tick.
     SetPhase(context, "objective");
-    DcRecordBreadcrumb(context, bot);  // followers inherit the centered trail
+    DcRecordBreadcrumb(context, bot);  // followers inherit the trail
     DcMoveTo(bot->GetMapId(), step.x, step.y, step.z, /*idle*/ false, /*react*/ false,
              /*normal_only*/ false, /*exact_waypoint*/ false,
              MovementPriority::MOVEMENT_NORMAL);
@@ -2341,12 +2340,9 @@ bool DcObjectiveArriveAction::Execute(Event /*event*/)
     // An ENGAGE step (KillCreature with .engage) drives the engage pipeline so the
     // tank actively seeks out and fights the named creature — possibly far from the
     // anchor (down ZulFarrak's stairs to the temple bosses) — instead of merely
-    // gating on its death while held. While a live target of the active step's
-    // entry exists, EngageDirect it (long-range walk-in + combat) rather than
-    // holding; combat owns the tick once aggroed (this non-combat action stops
-    // running), so this only initiates/continues the approach between fights. Once
-    // none remain alive we fall through to Drive, whose KillCreature gate reports
-    // Done and advances the step.
+    // gating on its death while held. While a target lives, yield to lower
+    // priority actions if we can't engage it. Calling Drive would charge that
+    // wait against both the step timeout and the no-progress watchdog.
     if (ev)
     {
         auto& prog =
@@ -2412,23 +2408,17 @@ bool DcObjectiveArriveAction::Execute(Event /*event*/)
             }
             if (step.kind == EventStepKind::KillCreature && step.engage && step.creatureEntry)
             {
-                float const search = step.radius > 0.0f ? step.radius : 250.0f;
-                if (Creature* target =
-                        bot->FindNearestCreature(step.creatureEntry, search, /*alive*/ true))
+                if (Creature* target = DungeonEventExecutor::FindKillTarget(
+                        bot, step, /*requireReachable*/ true))
                 {
-                    // FindNearestCreature is a flat 2D scan that can return an
-                    // instance of the entry across a wall / on another level. Only
-                    // engage one we can actually reach (a complete on-level route);
-                    // requireDirect=false keeps a legitimately FAR seek alive, since
-                    // the seek IS this objective's navigation.
-                    if (!DcEngageGeometry::IsEngageReachable(bot, target, /*requireDirect*/ false))
-                        return false;
                     // ResolveEscortConflict cancels a launched escort glide but
                     // leaves our own approach move intact (unlike StopBot(Hold)).
                     DcMovement::ResolveEscortConflict(bot);
                     SetPhase(context, "objective");
                     return EngageDirect(target);
                 }
+                if (DungeonEventExecutor::FindKillTarget(bot, step))
+                    return false;
             }
             // ClearRadius: a point-anchored room pre-clear. Engage the nearest
             // reachable hostile inside the centre's radius/floor band (any entry);
@@ -2732,9 +2722,8 @@ bool DcRunEventAction::Execute(Event /*event*/)
     // the gate is even evaluated, a conditional event has nothing to navigate the
     // bot to the spot: without this it holds in place, the gate never satisfies,
     // and the step times out to Blocked. Mirror the anchored walk-in
-    // (DcObjectiveArriveAction): while a target exists EngageDirect it; combat
-    // owns the tick once aggroed, and Drive's gate (below) advances the step once
-    // none remain.
+    // (DcObjectiveArriveAction): only fall through to Drive once no live
+    // KillCreature target remains, even if none is reachable.
     {
         uint32 const idx = (prog.eventId == ev->id) ? prog.stepIndex : 0;
         if (idx < ev->steps.size())
@@ -2755,20 +2744,15 @@ bool DcRunEventAction::Execute(Event /*event*/)
             else if (step.kind == EventStepKind::KillCreature && step.engage &&
                      step.creatureEntry)
             {
-                float const search = step.radius > 0.0f ? step.radius : 250.0f;
-                if (Creature* target = bot->FindNearestCreature(
-                        step.creatureEntry, search, /*alive*/ true))
+                if (Creature* target = DungeonEventExecutor::FindKillTarget(
+                        bot, step, /*requireReachable*/ true))
                 {
-                    // Only engage an instance of the entry we can actually reach
-                    // (flat 2D FindNearestCreature can return one across a wall /
-                    // on another level). requireDirect=false keeps a legitimately
-                    // FAR seek alive — the seek is this event's own navigation.
-                    if (!DcEngageGeometry::IsEngageReachable(bot, target, /*requireDirect*/ false))
-                        return false;
                     DcMovement::ResolveEscortConflict(bot);
                     SetPhase(context, "event");
                     return EngageDirect(target);
                 }
+                if (DungeonEventExecutor::FindKillTarget(bot, step))
+                    return false;
             }
         }
     }
@@ -3591,6 +3575,8 @@ bool DungeonClearBreakStuckCombatAction::Execute(Event /*event*/)
                  from->GetName(), theirs.pathType, theirs.found, theirs.complete, theirs.endToTarget,
                  from->GetExactDist(theirs.end), from->GetExactDist(other), reachWord(tankReach));
     }
+    // A creature nobody can reach lets go of the whole party at once (dungeons WF1b).
+    DcNoFight::LetGo(bot);
     bot->CombatStop();
     bot->GetThreatMgr().RemoveMeFromThreatLists();
     return true;

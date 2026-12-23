@@ -246,15 +246,21 @@ DungeonClear.RestManaPct = 0
 #        Boss pulls are special-cased: at the boss the party always rests mana
 #        back up to ~90% before pulling, whatever the triggers say — a hard
 #        boss is never opened on a party just above its trash thresholds.
+#        No rest begins, and a running one ends, while nobody can eat (a combat
+#        flag with no fight behind it); a rest lasts 3 minutes at the most. A
+#        party that starts again after a wipe begins with a rest.
 #        While on, the legacy RestHealthPct/RestManaPct targets are ignored.
-#        Overridable per run from the companion addon.
-#            0 = off (legacy rest behavior)
+#        On in dungeons; raids keep the legacy gate (see RAID DEFAULTS), where
+#        one member of 40 would stop everybody. Overridable per run from the
+#        companion addon.
+#            0 = off (legacy: the leader waits for 85% health and 65% mana of
+#                every member, and a bot eats by itself only below 45% / 40%)
 #            1 = on
 #
-#        Default: 0
+#        Default: 1 (raids: 0)
 #
 
-DungeonClear.SmartRest = 0
+DungeonClear.SmartRest = 1
 
 #
 #    DungeonClear.SmartRestHealthPct
@@ -762,94 +768,6 @@ Logger.playerbots.dungeonclear=4,DungeonClear
 #
 # WARNING: changing these can break navigation. They are mostly for testing —
 # leave them at their defaults unless you know what you're doing.
-
-#
-#    DungeonClear.AsyncPathfinding
-#        1 (default): run the heavy full-dungeon navmesh route build on a
-#        background worker thread so a cache-miss can't micro-stutter the server
-#        tick. While a build is in flight the tank keeps walking its current
-#        route (a boss change briefly pauses until the new route lands). The
-#        route output is identical to synchronous mode. 0 builds inline on the
-#        map thread (the original behaviour) — set this if you ever suspect the
-#        worker and want the known-good fallback. Honoured live on
-#        `.reload config` (takes effect on the next route rebuild).
-#
-#        Default: 1
-#
-
-DungeonClear.AsyncPathfinding = 1
-
-#
-#    DungeonClear.PathCenterEnable
-#        1 (default): nudge routes toward the middle of corridors instead of
-#        Detour's wall-hugging line, keeping bots off walls and ledge edges.
-#        Nudged points are re-validated on-mesh and LOS-screened. 0 reverts to
-#        the wall-hugging line. Honoured live on `.reload config`.
-#
-#        Default: 1
-#
-
-DungeonClear.PathCenterEnable = 1
-
-#
-#    DungeonClear.PathWallClearance
-#        Target distance (yards) to keep route points off the nearest wall when
-#        centring. Corridors narrower than twice this settle on the exact
-#        middle. Larger values hug walls less but cause more LOS truncations in
-#        tight spaces.
-#
-#        Default: 3.0
-#
-
-DungeonClear.PathWallClearance = 3.0
-
-#
-#    DungeonClear.PathCenterMaxPush
-#        Hard cap (yards) on how far centring may displace a single point,
-#        preventing a bad wall normal from flinging a point through a thin wall.
-#
-#        Default: 5.0
-#
-
-DungeonClear.PathCenterMaxPush = 5.0
-
-#
-#    DungeonClear.PathCenterSmoothIters
-#        Laplacian smoothing passes applied after centring to remove sawtooth
-#        stutter. 0 disables; higher is smoother but relaxes centring at sharp
-#        bends. Endpoints pinned, results re-validated on-mesh.
-#
-#        Default: 2
-#
-
-DungeonClear.PathCenterSmoothIters = 2
-
-#
-#    DungeonClear.WaterPathCost
-#        Land-preference multiplier for water polys in the route pathfinder. The
-#        bot can still swim/wade — water stays traversable — but a crossing only
-#        wins when it is genuinely shorter: an all-land detour up to this many
-#        times longer than the water shortcut is preferred over getting wet.
-#        Mandatory swims (water caves, submerged corridors with no dry route) are
-#        unaffected; they are taken because no land alternative exists at any cost.
-#        1.0 = no preference (water as cheap as land).
-#
-#        Default: 3.0
-#
-
-DungeonClear.WaterPathCost = 3.0
-
-#
-#    DungeonClear.MagmaPathCost
-#        As WaterPathCost, but for magma/lava polys — set high so the route shuns
-#        lava strongly while still treating it as a last-resort surface when there
-#        is no other way across. (Slime is excluded from player navigation
-#        outright, so it has no cost knob.)
-#
-#        Default: 20.0
-#
-
-DungeonClear.MagmaPathCost = 20.0
 
 #
 #    DungeonClear.SwimEnable
@@ -1544,13 +1462,11 @@ DungeonClear.SpectateSpeed = 2.5
 #    still keeps a lvl-70 elite's clamped 45yd notice out of band.
 # DungeonClear.TrashWidthCap.Heroic = 42.0
 
-#    Smart Rest is NOT part of the heroic profile. It was, briefly, forced on
-#    with high triggers; it made heroic runs crawl, because the high triggers
-#    latch the whole party at nearly every pack and the stop-and-eat cycles cost
-#    more run time than the deaths they prevent. It is opt-in on both
-#    difficulties now (DungeonClear.SmartRest above, or the addon per run). To
-#    bring it back for heroics only, uncomment these:
-# DungeonClear.SmartRest.Heroic = 1
+#    Smart Rest has no heroic values: its low triggers hold on both
+#    difficulties. The heroic profile briefly used higher ones, and heroic runs
+#    crawled: they latch the whole party at nearly every pack, and the
+#    stop-and-eat cycles cost more run time than the deaths they prevent. To
+#    try them for heroics only, uncomment these:
 # DungeonClear.SmartRestHealthPct.Heroic = 70
 # DungeonClear.SmartRestDpsManaPct.Heroic = 35
 # DungeonClear.SmartRestHealerManaPct.Heroic = 60
@@ -1572,6 +1488,10 @@ DungeonClear.SpectateSpeed = 2.5
 #    dungeon spread would hold the advance behind every straggler. (The clamp
 #    ceiling for overrides is 120.)
 # DungeonClear.PartyMaxSpread.Raid = 40
+
+#    Smart Rest stops everybody when one member is under its trigger; with 10-40
+#    members that is nearly always. Raids keep the readiness quorum below.
+# DungeonClear.SmartRest.Raid = 0
 
 #    Raid-only settings (no ".Raid" suffix — these keys are consulted only on
 #    raid maps in the first place).

@@ -32,8 +32,9 @@ namespace DcRunRowRules
     // The cause an abandoned or failed end names after its word (dungeons-2 WE1): one token, so the hub splits word
     // and detail at the space. Abandoned: the owner left the run's map alive (left_map), `dc off` (dc_off), `dc skip`
     // of the last boss (skipped), the `.dc test` harness's teardown (test_teardown), the `.dc lab` job (lab). Failed:
-    // an event step that failed twice (stuck_event), a scripted event lost (event_failed), no way back into the
-    // dungeon after dying (no_way_back); the death funnel names its own (DeathCause). `unnamed` is no caller's: the
+    // an event step that failed twice (stuck_event), a scripted event lost (event_failed), the leader could not return
+    // to the dungeon after dying while others were inside (no_way_back; with nobody inside it is a wipe, WF.13); the
+    // death funnel names its own (DeathCause). `unnamed` is no caller's: the
     // fallback DisableDungeonClear logs as an error.
     inline constexpr char kCauseLeftMap[] = "left_map";
     inline constexpr char kCauseDcOff[] = "dc_off";
@@ -152,7 +153,7 @@ namespace DcRunRowRules
         TpFall,      // a fall on a scripted crossing: back to its start or on to its end
         TpWipe,      // the raid regroup at the entrance after a wipe
         TpSeat,      // put on a seat at a scripted board
-        Room,        // a junk item destroyed to make room for an item grant (dungeons WE14, DcBagRoomRules)
+        Room,        // an item destroyed to make room for an item grant (dungeons WE14, WF12b)
     };
 
     // The grant row's word.
@@ -192,10 +193,14 @@ namespace DcRunRowRules
     {
         Event,
         Combat,
+        Held,  // the wait for rest while a creature nobody can reach held the party ran out (DcNoFightRules)
     };
 
     // The stuck row's word.
-    inline char const* StuckWord(Stuck stuck) { return stuck == Stuck::Combat ? "stuck combat" : "stuck event"; }
+    inline char const* StuckWord(Stuck stuck)
+    {
+        return stuck == Stuck::Combat ? "stuck combat" : stuck == Stuck::Held ? "stuck held" : "stuck event";
+    }
 
     // The stuck row's whole src: an event's carries the failing attempt's reason word (dungeons WE14,
     // DcEventStallRules::ReasonWord): `stuck event cast_started`; no reason, the bare word. `stuck combat` stays.

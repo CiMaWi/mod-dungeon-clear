@@ -25,7 +25,6 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRazorgoreDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
-#include "Ai/Dungeon/DungeonClear/Util/LongRangePathfinder.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 
 // Blackwing Lair's two member-side rungs: the orb runner's walk to the ledge,
@@ -135,7 +134,7 @@ namespace
         if (dist > ORB_LONG_HAUL)
         {
             ChunkedPathfinder::Result const path =
-                LongRangePathfinder::Build(bot, tx, ty, tz);
+                ChunkedPathfinder::Build(bot, bot->GetMapId(), 0, tx, ty, tz);
             if (path.reachable && !path.segments.empty())
             {
                 // Element 0 is the live position — the escort path[0]=start

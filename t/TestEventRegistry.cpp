@@ -1836,7 +1836,7 @@ TEST(DungeonEventIntegrityTest, AzjolNerubDropsPastTheLakeNotDownTheWall)
 // The lower kingdom is hand-authored because the navmesh pathfinder cannot
 // smooth its way out of the drop chamber reliably — see the comment block above
 // RegisterAzjolNerubRoute. These anchors are walked in a STRAIGHT LINE (the
-// anchor fast-path in StridedPathfinder::Build builds no corridor at all), so
+// anchor fast-path in ChunkedPathfinder::Build builds no corridor at all), so
 // the two things that can silently break the route are a missing row and legs
 // too long for the follower to re-anchor onto after a fight.
 TEST(DungeonEventIntegrityTest, AzjolNerubAnchorsTheRouteToAnubarak)
@@ -1870,7 +1870,7 @@ TEST(DungeonEventIntegrityTest, AzjolNerubAnchorsTheRouteToAnubarak)
         prevY = h.y;
     }
 
-    // The route must end short of the boss: StridedPathfinder appends Anub'arak's
+    // The route must end short of the boss: ChunkedPathfinder appends Anub'arak's
     // own spawn as the goal segment, so a final anchor sitting on top of him is a
     // duplicate hop, and one 40yd+ away leaves the goal leg unvalidated.
     float const tailLeg = std::hypot(prevX - 551.0f, prevY - 248.3f);

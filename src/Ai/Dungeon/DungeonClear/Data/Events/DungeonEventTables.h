@@ -5992,7 +5992,7 @@ void RegisterBlackrockSpireWings(std::unordered_map<uint32, DungeonWingLayout>& 
 void RegisterBlackrockDepthsWings(std::unordered_map<uint32, DungeonWingLayout>& store);
 
 // --- anchor routes (one appender per dungeon that hand-authors a route) ---
-// Waypoint anchors StridedPathfinder walks INSTEAD of asking the navmesh
+// Waypoint anchors ChunkedPathfinder walks INSTEAD of asking the navmesh
 // pathfinder for a corridor, for stretches where the mesh defeats it. These
 // take no `out` parameter — they call DungeonClearRouteRegistry::Register
 // directly — and are invoked from DungeonClearRouteRegistry's own one-time

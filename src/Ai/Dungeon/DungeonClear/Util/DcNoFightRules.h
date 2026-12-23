@@ -1,0 +1,192 @@
+/*
+ * Copyright (C) 2016+ AzerothCore <www.azerothcore.org>, released under GNU AGPL v3 license, you may redistribute it
+ * and/or modify it under version 3 of the License, or (at your option), any later version.
+ */
+
+#ifndef _PLAYERBOT_DCNOFIGHTRULES_H
+#define _PLAYERBOT_DCNOFIGHTRULES_H
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+// A creature nobody can reach is no fight (dungeons WF1b, WF.5), game-free so a selftest proves it
+// (tests/dc-no-fight-rules-selftest.cpp).
+//
+// The shape: a creature on a scrap of floor the party has no route to enters combat with it, evades where it stands and
+// never comes. Its combat flag never ends in an instance, the members' spells renew it after every force-clear, and
+// the leader's combat engine keeps it as its target: the party stood there until the server stopped.
+//
+// The rules:
+// - Note: a creature that evades where it stands and that no member has a route to is no fight. The run remembers it.
+//   One that moves, that a member can reach, or that fights on without evading is an ordinary fight, whatever was
+//   remembered. A boss is never judged: the at-boss path takes it, from the route's end if need be.
+// - The caller has every member leave a remembered creature alone, so nobody renews its combat, and drives on under its
+//   flag.
+// - WaitStep, RestSpot: a party that must rest while such a creature holds it goes back along its way until it is clear
+//   of the creature, and rests there. The wait is bounded: past kWaitBoundMs the party goes on as it is.
+namespace DcNoFightRules
+{
+    constexpr uint32_t kTickMs = 500;           // a member looks at what holds it this often
+    constexpr uint32_t kProbeMs = 5000;         // the routes to one creature are asked again after this
+    constexpr uint32_t kFightsOnMs = 5000;      // in combat without evading for this long: it fights
+    constexpr uint32_t kLeaveMs = 60000;        // a member leaves it alone this long after its last look: longer than a
+                                                // meal, in which it does not look
+    constexpr float kClearYards = 35.0f;        // this far from it the party is out of its reach
+    constexpr uint32_t kWaitBoundMs = 60000;    // the longest wait for rest while it holds the party
+    constexpr uint32_t kWaitGapMs = 10000;      // free of it, or not waiting, for this long ends the wait
+
+    struct Seen
+    {
+        bool boss = false;
+        bool evading = false;
+        bool moving = false;
+        bool goingHome = false;     // its fight is over and it returns to its spawn: such a look says nothing
+        bool inCombat = false;
+    };
+
+    enum class Route : uint8_t
+    {
+        NotAsked,
+        None,   // no member reaches it, not even from a route's end
+        Some,
+    };
+
+    struct Mark
+    {
+        uint64_t guid = 0;
+        bool asked = false;         // the routes were asked since it last moved
+        uint32_t askedMs = 0;       // ...and when
+        uint32_t fightsSinceMs = 0; // in combat without evading since; 0 = not
+        bool noFight = false;
+    };
+
+    struct Wait
+    {
+        uint32_t sinceMs = 0;   // 0 = no wait
+        uint32_t heldMs = 0;    // the last tick of the wait at which the party was held
+        bool over = false;      // the bound ran out
+    };
+
+    struct Memory
+    {
+        std::vector<Mark> marks;
+        Wait wait;
+        uint32_t stepMs = 0;    // the last step back
+    };
+
+    inline Mark const* Find(Memory const& memory, uint64_t guid)
+    {
+        for (Mark const& mark : memory.marks)
+            if (mark.guid == guid)
+                return &mark;
+        return nullptr;
+    }
+
+    inline bool IsNoFight(Memory const& memory, uint64_t guid)
+    {
+        Mark const* const mark = Find(memory, guid);
+        return mark && mark->noFight;
+    }
+
+    inline bool AnyNoFight(Memory const& memory)
+    {
+        return std::any_of(memory.marks.begin(), memory.marks.end(), [](Mark const& mark) { return mark.noFight; });
+    }
+
+    // Are the routes to the creature to be asked now (a path search per member)?
+    inline bool RouteDue(Memory const& memory, uint64_t guid, Seen const& seen, uint32_t now)
+    {
+        if (seen.boss || seen.moving || seen.goingHome)
+            return false;
+        Mark const* const mark = Find(memory, guid);
+        if (!mark)
+            return seen.evading;
+        return (mark->noFight || seen.evading) && (!mark->asked || now - mark->askedMs >= kProbeMs);
+    }
+
+    // One look at a creature, with the routes' answer when it was asked. Is it no fight?
+    inline bool Note(Memory& memory, uint64_t guid, Seen const& seen, Route route, uint32_t now)
+    {
+        auto const it = std::find_if(memory.marks.begin(), memory.marks.end(),
+                                     [guid](Mark const& mark) { return mark.guid == guid; });
+        if (seen.goingHome && !seen.boss)
+            return it != memory.marks.end() && it->noFight;
+        if (seen.boss || seen.moving)
+        {
+            // It stays known, so that every member that left it alone learns of it at its next look.
+            if (it != memory.marks.end())
+                *it = Mark{it->guid};
+            return false;
+        }
+        if (it == memory.marks.end())
+        {
+            if (route == Route::NotAsked)
+                return false;
+            Mark mark;
+            mark.guid = guid;
+            mark.asked = true;
+            mark.askedMs = now;
+            mark.noFight = route == Route::None && seen.evading;
+            memory.marks.push_back(mark);
+            return mark.noFight;
+        }
+        Mark& mark = *it;
+        if (!seen.inCombat || seen.evading)
+            mark.fightsSinceMs = 0;
+        else if (!mark.fightsSinceMs)
+            mark.fightsSinceMs = now ? now : 1;
+        else if (now - mark.fightsSinceMs >= kFightsOnMs)
+            mark.noFight = false;
+        if (route != Route::NotAsked)
+        {
+            mark.asked = true;
+            mark.askedMs = now;
+            if (route == Route::Some)
+                mark.noFight = false;
+            else if (seen.evading)
+                mark.noFight = true;
+        }
+        return mark.noFight;
+    }
+
+    // One tick of the leader waiting for rest; `held`: a no-fight creature holds a member in combat. True once, when
+    // the bound runs out.
+    inline bool WaitStep(Wait& wait, uint32_t now, bool held)
+    {
+        if (wait.sinceMs && now - wait.heldMs >= kWaitGapMs)
+            wait = Wait{};
+        if (!held)
+            return false;
+        if (!wait.sinceMs)
+            wait.sinceMs = now ? now : 1;
+        wait.heldMs = now;
+        if (wait.over || now - wait.sinceMs < kWaitBoundMs)
+            return false;
+        wait.over = true;
+        return true;
+    }
+
+    constexpr std::size_t kNoSpot = static_cast<std::size_t>(-1);
+
+    // Where on the way walked so far the party rests: the newest point clear of the creatures; without one the point
+    // farthest from them, if it is farther than where the leader stands. `distances`: each point's yards to the nearest
+    // such creature, oldest first; `here`: the leader's own. kNoSpot: it rests where it stands.
+    inline std::size_t RestSpot(std::vector<float> const& distances, float here)
+    {
+        if (here >= kClearYards)
+            return kNoSpot;
+        std::size_t best = kNoSpot;
+        for (std::size_t i = distances.size(); i-- > 0;)
+        {
+            if (distances[i] >= kClearYards)
+                return i;
+            if (distances[i] > here + 5.0f && (best == kNoSpot || distances[i] > distances[best]))
+                best = i;
+        }
+        return best;
+    }
+}  // namespace DcNoFightRules
+
+#endif  // _PLAYERBOT_DCNOFIGHTRULES_H

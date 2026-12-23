@@ -31,7 +31,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
-#include "Ai/Dungeon/DungeonClear/Util/LongRangePathfinder.h"
+#include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Util/NavmeshSnap.h"
 #include "Util/DcPlayerbotsConfig.h"
 
@@ -254,7 +254,7 @@ namespace
         {
             if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot))
             {
-                ChunkedPathfinder::Result const path = LongRangePathfinder::Build(bot, x, y, z);
+                ChunkedPathfinder::Result const path = ChunkedPathfinder::Build(bot, bot->GetMapId(), 0, x, y, z);
                 HosTravelLog(bot,
                              path.reachable
                                  ? (path.segments.empty() ? "route reachable but EMPTY"
@@ -307,7 +307,7 @@ namespace
     // under the Tribunal bowl carry a PHANTOM SURFACE at z ~ -142 and those under
     // the eastern half one at z ~ 0.16 (599 is in the flat-grid-height family,
     // ac-map601-flat-gridheight-zero), and the three heads hover 12-20yd above the
-    // floor. Feeding a raw position to LongRangePathfinder asks it for a route to
+    // floor. Feeding a raw position to ChunkedPathfinder asks it for a route to
     // a point that may have no polygon under it at all — the shape that resolves
     // to z 0.0 and sinks a bot through the world. NavmeshSnap's vertical extent is
     // a FIXED 10yd (dc-boss-anchor-snap-vertical-extent), which covers every add's

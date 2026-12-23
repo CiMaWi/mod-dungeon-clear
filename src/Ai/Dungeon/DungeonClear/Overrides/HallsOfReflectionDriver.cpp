@@ -549,7 +549,7 @@ namespace
 
         if (v.walkToCamp)
         {
-            // THROUGH LongRangePathfinder, not a bare MovePoint: the walk back
+            // THROUGH ChunkedPathfinder, not a bare MovePoint: the walk back
             // from wherever a wave ended can be sixty yards across the chamber,
             // and a bare MovePoint truncates silently past ~30.
             //
@@ -1220,7 +1220,7 @@ namespace
                 return ObjectiveArriveResult::Running;
 
             // FORWARD, ALWAYS, and never radially away from him. TravelTo through
-            // LongRangePathfinder because the legs between stops run 100-176yd
+            // ChunkedPathfinder because the legs between stops run 100-176yd
             // and a bare MovePoint truncates silently past ~30.
             //
             // Claims the tick even when the spline could not be issued, for the

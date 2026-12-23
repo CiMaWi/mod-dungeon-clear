@@ -594,12 +594,10 @@ public:
         Player* bot, ChunkedPathfinder::Result const& path,
         float doorX, float doorY, float doorZ, float maxLookAhead);
 
-    // Returns true if at least one navigable chunk of the path to (x, y, z)
-    // exists. Delegates to ChunkedPathfinder::IsReachable, which is more
-    // permissive than the legacy strict-PATHFIND_NORMAL check — partial
-    // paths are acceptable because Advance now chunks long routes hop by hop.
-    // The strict per-tick "actually making forward progress" check lives in
-    // the position-based stuck detector inside DungeonClearAdvanceAction.
+    // Whether a way leads to (x, y, z), however long: the route builder's own
+    // search (ChunkedPathfinder::IsReachable). The strict per-tick "actually
+    // making forward progress" check lives in the position-based stuck detector
+    // inside DungeonClearAdvanceAction.
     static bool IsReachable(Player* bot, float x, float y, float z);
 
     // Vertical-aware reachability gate for trash/proximity target selection.

@@ -349,7 +349,7 @@ namespace
     // keeps the cursor itself off segment 0 after a rebuild.
     //
     // CRITICAL: chain each segment's `polyline` points, NOT the segment endpoints
-    // (`seg.ex/ey`). The primary producer (LongRangePathfinder) emits the ENTIRE
+    // (`seg.ex/ey`). The primary producer (ChunkedPathfinder) emits the ENTIRE
     // winding route as ONE PathSegment whose ex/ey is only the final endpoint, so
     // chaining endpoints collapses the window to a bee-line through walls that
     // ignores maxLookAhead entirely.

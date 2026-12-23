@@ -67,10 +67,9 @@
 //
 //   STATIC pathing (worker thread). Threat (1): a dormant emitter is rooted, so
 //   route avoidance is hand-authored DcNavPenaltyRegistry boxes at the spawn
-//   coords, keeping DcRouteFilter / LongRangePathfinder::BuildCoreFromMesh on
-//   their worker-safe contract (no Player*/Map*/VMAP — the route producer runs on
-//   DcPathWorker and CANNOT resolve a live creature). Do not "improve" this by
-//   handing the filter a Map*. This half only exists for emitters that are ROOTED:
+//   coords, keeping the route search's wall test mesh-only (no
+//   Player*/Map*/VMAP, so it CANNOT resolve a live creature). Do not "improve"
+//   this by handing it a Map*. This half only exists for emitters that are ROOTED:
 //   a wandering one (Maraudon's Creeping Sludge) has no author-time position to
 //   box, so for it — as for every ground pool — the live predicates below are the
 //   whole route defence.
