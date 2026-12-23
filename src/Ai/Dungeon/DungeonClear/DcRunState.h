@@ -300,6 +300,9 @@ struct DcRunState
     // getMSTime() the all-cleared trigger first held the run end for pending boss
     // loot (0 = not holding). Capped by DcLootPolicy::kFinalLootWaitMs.
     uint32 finalLootHoldSinceMs = 0;
+    // The same for a fight still running after the last boss, with the same cap: its own clock, so that the fight's
+    // time is not taken from the loot's.
+    uint32 finalFightHoldSinceMs = 0;
 
     // === leaving the instance (every member bot, dungeons WD3a) ===================
     // Set on each member bot of an all-bot party by DungeonClearDisableOnClearedAction
@@ -664,6 +667,7 @@ struct DcRunState
     uint32 poolExitCursor = 0;
     uint32 poolExitWedges = 0;
     DcProgressWatchdog poolExitWatch;
+    uint32 poolExitDriveMs = 0;  // getMSTime() of the climb's last tick
     uint32 poolExits = 0;
 
     // Stratholme's trap-alley pit rescues this run (StratholmeEvents.cpp,

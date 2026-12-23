@@ -2114,7 +2114,7 @@ bool DungeonClearAdvanceAction::Execute(Event /*event*/)
     std::optional<DungeonBossInfo> next = AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);
     // All cleared, run end held for the last boss's loot (DungeonClearAllClearedTrigger):
     // nothing is stuck, so don't stall — yield the tick so stock looting runs.
-    if (!next.has_value() && DcRun::Of(context).finalLootHoldSinceMs)
+    if (!next.has_value() && (DcRun::Of(context).finalLootHoldSinceMs || DcRun::Of(context).finalFightHoldSinceMs))
     {
         ClearStall(context);
         SetPhase(context, "");

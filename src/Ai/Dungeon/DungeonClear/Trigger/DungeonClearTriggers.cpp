@@ -990,6 +990,7 @@ bool DungeonClearAllClearedTrigger::IsActive()
     if (ownerCtx->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Get().has_value())
     {
         rs.finalLootHoldSinceMs = 0;
+        rs.finalFightHoldSinceMs = 0;
         return false;
     }
 
@@ -1006,14 +1007,14 @@ bool DungeonClearAllClearedTrigger::IsActive()
     if (bot->IsInCombat())
     {
         uint32 const now = getMSTime();
-        if (!rs.finalLootHoldSinceMs)
+        if (!rs.finalFightHoldSinceMs)
         {
-            rs.finalLootHoldSinceMs = now ? now : 1u;
+            rs.finalFightHoldSinceMs = now ? now : 1u;
             LOG_INFO("playerbots.dungeonclear", "[DC:{}] all cleared: in a fight, holding run end up to {}s",
                      bot->GetName(), waitMs / IN_MILLISECONDS);
             return false;
         }
-        if (getMSTimeDiff(rs.finalLootHoldSinceMs, now) < waitMs)
+        if (getMSTimeDiff(rs.finalFightHoldSinceMs, now) < waitMs)
             return false;
         LOG_INFO("playerbots.dungeonclear",
                  "[DC:{}] all cleared: still in a fight after {}s -> ending run in the fight", bot->GetName(),
@@ -2080,7 +2081,10 @@ bool DungeonClearBreakStuckCombatTrigger::IsActive()
     // leader's hold is traced from here (dungeons WF1a).
     DcNoFight::Tick(bot);
     if (IsEnabled(context, bot))
+    {
         DcHoldTrace::Note(bot);
+        DcStrandedRecovery::NoteFight(bot);
+    }
 
     // Only meaningful while flagged in combat. Out of combat -> nothing to break;
     // reset the streak so a fresh stall later starts its clock clean.
