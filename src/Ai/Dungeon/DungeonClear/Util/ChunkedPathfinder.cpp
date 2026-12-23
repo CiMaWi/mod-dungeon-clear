@@ -62,6 +62,10 @@ constexpr float MIN_PART_PROGRESS = 1.5f;
 // The height band round the target for a route short of it, in yards.
 constexpr float PART_HEIGHT_BAND = 4.0f;
 
+// How near a lane's anchor a party stands on the lane, and the height band there.
+constexpr float LANE_JOIN_YD = 12.0f;
+constexpr float LANE_HEIGHT_BAND = 6.0f;
+
 // How far off the navmesh a target or an anchor may lie. 25yd accepts a
 // point inside a wall without straying into a different room.
 constexpr float SNAP_RADIUS = 25.0f;
@@ -254,6 +258,23 @@ ChunkedPathfinder::Result ChunkedPathfinder::Build(Player* bot, uint32 mapId, ui
                 // straight to the anchor.
                 seg.polyline.push_back(G3D::Vector3(snapped.x, snapped.y, snapped.z));
                 result.segments.push_back(seg);
+            }
+            // A lane is the route's end only: off it, the way to its first anchor
+            // is searched, and where none leads there the lane is of no use.
+            if (!result.segments.empty() && HasFlag(hints->front().flags, AnchorFlag::SEARCH_TO))
+            {
+                std::vector<PathSegment> lane = std::move(result.segments);
+                result.segments.clear();
+                std::size_t const join = DcRouteRules::JoinLane(
+                    bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), lane.size(),
+                    [&lane](std::size_t i) { return lane[i].polyline.front(); }, LANE_JOIN_YD, LANE_HEIGHT_BAND);
+                if (join < lane.size())
+                    result.segments.assign(lane.begin() + join, lane.end());
+                else if (Result way = SearchRoute(bot, lane[0].ex, lane[0].ey, lane[0].ez); way.complete)
+                {
+                    result.segments = std::move(way.segments);
+                    result.segments.insert(result.segments.end(), lane.begin(), lane.end());
+                }
             }
             // If every anchor was off-mesh the route is unusable — fall
             // through to the search below.

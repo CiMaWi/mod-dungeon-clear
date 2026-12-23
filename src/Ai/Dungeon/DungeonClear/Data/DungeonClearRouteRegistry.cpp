@@ -29,6 +29,7 @@ namespace
             RegisterHallsOfLightningRoute();
             RegisterUtgardePinnacleRoute();
             RegisterBlackrockSpireRoute();
+            RegisterMoltenCoreRoute();
             RegisterPitOfSaronRoute();
             RegisterHallsOfReflectionRoute();
             RegisterKarazhanRoute();

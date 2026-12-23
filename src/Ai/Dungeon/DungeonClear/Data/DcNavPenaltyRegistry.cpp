@@ -163,7 +163,15 @@ namespace
     // 113yd and keeps 3.29yd off every egg (t/TestBlackrockSpireRouteProbe,
     // 2026-10-19). The tank's leg is an authored anchor route instead
     // (RegisterBlackrockSpireRoute), and the probe pins the untaxed corridor.
-    constexpr std::array<DcNavPenaltyVolume, 18> kVolumes = {{
+    //
+    // Molten Core (map 409) — the lava lake round the last boss's island. The
+    // mesh marks no lava, so the route to the summoning place waded 118yd
+    // through it, and the raid's own rule walked the tank out again each time
+    // (pve-development WPE12e). The surface is at z -228.9; the core asks a
+    // polygon's centre, and the ceiling of -229.25 parts the lake's floor from
+    // the shore and the summoning place (centre -229.2). Goes when the mesh
+    // carries its lava.
+    constexpr std::array<DcNavPenaltyVolume, 19> kVolumes = {{
         { 229, -134.0f, -406.0f, 33.0f, -118.0f, -374.0f, 56.0f, 40.0f },
         { 229,  -65.5f, -384.0f, 49.4f,  -60.5f, -377.0f, 54.2f, 40.0f },
         { 556,   25.0f,  150.0f, -5.0f,   68.0f,  248.0f, 30.0f, 40.0f },
@@ -174,6 +182,7 @@ namespace
         { 552,  314.5f,    5.4f, 36.4f,  358.5f,   49.4f, 60.4f,  8.0f },
         { 552,  373.4f,   -3.8f, 36.3f,  417.4f,   40.2f, 60.3f,  8.0f },
         { 658,  862.0f,   71.0f, 520.0f,  873.0f,   81.0f, 531.0f, 40.0f },
+        { 409,  742.0f, -917.0f, -245.0f, 1242.0f, -483.0f, -229.25f, 40.0f },  // the lava lake
         // 229 UBRS: upper floor z>=104 — Drakkisath hall, Rend/Gyth stadium, The Beast
         { 229,  -35.0f, -595.0f, 104.0f,  245.0f, -225.0f, 140.0f, 40.0f, "ubrs" },
         // 229 UBRS: rookery / Father Flame above the hall, Emberseer's room, ramps

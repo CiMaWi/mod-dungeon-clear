@@ -38,6 +38,28 @@ int main()
     check({false, false, true, 40.0f, 60.0f}, Route::None, "a part that leads away");
     check({false, false, false, 100.0f, 0.0f}, Route::None, "no part found, whatever its end says");
 
+    // A lane of anchors 10 yd apart: joined at the nearest within 12 yd, else its beginning is searched for.
+    struct At
+    {
+        float x, y, z;
+    };
+    At const lane[] = {{0.0f, 0.0f, 5.0f}, {10.0f, 0.0f, 5.0f}, {20.0f, 0.0f, 5.0f}};
+    auto join = [&](float x, float y, float z, std::size_t expected, char const* what)
+    {
+        std::size_t const got = DcRouteRules::JoinLane(x, y, z, 3, [&](std::size_t i) { return lane[i]; }, 12.0f, 6.0f);
+        if (got == expected)
+            ++passed;
+        else
+        {
+            ++failed;
+            std::cout << "FAIL: " << what << ": " << got << "\n";
+        }
+    };
+    join(14.0f, 1.0f, 5.0f, 1, "on the lane: the nearest anchor");
+    join(20.0f, 11.0f, 7.0f, 2, "beside its end");
+    join(-13.0f, 0.0f, 5.0f, 3, "off the lane: the first anchor is searched");
+    join(10.0f, 0.0f, 20.0f, 3, "on another level");
+
     std::cout << "dc-route-rules: " << passed << " passed, " << failed << " failed\n";
     return failed ? 1 : 0;
 }

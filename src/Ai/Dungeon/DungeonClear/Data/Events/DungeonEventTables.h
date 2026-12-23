@@ -6031,6 +6031,9 @@ void RegisterUtgardePinnacleRoute();
 // them today; the measured north lane keeps 3.8yd and does not move when the
 // corridor does (a different start point, an mmaps regen, a penalty row).
 void RegisterBlackrockSpireRoute();
+// Molten Core (409) — the lava lake's shore to the summoning place, the end of
+// the leg only (AnchorFlag::SEARCH_TO): the searched way hugs the lava's edge.
+void RegisterMoltenCoreRoute();
 
 // Pit of Saron (658) — TWO rows, Krick -> the ledge and the ledge -> Tyrannus.
 //

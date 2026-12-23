@@ -5,7 +5,13 @@
 
 #include "gtest/gtest.h"
 
+#include <cmath>
+#include <vector>
+
+#include "Ai/Dungeon/DungeonClear/Data/DcNavPenaltyRegistry.h"
+#include "Ai/Dungeon/DungeonClear/Data/DungeonClearRouteRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonEventRegistry.h"
+#include "Ai/Dungeon/DungeonClear/Data/Events/DungeonRosterBuilders.h"
 #include "Ai/Dungeon/DungeonClear/Overrides/BossRosterRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcDifficulty.h"
 
@@ -93,4 +99,22 @@ TEST(DcMoltenCoreTest, SummonRagnarosEventShape)
     EXPECT_TRUE(wait.wantAlive);
     // Must outlast the ~48s scripted intro.
     EXPECT_GE(wait.timeoutMs, 60000u);
+}
+
+// The end of the leg to the summoning place: a lane, searched up to its first anchor, that keeps out of the lake.
+TEST(DcMoltenCoreTest, LaneToTheSummoningPlace)
+{
+    std::vector<WaypointHint> const* lane =
+        DungeonClearRouteRegistry::Get(kMap, DUNGEON_DIFFICULTY_NORMAL, DcRoster::OBJ(1));
+    ASSERT_NE(lane, nullptr);
+    EXPECT_TRUE(HasFlag(lane->front().flags, AnchorFlag::SEARCH_TO));
+    for (std::size_t i = 0; i < lane->size(); ++i)
+    {
+        WaypointHint const& at = (*lane)[i];
+        EXPECT_FALSE(DcNavPenaltyRegistry::IsInsideRegion(kMap, at.x, at.y, at.z)) << i;
+        if (i)
+        {
+            EXPECT_LE(std::hypot(at.x - (*lane)[i - 1].x, at.y - (*lane)[i - 1].y), 16.0f) << i;
+        }
+    }
 }

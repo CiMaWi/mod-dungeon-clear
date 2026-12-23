@@ -19,6 +19,7 @@ TEST(DcNavPenaltyRegistry, ReportsMapsWithVolumes)
     EXPECT_TRUE(DcNavPenaltyRegistry::HasVolumes(389));   // Ragefire Chasm
     EXPECT_TRUE(DcNavPenaltyRegistry::HasVolumes(43));    // Wailing Caverns
     EXPECT_TRUE(DcNavPenaltyRegistry::HasVolumes(658));   // Pit of Saron
+    EXPECT_TRUE(DcNavPenaltyRegistry::HasVolumes(409));   // Molten Core
     EXPECT_FALSE(DcNavPenaltyRegistry::HasVolumes(0));     // no rows
     EXPECT_FALSE(DcNavPenaltyRegistry::HasVolumes(230));   // BRD — no rows
     EXPECT_FALSE(DcNavPenaltyRegistry::HasVolumes(560));   // Old Hillsbrad — no rows
@@ -236,6 +237,16 @@ TEST(DcNavPenaltyRegistry, PenalizesTheUnderbogShortcut)
     EXPECT_FLOAT_EQ(DcNavPenaltyRegistry::PenaltyAt(546, 50.0f, -361.0f, 15.0f), 1.0f);
     // Inside the box geometrically, but a different map → no volume applies.
     EXPECT_FLOAT_EQ(DcNavPenaltyRegistry::PenaltyAt(0, 50.9f, -361.2f, 30.7f), 1.0f);
+}
+
+// The lava lake of map 409: the core asks a polygon's centre. Centres measured off the mesh.
+TEST(DcNavPenaltyRegistry, FencesTheMoltenCoreLavaLake)
+{
+    EXPECT_TRUE(DcNavPenaltyRegistry::IsInsideRegion(409, 765.5f, -787.4f, -229.3f));   // the shelf's foot, in lava
+    EXPECT_TRUE(DcNavPenaltyRegistry::IsInsideRegion(409, 797.3f, -775.1f, -229.3f));
+    EXPECT_FALSE(DcNavPenaltyRegistry::IsInsideRegion(409, 851.2f, -818.7f, -229.2f));  // the summoning place
+    EXPECT_FALSE(DcNavPenaltyRegistry::IsInsideRegion(409, 852.3f, -836.9f, -228.9f));
+    EXPECT_FALSE(DcNavPenaltyRegistry::IsInsideRegion(409, 738.4f, -765.3f, -218.6f));  // the shelf
 }
 
 TEST(DcNavPenaltyRegistry, DoesNotPenalizeOutsideTheBox)

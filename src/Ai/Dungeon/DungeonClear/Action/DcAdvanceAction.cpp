@@ -31,6 +31,7 @@
 #include "ObjectAccessor.h"
 #include "PathGenerator.h"
 #include "Player.h"
+#include "PlayerbotAI.h"
 #include "PlayerbotAIConfig.h"
 #include "Position.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWayPull.h"
@@ -1939,11 +1940,18 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::DoOffLineRejoin(Advan
     // (the live diag read `moving=0 gen=IDLE(0)` for ten minutes). stuckCount is
     // the one counter that measures refusals, which is exactly the failure, so
     // this rung has to feed it the same way DoMoveToFallback does.
+    // Where it stands, in what, and the action that ran last: another rule moving
+    // the tank off the route shows nowhere else.
+    LiquidData const& liquid = bot->GetLiquidData();
+    Action* const ran = botAI->LastRan();
     LOG_INFO("playerbots.dungeonclear",
              "[DC:{}] off-line rejoin made no progress for {} ticks at {:.1f}yd "
-             "(strike {}/{})",
+             "(strike {}/{}) at ({:.1f},{:.1f},{:.1f}), hop ({:.1f},{:.1f},{:.1f}), liquid flags {} "
+             "status {} level {:.1f}, last action '{}'",
              bot->GetName(), appr.rejoinRefusals, st.routeDeviation,
-             appr.stuckCount + 1, DC_STUCK_LIMIT);
+             appr.stuckCount + 1, DC_STUCK_LIMIT, bot->GetPositionX(), bot->GetPositionY(),
+             bot->GetPositionZ(), hop.point.x, hop.point.y, hop.point.z, liquid.Flags,
+             static_cast<uint32>(liquid.Status), liquid.Level, ran ? ran->getName() : "none");
     appr.rejoinRefusals = 0;
     if (++appr.stuckCount < DC_STUCK_LIMIT)
         return Step::ReturnFalse;

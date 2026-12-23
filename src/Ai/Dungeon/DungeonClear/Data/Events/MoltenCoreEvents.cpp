@@ -3,6 +3,7 @@
  * and/or modify it under version 3 of the License, or (at your option), any later version.
  */
 
+#include "Ai/Dungeon/DungeonClear/Data/DungeonClearRouteRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonRosterBuilders.h"
 
@@ -154,4 +155,34 @@ void RegisterMoltenCoreRoster(std::vector<BossRosterPatch>& t)
                              /*orderOverride*/ 10, kSlotRagnaros));
 
     t.push_back(std::move(p));
+}
+
+// --- anchor route ----------------------------------------------------------
+void RegisterMoltenCoreRoute()
+{
+    // The last 130yd to the summoning place. The searched way turns at polygon
+    // corners, and here those lie 0.2yd over the lava: the tank was in it with
+    // every other step, and the raid's own rule walked it out again
+    // (tr-20261223-230937-2). The dry floor beside it is 10yd wide and more:
+    // these anchors run along its middle, each leg 16yd at most and 1yd or more
+    // over the lava (measured on the mesh and the liquid of the map's WMO). The
+    // way to the first one is searched round the lake (DcNavPenaltyRegistry).
+    static constexpr float LANE[][3] = {
+        { 809.0f, -794.0f, -225.4f }, { 798.0f, -805.0f, -226.1f }, { 794.0f, -816.0f, -226.1f },
+        { 794.0f, -827.0f, -227.3f }, { 800.0f, -838.0f, -228.6f }, { 811.0f, -849.0f, -228.3f },
+        { 822.0f, -849.0f, -228.4f }, { 833.0f, -849.0f, -229.2f }, { 844.0f, -849.0f, -228.8f },
+        { 855.0f, -839.0f, -228.3f }, { 855.0f, -828.0f, -228.6f },
+    };
+    std::vector<WaypointHint> hints;
+    for (auto const& at : LANE)
+    {
+        WaypointHint h;
+        h.x = at[0];
+        h.y = at[1];
+        h.z = at[2];
+        h.arriveRadius = 3.0f;
+        hints.push_back(h);
+    }
+    hints.front().flags = ToFlag(AnchorFlag::SEARCH_TO);
+    DungeonClearRouteRegistry::Register(kMapId, DUNGEON_DIFFICULTY_NORMAL, DcRoster::OBJ(1), std::move(hints));
 }
