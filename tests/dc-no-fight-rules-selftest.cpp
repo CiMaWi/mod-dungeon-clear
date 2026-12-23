@@ -146,6 +146,36 @@ int main()
         WaitStep(wait, 206000 + kWaitGapMs, true);
         Check(wait.sinceMs == 206000 + kWaitGapMs, "gone on in between: a new wait");
     }
+    // Who is asked in a raid of 40: the five nearest within reach of the question, however many stand there.
+    {
+        std::vector<float> yards;
+        for (int i = 0; i < 40; ++i)
+            yards.push_back(90.0f - 2.0f * i);  // the last is the nearest, 12 yd
+        int searches = 0;
+        std::size_t holder = yards.size();  // nobody has a route
+        auto const reaches = [&](std::size_t i)
+        {
+            ++searches;
+            return i == holder;
+        };
+        Check(AskNearest(yards, reaches) == Route::None && searches == 5, "40 members, no route: five asked");
+        Check(ToAsk(yards) == std::vector<std::size_t>({39, 38, 37, 36, 35}), "the nearest first");
+        Memory memory;
+        Check(Note(memory, G, Evading(), AskNearest(yards, reaches), 1000), "their answer makes it no fight");
+        searches = 0;
+        holder = 35;
+        Check(!Note(memory, G, Evading(), AskNearest(yards, reaches), 1000 + kProbeMs) && searches == 5,
+              "the fifth nearest has a route: a fight again");
+        searches = 0;
+        holder = 0;
+        Check(AskNearest(yards, reaches) == Route::None && searches == 5, "a route far down the raid is not searched");
+        std::vector<float> const outside(40, kAskYards + 1.0f);
+        searches = 0;
+        Check(AskNearest(outside, reaches) == Route::NotAsked && searches == 0, "none near: nobody asks");
+        Memory fresh;
+        Check(!Note(fresh, G, Evading(), AskNearest(outside, reaches), 1000) && !Find(fresh, G),
+              "none near: nothing is concluded");
+    }
     // The place to rest.
     {
         Check(RestSpot({60.0f, 50.0f, 40.0f, 30.0f, 20.0f}, 20.0f) == 2, "the newest point clear of it");

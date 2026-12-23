@@ -22,6 +22,8 @@
 // - Note: a creature that evades where it stands and that no member has a route to is no fight. The run remembers it.
 //   One that moves, that a member can reach, or that fights on without evading is an ordinary fight, whatever was
 //   remembered. A boss is never judged: the at-boss path takes it, from the route's end if need be.
+// - ToAsk, AskNearest: only the kAskMost members nearest to it and within kAskYards search for a route, so a creature
+//   nobody reaches costs a raid no more than a party. With none that near, nobody asks.
 // - The caller has every member leave a remembered creature alone, so nobody renews its combat, and drives on under its
 //   flag.
 // - WaitStep, RestSpot: a party that must rest while such a creature holds it goes back along its way until it is clear
@@ -34,6 +36,8 @@ namespace DcNoFightRules
     constexpr uint32_t kLeaveMs = 60000;        // a member leaves it alone this long after its last look: longer than a
                                                 // meal, in which it does not look
     constexpr float kClearYards = 35.0f;        // this far from it the party is out of its reach
+    constexpr float kAskYards = 100.0f;         // as far as a member looks at what holds it (DC_ENGAGEMENT_RADIUS)
+    constexpr std::size_t kAskMost = 5;         // a party's worth of route searches
     constexpr uint32_t kWaitBoundMs = 60000;    // the longest wait for rest while it holds the party
     constexpr uint32_t kWaitGapMs = 10000;      // free of it, or not waiting, for this long ends the wait
 
@@ -75,6 +79,34 @@ namespace DcNoFightRules
         Wait wait;
         uint32_t stepMs = 0;    // the last step back
     };
+
+    // The members to ask for a route: indices into their distances to the creature, the nearest first.
+    inline std::vector<std::size_t> ToAsk(std::vector<float> const& yards)
+    {
+        std::vector<std::size_t> within;
+        for (std::size_t i = 0; i < yards.size(); ++i)
+            if (yards[i] <= kAskYards)
+                within.push_back(i);
+        std::stable_sort(within.begin(), within.end(),
+                         [&yards](std::size_t a, std::size_t b) { return yards[a] < yards[b]; });
+        if (within.size() > kAskMost)
+            within.resize(kAskMost);
+        return within;
+    }
+
+    // The routes' answer, searching no further than the first member that has one.
+    template <typename Reaches>
+    Route AskNearest(std::vector<float> const& yards, Reaches&& reaches)
+    {
+        Route route = Route::NotAsked;
+        for (std::size_t const i : ToAsk(yards))
+        {
+            if (reaches(i))
+                return Route::Some;
+            route = Route::None;
+        }
+        return route;
+    }
 
     inline Mark const* Find(Memory const& memory, uint64_t guid)
     {
