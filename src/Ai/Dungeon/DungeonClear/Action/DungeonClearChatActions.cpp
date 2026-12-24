@@ -22,6 +22,7 @@
 #include "ObjectGuid.h"
 #include "Player.h"
 #include "InstanceScript.h"
+#include "StringConvert.h"
 #include "Timer.h"
 #include "Ai/Dungeon/DungeonClear/Action/DcActionShared.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
@@ -1112,20 +1113,18 @@ bool DcGoAction::Execute(Event event)
         return false;
     }
 
-    bool isNumeric = !param.empty() && std::all_of(param.begin(), param.end(), ::isdigit);
+    // An entry; a number beyond uint32 is none and falls through to the name match.
+    std::optional<uint32> const wantedEntry = Acore::StringTo<uint32>(param);
     std::string query = param;
     std::transform(query.begin(), query.end(), query.begin(), ::tolower);
 
     // Entry match first, then a case-insensitive name substring.
     auto const findIn = [&](std::vector<DungeonBossInfo> const& list) -> DungeonBossInfo const*
     {
-        if (isNumeric)
-        {
-            uint32 const entry = std::stoul(param);
+        if (wantedEntry)
             for (auto const& info : list)
-                if (info.entry == entry)
+                if (info.entry == *wantedEntry)
                     return &info;
-        }
         for (auto const& info : list)
         {
             std::string name = info.name;
@@ -1190,11 +1189,10 @@ bool DcGoAction::Execute(Event event)
         DcDiffKey const goDifficulty = DcDifficulty::Of(bot->GetMap());
         for (DungeonEvent const* ev : DungeonEventRegistry::Conditional(bot->GetMapId(), goDifficulty))
         {
-            bool keyMatch = isNumeric &&
-                std::stoul(param) == DungeonEventExecutor::ConditionalLatchKey(ev->id);
+            bool keyMatch = wantedEntry && *wantedEntry == DungeonEventExecutor::ConditionalLatchKey(ev->id);
             std::string evName = ev->name;
             std::transform(evName.begin(), evName.end(), evName.begin(), ::tolower);
-            bool nameMatch = !isNumeric && evName.find(query) != std::string::npos;
+            bool nameMatch = !wantedEntry && evName.find(query) != std::string::npos;
             if (!keyMatch && !nameMatch)
                 continue;
 
