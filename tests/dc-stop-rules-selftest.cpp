@@ -35,7 +35,13 @@ bool Same(DcStopRules::Progress const& a, DcStopRules::Progress const& b)
 {
     return a.passed == b.passed && a.skipped == b.skipped && a.seenBosses == b.seenBosses &&
            a.seenDueEvents == b.seenDueEvents && a.stickyBoss == b.stickyBoss && a.wipePoint == b.wipePoint &&
-           a.wipes == b.wipes && a.elapsedSeconds == b.elapsedSeconds;
+           a.wipes == b.wipes && a.elapsedSeconds == b.elapsedSeconds &&
+           std::equal(a.raidTries.begin(), a.raidTries.end(), b.raidTries.begin(), b.raidTries.end(),
+                      [](DcWipeRules::BossTries const& x, DcWipeRules::BossTries const& y)
+                      {
+                          return x.boss == y.boss && x.tries == y.tries && x.flat == y.flat &&
+                                 x.bestLeftPct == y.bestLeftPct && x.givenUp == y.givenUp;
+                      });
 }
 }  // namespace
 
@@ -55,6 +61,7 @@ int main()
     full.wipePoint = 2;
     full.wipes = 1;
     full.elapsedSeconds = 1834;
+    full.raidTries = {{12118, 4, 1, 35, true}, {11982, 2, 0, 80, false}, {0, 1, 0, 100, false}};
     Progress sorted = full;
     std::sort(sorted.passed.begin(), sorted.passed.end());
     std::string const text = DcStopRules::Export(full);
@@ -86,15 +93,29 @@ int main()
     Check(!DcStopRules::Parse(text, 0, refused), "version 0 (no driver at the save) is refused");
     Check(!DcStopRules::Parse(text, static_cast<uint8_t>(v + 1), refused), "a later version is refused");
     Check(!DcStopRules::Parse("", v, refused), "an empty text is refused");
-    Check(!DcStopRules::Parse("p:1|s:|b:|e:|k:0|w:0,0", v, refused), "a missing field is refused");
+    Check(!DcStopRules::Parse("p:1|s:|b:|e:|k:0|w:0,0|t:0", v, refused), "a missing field is refused");
     Check(!DcStopRules::Parse(emptyText + "|x:", v, refused), "an extra field is refused");
-    Check(!DcStopRules::Parse("s:|p:|b:|e:|k:0|w:0,0|t:0", v, refused), "fields out of order are refused");
-    Check(!DcStopRules::Parse("p:1,,2|s:|b:|e:|k:0|w:0,0|t:0", v, refused), "an empty number is refused");
-    Check(!DcStopRules::Parse("p:1,-2|s:|b:|e:|k:0|w:0,0|t:0", v, refused), "a sign is refused");
-    Check(!DcStopRules::Parse("p:4294967296|s:|b:|e:|k:0|w:0,0|t:0", v, refused), "an overflow is refused");
-    Check(!DcStopRules::Parse("p:|s:|b:|e:|k:|w:0,0|t:0", v, refused), "a missing scalar is refused");
-    Check(!DcStopRules::Parse("p:|s:|b:|e:|k:0|w:0|t:0", v, refused), "a wipe count without its place is refused");
-    Check(!DcStopRules::Parse("p:|s:|b:|e:|k:0,1|w:0,0|t:0", v, refused), "two sticky bosses are refused");
+    Check(!DcStopRules::Parse("s:|p:|b:|e:|k:0|w:0,0|t:0|r:", v, refused), "fields out of order are refused");
+    Check(!DcStopRules::Parse("p:1,,2|s:|b:|e:|k:0|w:0,0|t:0|r:", v, refused), "an empty number is refused");
+    Check(!DcStopRules::Parse("p:1,-2|s:|b:|e:|k:0|w:0,0|t:0|r:", v, refused), "a sign is refused");
+    Check(!DcStopRules::Parse("p:4294967296|s:|b:|e:|k:0|w:0,0|t:0|r:", v, refused), "an overflow is refused");
+    Check(!DcStopRules::Parse("p:|s:|b:|e:|k:|w:0,0|t:0|r:", v, refused), "a missing scalar is refused");
+    Check(!DcStopRules::Parse("p:|s:|b:|e:|k:0|w:0|t:0|r:", v, refused), "a wipe count without its place is refused");
+    Check(!DcStopRules::Parse("p:|s:|b:|e:|k:0,1|w:0,0|t:0|r:", v, refused), "two sticky bosses are refused");
+    Check(DcStopRules::Parse("p:|s:|b:|e:|k:0|w:0,0|t:0|r:5,1,0,90,0", v, refused) && refused.raidTries.size() == 1,
+          "a raid's tries parse");
+    Check(!DcStopRules::Parse("p:|s:|b:|e:|k:0|w:0,0|t:0|r:5,1,0,90", v, refused), "tries cut short are refused");
+    Check(!DcStopRules::Parse("p:|s:|b:|e:|k:0|w:0,0|t:0|r:5,1,0,90,2", v, refused), "no third answer to given up");
+
+    // The count goes on where it stood: the boss given up stays given up, the other one has its tries behind it.
+    std::vector<DcWipeRules::BossTries> tries = back.raidTries;
+    uint32_t number = 0;
+    Check(DcWipeRules::AnyGivenUp(tries) &&
+              DcWipeRules::OnRaidWipe(tries, 11982, 70, false, number) == DcWipeRules::RaidNext::TryAgain &&
+              number == 3 &&
+              DcWipeRules::OnRaidWipe(tries, 11982, 60, false, number) == DcWipeRules::RaidNext::NextBoss &&
+              number == 4,
+          "the bound on the tries holds across the stop");
 
     // The redo drop: the flagged step's passed mark and its skip go, every other mark stays.
     Progress redo;

@@ -135,6 +135,7 @@ namespace
         progress.stickyBoss = context->GetValue<uint32>(DcKey::StickyBoss)->Get();
         progress.wipePoint = run.wipeCount.point;
         progress.wipes = run.wipeCount.wipes;
+        progress.raidTries = run.raidTries;
         progress.elapsedSeconds = run.startMs ? getMSTimeDiff(run.startMs, getMSTime()) / IN_MILLISECONDS : 0;
         return DcStopRules::Export(progress);
     }
@@ -208,12 +209,14 @@ namespace
         DcRunState& run = DcRun::Of(ownerAI);
         run.wipeCount.point = progress.wipePoint;
         run.wipeCount.wipes = progress.wipes;
+        run.raidTries = progress.raidTries;
         run.startMs = DcStopRules::StartStamp(getMSTime(), progress.elapsedSeconds);
+        GroupPurposeMgr::Instance().NoteRunResumed(asker, progress.elapsedSeconds);
         LOG_INFO("playerbots.dungeonclear",
                  "[DC:{}] the run of asker {} goes on after the stop: {} passed, {} skipped, {} bosses seen, {} s run, "
-                 "{} wipes ({})",
+                 "{} wipes, {} bosses tried ({})",
                  owner->GetName(), asker, progress.passed.size(), progress.skipped.size(), progress.seenBosses.size(),
-                 progress.elapsedSeconds, progress.wipes, start.text);
+                 progress.elapsedSeconds, progress.wipes, progress.raidTries.size(), start.text);
         return true;
     }
 

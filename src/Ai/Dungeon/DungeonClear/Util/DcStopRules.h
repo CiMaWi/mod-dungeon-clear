@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+#include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
+
 // The game-free half of a run across a server stop (dungeons WD9d, plan section 3.8.3): the progress the driver hands
 // mod-playerbots' DungeonRunMgr at the save (its `exportProgress` hook, stored unread in the run's row) and reads back
 // at the resume, its format version, and the passed marks a resume drops for steps flagged to redo after a reload
@@ -20,10 +22,10 @@ namespace DcStopRules
 {
     // The progress format the export writes and the resume reads (DriverHooks.version, never 0). A row of another
     // version is refused, and the coordinator ends that run `version`.
-    constexpr uint8_t VERSION = 1;
+    constexpr uint8_t VERSION = 2;  // 2: a raid's tries (PvE development WPE43)
 
     // What a run carries across the stop: the four sets `dc on` clears, the sticky boss, the wipe count and its place,
-    // the run's elapsed seconds. Everything else is rebuilt at the resume.
+    // a raid's tries per boss, the run's elapsed seconds. Everything else is rebuilt at the resume.
     struct Progress
     {
         std::vector<uint32_t> passed;         // "dungeon clear cleared anchors": passed points and latched events
@@ -33,6 +35,7 @@ namespace DcStopRules
         uint32_t stickyBoss = 0;              // "dungeon clear sticky boss"
         uint32_t wipePoint = 0;               // DcWipeRules::Count
         uint32_t wipes = 0;
+        std::vector<DcWipeRules::BossTries> raidTries;  // DcRunState::raidTries
         uint32_t elapsedSeconds = 0;  // since the run's start: the end row's minutes go on counting
     };
 
@@ -117,7 +120,8 @@ namespace DcStopRules
     }  // namespace Detail
 
     // The progress as its row's text: "p:<passed>|s:<skipped>|b:<seen bosses>|e:<seen due events>|k:<sticky boss>|
-    // w:<wipe place>,<wipes>|t:<elapsed seconds>", each set sorted and without repeats. Never empty.
+    // w:<wipe place>,<wipes>|t:<elapsed seconds>|r:<boss>,<tries>,<flat>,<best left pct>,<given up 0|1>,...", each set
+    // sorted and without repeats, the tries in their order. Never empty.
     inline std::string Export(Progress const& progress)
     {
         std::string out;
@@ -134,6 +138,11 @@ namespace DcStopRules
         Detail::PutNumbers(out, 'w', {progress.wipePoint, progress.wipes});
         out += '|';
         Detail::PutNumbers(out, 't', {progress.elapsedSeconds});
+        std::vector<uint32_t> tries;
+        for (DcWipeRules::BossTries const& t : progress.raidTries)
+            tries.insert(tries.end(), {t.boss, t.tries, t.flat, t.bestLeftPct, t.givenUp ? 1u : 0u});
+        out += '|';
+        Detail::PutNumbers(out, 'r', tries);
         return out;
     }
 
@@ -154,17 +163,25 @@ namespace DcStopRules
                 break;
             start = bar + 1;
         }
-        if (fields.size() != 7)
+        if (fields.size() != 8)
             return false;
 
         Progress read;
         std::vector<uint32_t> wipe;
+        std::vector<uint32_t> tries;
         if (!Detail::ParseField(fields[0], 'p', read.passed) || !Detail::ParseField(fields[1], 's', read.skipped) ||
             !Detail::ParseField(fields[2], 'b', read.seenBosses) ||
             !Detail::ParseField(fields[3], 'e', read.seenDueEvents) ||
             !Detail::ParseScalar(fields[4], 'k', read.stickyBoss) || !Detail::ParseField(fields[5], 'w', wipe) ||
-            wipe.size() != 2 || !Detail::ParseScalar(fields[6], 't', read.elapsedSeconds))
+            wipe.size() != 2 || !Detail::ParseScalar(fields[6], 't', read.elapsedSeconds) ||
+            !Detail::ParseField(fields[7], 'r', tries) || tries.size() % 5 != 0)
             return false;
+        for (size_t i = 0; i < tries.size(); i += 5)
+        {
+            if (tries[i + 4] > 1)
+                return false;
+            read.raidTries.push_back({tries[i], tries[i + 1], tries[i + 2], tries[i + 3], tries[i + 4] == 1});
+        }
         read.wipePoint = wipe[0];
         read.wipes = wipe[1];
         out = std::move(read);
