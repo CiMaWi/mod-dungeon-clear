@@ -109,20 +109,21 @@ bool DcPartyState::IsPartyReady(Player* bot, float minHpPct, float minMpPct, flo
 
     // One member's readiness against the bars. Factored so the strict 5-man
     // walk and the raid quorum walk below judge a member identically.
-    auto const memberMeetsBars = [&](Player* member)
+    auto const memberInReach = [&](Player* member)
     {
-        if (member != bot)
-        {
-            float const spread = spreadAnchor ? member->GetDistance(*spreadAnchor)
-                                              : bot->GetDistance(member);
-            if (spread > maxSpread)
-                return false;
-            // Absolute tank<->member backstop (camp-anchored mode only): a stale
-            // camp sitting where the party stands passes the anchored spread
-            // forever while the tank glides away — cap the real gap too.
-            if (maxTankGap > 0.0f && bot->GetDistance(member) > maxTankGap)
-                return false;
-        }
+        if (member == bot)
+            return true;
+        float const spread = spreadAnchor ? member->GetDistance(*spreadAnchor)
+                                          : bot->GetDistance(member);
+        if (spread > maxSpread)
+            return false;
+        // Absolute tank<->member backstop (camp-anchored mode only): a stale
+        // camp sitting where the party stands passes the anchored spread
+        // forever while the tank glides away — cap the real gap too.
+        return maxTankGap <= 0.0f || bot->GetDistance(member) <= maxTankGap;
+    };
+    auto const memberRecovered = [&](Player* member)
+    {
         if (member->GetHealthPct() < minHpPct)
             return false;
         if (member->getPowerType() == POWER_MANA)
@@ -142,7 +143,7 @@ bool DcPartyState::IsPartyReady(Player* bot, float minHpPct, float minMpPct, flo
     // whole run on any one straggler forever. Ready when every TANK and HEALER
     // meets the bars (the roles a pull genuinely cannot start without) AND at
     // least RaidReadyQuorumPct of living same-map members meet them AND no
-    // failing member is still visibly walking in (isMoving — someone closing
+    // member out of reach is still visibly walking in (isMoving — someone closing
     // will pass in a moment; releasing under them wastes the wait). A wedged
     // straggler (failing, stationary) is quorum-tolerated and left to the
     // stranded-recovery ladder. Dungeons keep the strict every-member walk.
@@ -166,7 +167,8 @@ bool DcPartyState::IsPartyReady(Player* bot, float minHpPct, float minMpPct, flo
                        // living-but-low member and the floors hold the tank
                        // while they eat/drink back up.
 
-        bool const ok = memberMeetsBars(member);
+        bool const inReach = memberInReach(member);
+        bool const ok = inReach && memberRecovered(member);
         if (!raid)
         {
             if (!ok)
@@ -180,9 +182,8 @@ bool DcPartyState::IsPartyReady(Player* bot, float minHpPct, float minMpPct, flo
             ++meeting;
             continue;
         }
-        if (member == bot || PlayerbotAI::IsTank(member) || PlayerbotAI::IsHeal(member))
-            return false;
-        if (member->isMoving())
+        bool const tankOrHealer = member == bot || PlayerbotAI::IsTank(member) || PlayerbotAI::IsHeal(member);
+        if (DungeonClearMath::RaidWaitsForMember(tankOrHealer, inReach, member->isMoving()))
             return false;
     }
 

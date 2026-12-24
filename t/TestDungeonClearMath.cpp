@@ -3636,6 +3636,20 @@ TEST(DungeonClearSpreadGateTest, ACampTheTankLeftBehindIsStale)
     EXPECT_FALSE(DungeonClearMath::CampAnchorIsStale(500.0f, 0.0f));
 }
 
+// tr-20261224-181327-1: a damage dealer at 52 % mana walked beside the raid, so the tank
+// stopped at every step it took and went on when the dealer stood.
+TEST(DungeonClearSpreadGateTest, ARaidDoesNotStopForADealerWalkingWithIt)
+{
+    EXPECT_FALSE(DungeonClearMath::RaidWaitsForMember(false, true, true));
+    EXPECT_FALSE(DungeonClearMath::RaidWaitsForMember(false, true, false));
+    // Out of reach: waited for while it walks in, left to the quorum when it stands.
+    EXPECT_TRUE(DungeonClearMath::RaidWaitsForMember(false, false, true));
+    EXPECT_FALSE(DungeonClearMath::RaidWaitsForMember(false, false, false));
+    // No pull starts without a tank or a healer.
+    EXPECT_TRUE(DungeonClearMath::RaidWaitsForMember(true, true, false));
+    EXPECT_TRUE(DungeonClearMath::RaidWaitsForMember(true, false, false));
+}
+
 // tr-20261018-230400-9: the fight carried the tank 22yd from a sleeping Emperor
 // (sphere 28.3) and woke the room.
 TEST(DungeonClearRoomTrashTest, NoChaseIntoASleepingBossSphere)

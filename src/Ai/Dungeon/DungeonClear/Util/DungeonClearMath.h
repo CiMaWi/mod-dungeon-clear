@@ -1621,6 +1621,15 @@ namespace DungeonClearMath
         return maxTankGap > 0.0f && tankToCamp > maxTankGap;
     }
 
+    // A raid member that fails the readiness bars, and whether the raid waits for it
+    // whatever the quorum says: a tank or a healer always, anyone else only while it
+    // walks in from out of reach. A damage dealer in reach but short of mana moves
+    // because the raid does; waiting for it stopped the raid at its every step.
+    inline bool RaidWaitsForMember(bool tankOrHealer, bool inReach, bool moving)
+    {
+        return tankOrHealer || (!inReach && moving);
+    }
+
     // A stock chase toward `target` while a room-aggro boss still sleeps and its
     // room is being pre-cleared: true when the chase ends inside the boss's wake
     // sphere (ChaseEndToBoss), i.e. inside the boss's aggro. Mobs in there "come
