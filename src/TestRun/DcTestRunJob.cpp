@@ -1217,6 +1217,8 @@ void DcTestRunJob::UnbindFromMap() const
     {
         if (!slot.guid)
             continue;
+        // A bot that never got in world has no bind table yet, and the core reads the table without asking.
+        sInstanceSaveMgr->PlayerCreateBoundInstancesMaps(slot.guid);
         sInstanceSaveMgr->PlayerUnbindInstance(slot.guid, _mapId, DUNGEON_DIFFICULTY_NORMAL,
                                                /*deleteFromDB*/ true);
         sInstanceSaveMgr->PlayerUnbindInstance(slot.guid, _mapId, DUNGEON_DIFFICULTY_HEROIC,
