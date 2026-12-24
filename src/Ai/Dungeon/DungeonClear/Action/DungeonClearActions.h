@@ -455,12 +455,21 @@ public:
 
 // Run on non-tank party bots while their tank is in DC mode. Redirects follow
 // from the player master to the tank so the party stays with whoever is
-// leading the clear.
+// leading the clear. Every bot of a dungeon purpose's party, the tank too, runs
+// it behind the person that goes first (DcLeaderSignal::WayLeader).
 class DungeonClearFollowTankAction : public DcMovementAction
 {
 public:
     DungeonClearFollowTankAction(PlayerbotAI* botAI) : DcMovementAction(botAI, "dungeon clear follow tank") {}
     bool Execute(Event event) override;
+
+private:
+    // Loot in progress: the tick is the loot actions'
+    bool YieldsToLoot();
+    // Behind the tank of a running run: its transits, its camp-to-camp lag, its breadcrumbs
+    bool FollowRun(Player* tank);
+    // The close follow beside whoever goes first, each bot at its own angle
+    bool FollowFan(Player* leader);
 };
 
 // ALL bots, non-combat — paired with DungeonClearRezPartyTrigger (which fires

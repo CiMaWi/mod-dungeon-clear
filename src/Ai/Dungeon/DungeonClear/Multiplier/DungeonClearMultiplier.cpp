@@ -12,6 +12,8 @@
 #include "SpellMgr.h"
 #include "FollowActions.h"
 #include "GenericSpellActions.h"
+#include "Group.h"
+#include "GroupPurposeMgr.h"
 #include "InstanceScript.h"
 #include "Player.h"
 #include "Playerbots.h"
@@ -30,6 +32,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcOwnFight.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcOwnFightRules.h"
+#include "Ai/Dungeon/DungeonClear/Action/DcWipeActions.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
 #include "NewRpgAction.h"
 #include "Timer.h"
@@ -402,9 +405,10 @@ float DungeonClearMultiplier::GetValue(Action* action)
     // it can't drink/eat, and the leader's between-pulls rest gate then stalls
     // the whole run on its mana. DC's own positioning decides where everyone
     // stands; drop the shuffle for every member of an active run (same
-    // cross-bot gate as the rest cap above).
+    // cross-bot gate as the rest cap above), and behind a person that goes
+    // first, whom the same follow pins it to.
     if (name == "move out of collision" &&
-        AI_VALUE(Player*, DcKey::PartyTank))
+        (AI_VALUE(Player*, DcKey::PartyTank) || DcLeaderSignal::WayLeader(bot).leader))
         return 0.0f;
 
     // Blink / Disengage leap a fixed distance straight away from the bot's target
@@ -714,7 +718,8 @@ bool DcOwnFight::Refuses(PlayerbotAI* botAI)
     DcOwnFightRules::Facts facts;
     facts.inInstance = true;
     facts.walkingOut = run.exit && run.exit->instanceId == map->GetInstanceId();
-    facts.ownerAway = DcWipeRules::AwayOwnerLive(run.away, map->GetInstanceId(), getMSTime());
+    facts.ownerAway = run.away.sinceMs && DcWipeRules::AwayOwnerLive(run.away, map->GetInstanceId(), getMSTime(),
+                                                                     DcWipe::RecoveryMs(bot));
     if (!facts.walkingOut && !facts.ownerAway)
     {
         // The owner keeps `enabled` while the run is paused (a wipe's hold, a door); FindRunOwner finds it dead or
@@ -722,6 +727,8 @@ bool DcOwnFight::Refuses(PlayerbotAI* botAI)
         Player* const owner = run.enabled ? bot : DcLeaderSignal::FindRunOwner(bot);
         facts.runLive = owner && owner->GetMap() == map;
     }
+    if (Group const* const group = facts.walkingOut || facts.ownerAway || facts.runLive ? nullptr : bot->GetGroup())
+        facts.personsParty = GroupPurposeMgr::Instance().RunFactsOf(group->GetGUID().GetCounter()).withPerson;
     return DcOwnFightRules::Refuses(facts);
 }
 

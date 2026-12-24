@@ -5,6 +5,7 @@
 
 #include "DcPartyState.h"
 
+#include "GroupPurposeMgr.h"
 #include "DcTickMemo.h"
 #include "DungeonClearMath.h"
 #include "DungeonClearTuning.h"
@@ -107,6 +108,11 @@ bool DcPartyState::IsPartyReady(Player* bot, float minHpPct, float minMpPct, flo
     if (!group)
         return true;  // Solo tank — always "ready."
 
+    // A dungeon purpose's person (groups-3 GC16) is not judged by a bot's bars: its wait is the party's one reading
+    DungeonCompanyRules::Facts const run = GroupPurposeMgr::Instance().RunFactsOf(group->GetGUID().GetCounter());
+    if (DungeonCompanyRules::HoldsPull(run, minHpPct > 0.0f || minMpPct > 0.0f))
+        return false;
+
     // One member's readiness against the bars. Factored so the strict 5-man
     // walk and the raid quorum walk below judge a member identically.
     auto const memberMeetsBars = [&](Player* member)
@@ -157,6 +163,8 @@ bool DcPartyState::IsPartyReady(Player* bot, float minHpPct, float minMpPct, flo
         if (!member)
             continue;
         if (member->GetMapId() != bot->GetMapId())
+            continue;
+        if (run.withPerson && member->GetGUID().GetCounter() == run.user)
             continue;
         if (member->isDead())
             continue;  // Dead members hold the run via DcRezRecovery::IsPending
@@ -418,7 +426,11 @@ bool DcPartyState::IsBetweenPullsReady(Player* bot, AiObjectContext* context, bo
             return false;
         SpreadGate const gate = GetSpreadGate(bot, context);
         // Thresholds 0 = spread-only readiness; recovery is the latch's job.
+        // The pull asks the person's health too, which the spread-only call below does not
+        Group const* const party = bot->GetGroup();
         return !latched &&
+               !(party && DungeonCompanyRules::HoldsPull(
+                              GroupPurposeMgr::Instance().RunFactsOf(party->GetGUID().GetCounter()), true)) &&
                IsPartyReady(bot, 0.0f, 0.0f, gate.maxSpread, gate.anchor, gate.maxTankGap);
     }
     if (requireNoLoot && context->GetValue<bool>(DcKey::Stock::HasAvailableLoot)->Get())
@@ -592,12 +604,21 @@ std::string DcPartyState::DescribePartyNotReady(Player* bot,
     std::vector<std::string> parts;
     size_t extra = 0;
 
+    // The person's wait is named first (groups-3 GC16)
+    DungeonCompanyRules::Facts const run = GroupPurposeMgr::Instance().RunFactsOf(group->GetGUID().GetCounter());
+    if (DungeonCompanyRules::HoldsPull(run, minHpPct > 0.0f || minMpPct > 0.0f))
+        if (Player* const person =
+                ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(run.user)))
+            parts.push_back("Waiting for " + person->GetName() + " (" +
+                            (run.helps ? "in a fight" : DungeonCompanyRules::WaitWord(run.waits)) + ")");
+
     for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
     {
         Player* member = ref->GetSource();
         if (!member)
             continue;
-        if (member->GetMapId() != bot->GetMapId())
+        if (member->GetMapId() != bot->GetMapId() ||
+            (run.withPerson && member->GetGUID().GetCounter() == run.user))
             continue;
         if (member->isDead())
             continue;  // Dead members are the rez recovery's to report, not a

@@ -85,13 +85,20 @@ void Units()
     Check(DoorsOf(Lines{}).empty(), "no zone line on the map");
 
     // The run's end: the way out first for an all-bot party with a door, the end at the door.
-    Check(OnAllCleared(Stage::NotStarted, true, 22) == AtAllCleared::StartWayOut, "the way out begins");
-    Check(OnAllCleared(Stage::NotStarted, true, 0) == AtAllCleared::End, "no door: the run ends where it stands");
-    Check(OnAllCleared(Stage::NotStarted, false, 22) == AtAllCleared::End, "a player in the party decides");
-    Check(OnAllCleared(Stage::Walking, true, 0) == AtAllCleared::Wait, "on the way: the run does not end");
-    Check(OnAllCleared(Stage::Ended, true, 22) == AtAllCleared::End, "at the door (or overdue): the run ends");
-    Check(AsksDoor(Stage::NotStarted, true), "the door is asked for once, at the start");
-    Check(!AsksDoor(Stage::Walking, true) && !AsksDoor(Stage::Ended, true) && !AsksDoor(Stage::NotStarted, false),
+    Check(OnAllCleared(Stage::NotStarted, Decides::Bots, 22) == AtAllCleared::StartWayOut, "the way out begins");
+    Check(OnAllCleared(Stage::NotStarted, Decides::Bots, 0) == AtAllCleared::End,
+          "no door: the run ends where it stands");
+    Check(OnAllCleared(Stage::NotStarted, Decides::Person, 22) == AtAllCleared::StayWithPerson &&
+              OnAllCleared(Stage::NotStarted, Decides::Person, 0) == AtAllCleared::StayWithPerson,
+          "with a player the run ends and the party stays, door or none");
+    Check(OnAllCleared(Stage::Walking, Decides::Person, 0) == AtAllCleared::Wait &&
+              OnAllCleared(Stage::Ended, Decides::Person, 22) == AtAllCleared::End,
+          "a player that joins on the way out changes nothing");
+    Check(OnAllCleared(Stage::Walking, Decides::Bots, 0) == AtAllCleared::Wait, "on the way: the run does not end");
+    Check(OnAllCleared(Stage::Ended, Decides::Bots, 22) == AtAllCleared::End, "at the door (or overdue): the run ends");
+    Check(AsksDoor(Stage::NotStarted, Decides::Bots), "the door is asked for once, at the start");
+    Check(!AsksDoor(Stage::Walking, Decides::Bots) && !AsksDoor(Stage::Ended, Decides::Bots) &&
+              !AsksDoor(Stage::NotStarted, Decides::Person),
           "no path build on the way, at the end or for a party with a player");
 
     // The run's target while walking: the anchor until it is reached or the leg is overdue.
@@ -155,6 +162,7 @@ void Orderings()
     for (int seed = 0; seed < 4000; ++seed)
     {
         bool const allBots = (seed % 7) != 0;
+        Decides const decides = allBots ? Decides::Bots : Decides::Person;
         bool const doorExists = (seed % 11) != 0;
         bool const overdue = (seed % 13) == 0;
         std::array<Member, 5> party{};
@@ -175,9 +183,9 @@ void Orderings()
                     if (ends)
                         break;
                     uint32_t door = 0;
-                    if (AsksDoor(leg.stage, allBots))
+                    if (AsksDoor(leg.stage, decides))
                         door = ChooseDoor({{11, false, 150.0f}, {doorExists ? 22u : 33u, doorExists, 1900.0f}});
-                    switch (OnAllCleared(leg.stage, allBots, door))
+                    switch (OnAllCleared(leg.stage, decides, door))
                     {
                         case AtAllCleared::StartWayOut:
                             ++decisions;
@@ -188,6 +196,7 @@ void Orderings()
                             break;
                         case AtAllCleared::Wait:
                             break;
+                        case AtAllCleared::StayWithPerson:
                         case AtAllCleared::End:
                         {
                             if (leg.stage == Stage::Walking)
@@ -367,14 +376,16 @@ void WipeOrderings()
             bool const rosterNone = (cleared && stage != Stage::Walking) || RosterDone(stage, legEnd);
             if (!rosterNone || hold)
                 return;
-            uint32_t const door = AsksDoor(stage, allBots) ? doorFound : 0u;
-            switch (OnAllCleared(stage, allBots, door))
+            Decides const decides = allBots ? Decides::Bots : Decides::Person;
+            uint32_t const door = AsksDoor(stage, decides) ? doorFound : 0u;
+            switch (OnAllCleared(stage, decides, door))
             {
                 case AtAllCleared::StartWayOut:
                     stage = Stage::Walking;
                     legEnd = LegEnd::Done;
                     ++legs;
                     break;
+                case AtAllCleared::StayWithPerson:
                 case AtAllCleared::End:
                     endRun(legEnd == LegEnd::WipedOut);
                     break;

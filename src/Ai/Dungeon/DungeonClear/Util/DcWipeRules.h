@@ -17,9 +17,55 @@
 // checkpoints exist, so the trash before the next boss is one place.
 namespace DcWipeRules
 {
+    // === Whose party it is (groups-3 GC17) ===
+    enum class Party : uint8_t
+    {
+        Bots,    // bots alone: they run back, try again and leave by their own rules
+        Person,  // a dungeon purpose with a person: the bots run back too, and nothing starts again or ends unasked
+        Other,   // a player's group without such a purpose: the stock release and the old ends
+    };
+
+    // personsDungeon: the group's purpose is a dungeon with a person (DungeonCompanyRules::Facts::withPerson). Asked
+    // first, so a person that has logged out does not make its party one of bots
+    inline Party PartyOf(bool allBots, bool personsDungeon)
+    {
+        if (personsDungeon)
+            return Party::Person;
+        return allBots ? Party::Bots : Party::Other;
+    }
+
+    // Whether the dead bots of a 5-man party run back in, instead of the spirit healer
+    inline bool BotsRunBack(Party party) { return party != Party::Other; }
+
+    // Whether a run is there for a body to come back to. A person's party has its dungeon without one too: before the
+    // start, and behind a person that goes first
+    inline bool RunLive(Party party, bool ownerHere, bool awayLive)
+    {
+        return party == Party::Person || ownerHere || awayLive;
+    }
+
+    // Whether the regroup's hold waits for a member: beside a person only for the bots that go in. The person itself
+    // is waited for by its purpose (DungeonCompanyRules::WaitsFor), and one that stays outside never comes
+    inline bool HoldCounts(Party party, bool isBot, bool goes) { return party != Party::Person || (isBot && goes); }
+
+    // Whether the party lived on while its owner was on its own way back. A person carries no marker and may come back
+    // first, so its party is read by its purpose's count of wipes, at the owner's death and now. vouched: AliveInside
+    // of those that can vouch
+    inline bool LivedOn(Party party, bool vouched, uint32_t wipesAtDeath, uint32_t wipesNow)
+    {
+        return party == Party::Person ? wipesAtDeath == wipesNow : vouched;
+    }
+
+    // Whether a member inside stops waiting for the run's owner and leaves. A person's party never does by itself
+    inline bool AwayWaitEnds(Party party, bool awayLive) { return party != Party::Person && !awayLive; }
+
+    // Whether an owner back from its own way goes on resting: beside a person the hold of a wipe ends on the person's
+    // answer alone, also when its owner died once more while it waited
+    inline bool KeepsHold(Party party, bool holdActive) { return party == Party::Person && holdActive; }
+
     // How long a wiped party has to be back inside, alive, counted from the wipe: the ghost's walk from the
     // graveyard to the entrance plus the wait for the slowest member. Past it the ghost takes the spirit healer and
-    // the run ends. A safety bound, never a pace.
+    // the run ends. A safety bound, never a pace. DungeonClear.WipeRecoverSeconds sets it (DcWipe::RecoveryMs).
     inline constexpr uint32_t kRecoveryMs = 10u * 60u * 1000u;
 
     // A refused zone-line report is repeated this often (the walk-out's own resend).
@@ -140,6 +186,7 @@ namespace DcWipeRules
                       // its bound)
         EndWipedOut,  // the owner after a wipe, or its own way back with nobody inside: wiped out (WD3b, WF.13)
         EndFailed,    // the owner's own way back with members inside: the run fails and they leave (WD.23's walk out)
+        Hold,         // the owner beside a person: the spirit healer; the run holds (DcWipeHold) until it is back
     };
 
     // `memberInside`: another member online is on the run's map, alive or not.
@@ -148,6 +195,11 @@ namespace DcWipeRules
         if (!owner)
             return GiveUp::Healer;
         return alone && memberInside ? GiveUp::EndFailed : GiveUp::EndWipedOut;
+    }
+
+    inline GiveUp OnGiveUp(Party party, bool owner, bool alone, bool memberInside)
+    {
+        return party == Party::Person && owner ? GiveUp::Hold : OnGiveUp(owner, alone, memberInside);
     }
 
     // The `wipe all` row an ending own way back still owes; after a wipe the row is already written.
@@ -302,6 +354,7 @@ struct DcWipeRecovery
     uint32_t map = 0;          // the run's map: the ghost walks to the zone line that leads there
     uint32_t instanceId = 0;   // the run's instance
     uint32_t point = 0;        // the owner's own way back: the run's place at its death, for a late `wipe all` row
+    uint32_t wipes = 0;        // the same beside a person: its purpose's count of wipes at that death (LivedOn)
     uint32_t sinceMs = 0;      // getMSTime() of the wipe (never 0)
     uint32_t triggerId = 0;    // the entrance zone line the ghost walks to (0: not chosen yet)
     uint32_t triggerSentMs = 0;

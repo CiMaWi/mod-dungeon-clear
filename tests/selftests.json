@@ -195,6 +195,20 @@
                 "src"
             ],
             "success": "dc-no-fight-rules: \\d+ passed, 0 failed"
+        },
+        {
+            "file": "dc-party-run-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-party-run-rules: \\d+ passed, 0 failed"
+        },
+        {
+            "file": "dc-leader-election-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-leader-election: \\d+ passed, 0 failed"
         }
     ]
 }

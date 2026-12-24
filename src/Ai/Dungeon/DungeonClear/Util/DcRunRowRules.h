@@ -44,6 +44,7 @@ namespace DcRunRowRules
     inline constexpr char kCauseStuckEvent[] = "stuck_event";
     inline constexpr char kCauseEventFailed[] = "event_failed";
     inline constexpr char kCauseNoWayBack[] = "no_way_back";
+    inline constexpr char kCausePerson[] = "person";  // the party's person ended it, or was gone for too long
     inline constexpr char kCauseUnnamed[] = "unnamed";
 
     // The end row's word, nullptr for End::None (no row).

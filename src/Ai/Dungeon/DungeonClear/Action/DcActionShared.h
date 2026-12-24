@@ -17,6 +17,7 @@
 #include <list>
 #include <optional>
 #include <string>
+#include <unordered_set>
 
 #include "Define.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
@@ -136,10 +137,13 @@ namespace DcActionShared
     inline constexpr char kReasonAllCleared[] = "All bosses cleared!";
 
     // The source of the event a start from outside the party hands `dc on` (StartPartyRun: the console's `.dc start
-    // <bot>`, dungeons WD1b, and the automatic start of a dungeon purpose's party, WD6b): it has no owner, and
+    // <bot>`, dungeons WD1b): it has no owner, and
     // IsAuthorized accepts it only for a party whose members are all bots (IsAllBotParty), so a party with a real
     // player is never started from outside.
     inline constexpr char kConsoleStartSource[] = "dc console";
+    // The start of a dungeon purpose's party by the purpose itself (the driver's once-a-second pass, groups-3 GC14):
+    // it and the resume below are accepted for the party of a purpose with a person too (AcceptsParty).
+    inline constexpr char kPurposeStartSource[] = "dc purpose";
     // The same start for a run that goes on across a server stop (dungeons WD9d, DcRunStop's `resume`): accepted alike,
     // it writes no second `start` row (the coordinator writes `resumed`), and the resume then sets the carried
     // progress and the run's start stamp.
@@ -148,6 +152,13 @@ namespace DcActionShared
     // True when `bot` is in a group and every member of it is an online bot that is not a player's self-bot. An
     // offline member counts as a player: nothing proves it is a bot.
     bool IsAllBotParty(Player* bot);
+
+    // Whether `bot`'s party is the party of a dungeon purpose with a person (any thread, from the published view).
+    bool IsPersonsDungeon(Player* bot);
+
+    // Whether a start without an owner from `source` may take `bot`'s party (DcPartyRunRules::Accepts): any thread,
+    // from the published view of the purposes
+    bool AcceptsParty(Player* bot, std::string const& source);
 
     // What StartPartyRun did: `started` when the run goes (started now or already running); `text` the console's
     // reply after the bot's name: `ok, leader=X map=M instance=I together=N/M`, `ok, already running, ...` or
@@ -158,10 +169,10 @@ namespace DcActionShared
         std::string text;
     };
 
-    // World thread: starts the run of `bot`'s all-bot party as a member's `dc on` would, from outside the instance or
-    // inside; the `dc on` (kConsoleStartSource, wing token `wing`, empty for the module's pick) goes to the party's
-    // leading tank, which must stand in a dungeon. A running run is left alone: a second `dc on` would reset it.
-    // `source`: kConsoleStartSource, or kResumeStartSource for a resume across a server stop.
+    // World thread: starts the run of `bot`'s party (AcceptsParty) as a member's `dc on` would, from outside the
+    // instance or inside; the `dc on` (kConsoleStartSource, wing token `wing`, empty for the module's pick) goes to the
+    // party's leading tank, which must stand in a dungeon. A running run is left alone: a second `dc on` would reset
+    // it. `source`: kConsoleStartSource, kPurposeStartSource, or kResumeStartSource for a resume across a server stop.
     PartyStart StartPartyRun(Player* bot, std::string const& wing, char const* source = kConsoleStartSource);
 
     // The DungeonRun `boss` row of the run in `map` (dungeons WD1b), after the instance credited an encounter that
@@ -185,11 +196,14 @@ namespace DcActionShared
     uint32 RunPoint(PlayerbotAI* ownerAI, Map* map);
 
     // The way out begins (dungeons WD3a): every living member bot of the party in the driver's instance gets its exit
-    // state, decided and walked on its own tick. Only a party of bots; members on the driver's map only (same map
-    // thread). Called after DisableDungeonClear, whose Reset would clear it. Defined with the leave action.
+    // state, decided and walked on its own tick. A party with a player only once its purpose's facts say `ends`
+    // (groups-3 GC18); members on the driver's map only (same map thread). Called after DisableDungeonClear, whose
+    // Reset would clear it. Defined with the leave action.
     // door: the exit trigger the leader chose for the party (the way out's door, dungeons WD25-i); 0: the driver
     // chooses it here, once, and every member takes it (chooseDoor false: the run's end asked already, none found).
-    void BeginLeaving(Player* driver, uint32 door = 0, bool chooseDoor = true);
+    // handed: the members (guids) that have their way already; they keep it, and the others are added.
+    void BeginLeaving(Player* driver, uint32 door = 0, bool chooseDoor = true,
+                      std::unordered_set<uint32>* handed = nullptr);
 
     // The party's way out as the run's last leg (dungeons WD25-i, WD.39; DcWalkOutRules). ChoosePartyDoor: the
     // leader's one choice of the door (routes to the nearest doors, from the driver, else from each living member);

@@ -10,7 +10,9 @@
 #include "DungeonClearTuning.h"
 #include "DcLeaderElection.h"
 #include "DcZoneLine.h"
+#include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
 #include <algorithm>
 #include <cmath>
@@ -33,6 +35,7 @@
 #include "GridNotifiers.h"
 #include "GridNotifiersImpl.h"
 #include "Group.h"
+#include "GroupPurposeMgr.h"
 #include "ItemTemplate.h"
 #include "LootMgr.h"
 #include "Log.h"
@@ -406,6 +409,49 @@ Player* DcLeaderSignal::FindLeaderTank(Player* reference)
     }
     return leader;
 }
+
+DcLeaderSignal::WayAhead DcLeaderSignal::WayLeader(Player* bot)
+{
+    PlayerbotAI* const botAI = bot ? GET_PLAYERBOT_AI(bot) : nullptr;
+    if (!botAI)
+        return {};
+
+    Player* const tank = botAI->GetAiObjectContext()->GetValue<Player*>(DcKey::PartyTank)->Get();
+    Player* person = nullptr;
+    DcLeaderElection::WayFacts facts;
+    facts.stays = botAI->HasStrategy("stay", BOT_STATE_NON_COMBAT);
+    facts.tankGoes = tank != nullptr;
+    if (Group* const group = facts.stays ? nullptr : bot->GetGroup())
+    {
+        DungeonCompanyRules::Facts const run =
+            GroupPurposeMgr::Instance().RunFactsOf(group->GetGUID().GetCounter());
+        facts.withPerson = run.withPerson;
+        facts.held = run.held;
+        facts.ends = run.ends;
+        facts.helps = run.helps;
+        // The bot's own map and group, as ValidateCachedLeader: never a player another map thread moves
+        uint32 const followed = run.helps ? run.user : tank ? 0 : run.first;
+        if (run.withPerson && followed)
+            person = ObjectAccessor::GetPlayer(*bot, ObjectGuid::Create<HighGuid::Player>(followed));
+        if (person)
+        {
+            facts.personFirst = person != bot && (!GET_PLAYERBOT_AI(person) || DcPlayerbotCompat::IsSelfBot(person));
+            facts.personHere =
+                person->IsAlive() && person->GetMap() == bot->GetMap() && person->GetGroup() == group;
+        }
+    }
+    switch (DcLeaderElection::WayOf(facts))
+    {
+        case DcLeaderElection::Way::Tank:
+            return {tank, false};
+        case DcLeaderElection::Way::Person:
+            return {person, true};
+        case DcLeaderElection::Way::Nobody:
+            break;
+    }
+    return {};
+}
+
 bool DcLeaderSignal::IsDungeonClearLeader(Player* bot)
 {
     return bot && FindLeaderTank(bot) == bot;

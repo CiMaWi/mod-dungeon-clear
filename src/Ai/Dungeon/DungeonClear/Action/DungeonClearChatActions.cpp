@@ -30,6 +30,7 @@
 #include "Ai/Dungeon/DungeonClear/Data/RoomAggroRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonWingRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyRunRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunStop.h"
@@ -54,8 +55,15 @@ namespace
     // harness's "see the server log for the bot's error chat" pointed at a line
     // nothing ever wrote. Log the ones that could reach nobody; a refusal a
     // real player can read still goes to chat only, so normal play stays quiet.
-    void DcRefuse(PlayerbotAI* botAI, Player* bot, std::string const& why)
+    //
+    // byPurpose: nobody asked for this start, it is tried every second, and the bot's master may be the party's
+    // person. The reason goes to the start's caller alone, which logs it and tells the person once (StartPartyRun).
+    void DcRefuse(PlayerbotAI* botAI, Player* bot, std::string const& why, bool byPurpose = false)
     {
+        DcRun::Of(botAI).refusal = why;
+        if (byPurpose)
+            return;
+
         botAI->TellError(why);
 
         Player* master = botAI->GetMaster();
@@ -67,12 +75,15 @@ namespace
     bool IsAuthorized(Player* bot, Event const& event)
     {
         Player* owner = const_cast<Event&>(event).getOwner();
-        // A start from outside the party (the console's `.dc start`, a dungeon purpose's automatic start, WD6b): no
-        // owner, accepted only for a party of bots alone.
+        // A start from outside the party (the console's `.dc start`, a dungeon purpose's own start or resume, WD6b
+        // and WD9d) has no owner.
         if (!owner)
-            return (const_cast<Event&>(event).GetSource() == DcActionShared::kConsoleStartSource ||
-                    const_cast<Event&>(event).GetSource() == DcActionShared::kResumeStartSource) &&
-                   DcActionShared::IsAllBotParty(bot);
+        {
+            std::string const source = const_cast<Event&>(event).GetSource();
+            return (source == DcActionShared::kConsoleStartSource || source == DcActionShared::kPurposeStartSource ||
+                    source == DcActionShared::kResumeStartSource) &&
+                   DcActionShared::AcceptsParty(bot, source);
+        }
         // Reject true bots, but allow self-bot players (a real player whose
         // own PlayerbotAI has master == bot). Without this exception the
         // moment a player enables bot self mode they would be silently
@@ -255,7 +266,7 @@ namespace
     // run will clear, nullptr off such maps. False (after refusing) only for a
     // name that is not a wing of this map.
     bool PickRunWing(PlayerbotAI* botAI, Player* bot, std::string const& param,
-                     DungeonWing const*& out)
+                     DungeonWing const*& out, bool byPurpose = false)
     {
         out = nullptr;
         DungeonWingLayout const* layout = ExplicitWingLayout(bot);
@@ -266,8 +277,9 @@ namespace
             DungeonWing const* wing = DungeonWingRegistry::FindWing(*layout, param);
             if (!wing)
             {
-                DcRefuse(botAI, bot, "'" + param + "' is not a wing of this dungeon — use one of: " +
-                                         WingTokens(*layout) + ".");
+                DcRefuse(botAI, bot,
+                         "'" + param + "' is not a wing of this dungeon — use one of: " + WingTokens(*layout) + ".",
+                         byPurpose);
                 return false;
             }
             DcRunWing::Set(bot, *wing, DcRunWing::Source::Explicit);
@@ -284,9 +296,11 @@ namespace
 
 bool DcOnAction::Execute(Event event)
 {
+    bool const byPurpose = event.GetSource() == DcActionShared::kPurposeStartSource ||
+                           event.GetSource() == DcActionShared::kResumeStartSource;
     if (!IsAuthorized(bot, event))
     {
-        DcRefuse(botAI, bot, "Not authorized to enable dungeon clear");
+        DcRefuse(botAI, bot, "Not authorized to enable dungeon clear", byPurpose);
         return false;
     }
     // Party chat fans `dc on` out to every bot the master owns, so non-leader
@@ -310,20 +324,20 @@ bool DcOnAction::Execute(Event event)
     }
     if (!bot->GetMap() || !bot->GetMap()->IsDungeon())
     {
-        DcRefuse(botAI, bot, "Not in a dungeon.");
+        DcRefuse(botAI, bot, "Not in a dungeon.", byPurpose);
         return false;
     }
 
     // Wing choice first: on Blackrock Spire it decides which boss list the
     // emptiness check below (and the whole run) sees.
     DungeonWing const* runWing = nullptr;
-    if (!PickRunWing(botAI, bot, event.getParam(), runWing))
+    if (!PickRunWing(botAI, bot, event.getParam(), runWing, byPurpose))
         return false;
 
     auto const& bosses = AI_VALUE(std::vector<DungeonBossInfo>, DcKey::DungeonBosses);
     if (bosses.empty())
     {
-        DcRefuse(botAI, bot, "No bosses found for this map.");
+        DcRefuse(botAI, bot, "No bosses found for this map.", byPurpose);
         return false;
     }
 
@@ -332,7 +346,7 @@ bool DcOnAction::Execute(Event event)
     // starts and the recovery immediately holds it while the rez happens.
     if (AnyPartyMemberDead(bot) && !DcRezRecovery::CanRecover(bot))
     {
-        DcRefuse(botAI, bot, FirstDeadName(bot) + " is dead — rez and try again.");
+        DcRefuse(botAI, bot, FirstDeadName(bot) + " is dead — rez and try again.", byPurpose);
         return false;
     }
 
@@ -1382,16 +1396,37 @@ bool DcPauseAction::Execute(Event event)
 bool DcDrainPauseAction::Execute(Event event)
 {
     DcRunState& run = DcRun::Of(context);
-    if (!run.drain || !run.enabled || run.paused)
+    DcPartyRunRules::Pause const due = DcPartyRunRules::PauseDue(run.enabled, run.paused, run.drain, run.held);
+    if (due == DcPartyRunRules::Pause::None)
         return false;
+    bool const byPerson = due == DcPartyRunRules::Pause::Person;
     run.paused = true;
-    run.pauseReason = DcRunStop::DRAIN_REASON;
+    run.pauseReason = byPerson ? DcRunStop::HOLD_REASON : DcRunStop::DRAIN_REASON;
     run.pausedDoor = ObjectGuid::Empty;
     ResetPullTransient(context);
     if (!bot->IsInCombat())
         HaltAllMovement(bot);
-    LOG_INFO("playerbots.dungeonclear", "[DC:{}] paused: the server is stopping", bot->GetName());
-    DcStatusPublisher::SendAddonMessage(botAI, "CHAT\tHolding here: the server is stopping.");
+    LOG_INFO("playerbots.dungeonclear", "[DC:{}] paused: {}", bot->GetName(), run.pauseReason);
+    if (byPerson)
+        EventLog::DungeonRun(bot, run.runMap ? run.runMap : bot->GetMapId(), "held");
+    DcStatusPublisher::SendAddonMessage(botAI, "CHAT\tHolding here: " + run.pauseReason + ".");
+    botAI->DoSpecificAction("dc status", event, true);
+    return true;
+}
+
+bool DcHoldLiftedAction::Execute(Event event)
+{
+    DcRunState& run = DcRun::Of(context);
+    if (!DcRunStop::HoldLifted(run))
+        return false;
+    // As at a door that opened: with a corpse nobody can raise the trigger tries again
+    if (AnyPartyMemberDead(bot) && !DcRezRecovery::CanRecover(bot))
+        return false;
+
+    ResetForResume(context);
+    LOG_INFO("playerbots.dungeonclear", "[DC:{}] goes on: the person lifted the hold", bot->GetName());
+    EventLog::DungeonRun(bot, run.runMap ? run.runMap : bot->GetMapId(), "goes_on");
+    DcStatusPublisher::SendAddonMessage(botAI, "CHAT\tResumed.");
     botAI->DoSpecificAction("dc status", event, true);
     return true;
 }
