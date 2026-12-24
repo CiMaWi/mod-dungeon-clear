@@ -3011,9 +3011,8 @@ bool DungeonClearDisableOnDeathAction::Execute(Event /*event*/)
 
     DisableDungeonClear(ownerAI, reason, DcRunRowRules::EndOfDeath(plan.verdict.reason),
                         DcRunRowRules::DeathCause(plan.verdict.reason));
-    // Everyone out of a raid whose run ended with survivors (PvE development WPE40)
-    if (raid)
-        DcActionShared::BeginLeaving(bot);
+    // The living walk out, as after every other failed end (WD.23); from `bot`, since the owner may be the body
+    DcActionShared::BeginLeaving(bot);
     return true;
 }
 

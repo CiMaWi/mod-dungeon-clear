@@ -335,8 +335,14 @@ namespace DcLeftBehind
         if (!ownerAI)
             return;
         DcRunState& run = DcRun::Of(ownerAI);
-        if (run.leftBehind.member)
-            EndStretch(leader, owner, ownerAI, run, std::max<uint32>(getMSTime(), 1u));
+        if (!run.leftBehind.member)
+            return;
+        uint32 const now = std::max<uint32>(getMSTime(), 1u);
+        // Ended out of the leader's sight (a fight): dropped without a row, as in OnWait
+        if (getMSTimeDiff(run.leftBehind.seenMs, now) > DcLeftBehindRules::kStaleMs)
+            run.leftBehind = Stretch{};
+        else
+            EndStretch(leader, owner, ownerAI, run, now);
     }
 
     void OnBound(Player* owner, PlayerbotAI* ownerAI, uint32_t waitedS)

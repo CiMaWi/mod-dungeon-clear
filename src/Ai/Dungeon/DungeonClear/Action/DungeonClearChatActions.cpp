@@ -488,8 +488,9 @@ bool DcOffAction::Execute(Event event)
     // (DungeonClearPartyTankValue then returns null), so they revert to
     // following the player automatically. Leave the inert strategy installed
     // and stay quiet — they must NOT strip it, or they'd stop following the
-    // leader on a subsequent `dc on`.
-    if (!DcLeaderSignal::IsDungeonClearLeader(bot))
+    // leader on a subsequent `dc on`. The run's owner always ends its run: lying
+    // dead it is not the elected leader, and its run waits for its raise.
+    if (!DcLeaderSignal::IsDungeonClearLeader(bot) && !DcRun::Of(context).enabled)
         return true;
 
     // The full run/pull teardown — enabled flag, pause state, pull setting→Dynamic,

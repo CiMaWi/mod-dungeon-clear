@@ -64,6 +64,7 @@
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonEventRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/RoomAggroRegistry.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcNoFight.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTickMemo.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
 #include "Ai/Dungeon/DungeonClear/DcApproachState.h"
@@ -711,7 +712,8 @@ Unit* DcTargeting::WayPullTarget(Player* bot, AiObjectContext* ctx)
         if (!h.pull || guid == aborted || appr.engageWalkGivenUp.Has(guid, getMSTime()))
             continue;
         Unit* const u = ObjectAccessor::GetUnit(*bot, guid);
-        if (!u || !u->IsAlive() || !bot->IsHostileTo(u))
+        // Nobody can reach it (DcNoFight): kept, since it is an ordinary pull again once somebody can
+        if (!u || !u->IsAlive() || !bot->IsHostileTo(u) || DcNoFight::Is(bot, u))
             continue;
         float const dist = bot->GetExactDist2d(u);
         if (dist > bestDist || !DcEngageGeometry::IsLevelReachable(bot, u) ||
