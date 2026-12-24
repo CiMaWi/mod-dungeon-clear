@@ -28,6 +28,7 @@
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonEventRegistry.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyRunRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
@@ -236,6 +237,26 @@ namespace
         }
     }
 }  // namespace
+
+bool DcRunStop::HoldLifted(DcRunState const& run)
+{
+    return DcPartyRunRules::GoesOn(run.enabled, run.paused, run.held, run.pauseReason == HOLD_REASON);
+}
+
+bool DcRunStop::SetHeld(uint32 asker, bool held, bool withPerson)
+{
+    Player* const owner = OwnerOf(asker);
+    if (!owner)
+        return false;
+
+    DcRunState& run = DcRun::Of(GET_PLAYERBOT_AI(owner));
+    run.held = held;
+    if (!withPerson || !run.paused || run.pausedDoor.IsEmpty() || run.needSaid)
+        return false;
+
+    run.needSaid = true;
+    return true;
+}
 
 std::string DcRunStop::SequenceOf(Player* owner, PlayerbotAI* ownerAI, bool withMembers)
 {

@@ -115,6 +115,8 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcStratTrapAlley.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFirstContact.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcNoFight.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyRunRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPullBrake.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunStop.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSectionStart.h"
@@ -596,11 +598,19 @@ public:
 namespace
 {
     // Dungeons WD6b (WD.12): the party of a dungeon purpose starts its run by itself once every member stands in one
-    // instance of the purpose's dungeon, from the purpose, as `.dc start` would (StartPartyRun), with the wing of the
+    // instance of the purpose's dungeon, from the purpose (StartPartyRun, kPurposeStartSource), with the wing of the
     // purpose's catalogue target. The purpose's step is the cue and the latch: the playerbots pass sets ALL_IN_STEP,
     // a start (or a run already going) moves it to RUN_STEP, so a run is started at most once per purpose, also while
     // the members are still inside after its end. A refusal (no living tank, a member left) is tried again at the next
-    // pass and logged once per asker. World thread, between map updates.
+    // pass and logged once per asker. A party with a person (groups-3 GC14) starts at that person's word or own step
+    // (DungeonCompanyRules::MayStart), hears of a refusal once, and its running run rests while the person holds it.
+    // World thread, between map updates.
+    bool IsRunBot(Player const* player)
+    {
+        Player* const member = const_cast<Player*>(player);
+        return GET_PLAYERBOT_AI(member) && !DcPlayerbotCompat::IsSelfBot(member);
+    }
+
     void StartAllInParties(std::unordered_set<uint32>& refused)
     {
         std::shared_ptr<GroupPurposeMgr::View const> const view = GroupPurposeMgr::Instance().CurrentView();
@@ -619,8 +629,26 @@ namespace
         std::vector<uint32> started;
         for (auto const& [groupId, purpose] : view->byGroup)
         {
-            if (purpose.kind != GroupPurposeRules::Kind::Dungeon ||
-                purpose.state != GroupPurposeRules::State::Ready || purpose.step != GroupPurposeRules::ALL_IN_STEP)
+            if (purpose.kind != GroupPurposeRules::Kind::Dungeon || purpose.state != GroupPurposeRules::State::Ready)
+                continue;
+
+            DungeonCompanyRules::Facts const& run = purpose.run;
+            DcPartyRunRules::Party party;
+            party.allIn = purpose.step == GroupPurposeRules::ALL_IN_STEP;
+            party.started = purpose.step == GroupPurposeRules::RUN_STEP;
+            party.withPerson = purpose.withPerson;
+            party.mayStart = run.mayStart;
+            party.held = run.held;
+            if (Player const* const first = purpose.withPerson && run.first
+                                                ? ObjectAccessor::FindConnectedPlayer(
+                                                      ObjectGuid::Create<HighGuid::Player>(run.first))
+                                                : nullptr)
+                party.personFirst = !IsRunBot(first);
+            DcPartyRunRules::Step const step = DcPartyRunRules::StepOf(party);
+            if (party.started && DcRunStop::SetHeld(purpose.asker, step == DcPartyRunRules::Step::Hold,
+                                                    purpose.withPerson))
+                GroupPurposeMgr::Instance().SayNeedsYou(groupId);
+            if (step != DcPartyRunRules::Step::Start)
                 continue;
 
             Player* member = nullptr;
@@ -632,7 +660,7 @@ namespace
                 catalogue && purpose.target ? catalogue->Find(purpose.target) : nullptr;
             std::string const wing = entry ? entry->row.wing : std::string();
             DcActionShared::PartyStart const result =
-                member ? DcActionShared::StartPartyRun(member, wing)
+                member ? DcActionShared::StartPartyRun(member, wing, DcActionShared::kPurposeStartSource)
                        : DcActionShared::PartyStart{false, "refused: no member in world"};
             if (result.started)
             {
@@ -643,10 +671,14 @@ namespace
             }
             waiting.insert(purpose.asker);
             if (refused.insert(purpose.asker).second)
+            {
                 LOG_WARN("playerbots.dungeonclear",
                          "Dungeon purpose of asker {} (group {}): the party is all in, the start {} (tried again "
                          "every second)",
                          purpose.asker, groupId, result.text);
+                if (purpose.withPerson)
+                    GroupPurposeMgr::Instance().SayNeedsYou(groupId);
+            }
         }
 
         for (auto it = refused.begin(); it != refused.end();)

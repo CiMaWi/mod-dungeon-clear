@@ -252,13 +252,23 @@ public:
     bool IsActive() override;
 };
 
-// The server is stopping (dungeons WD9d): the run's owner has the drain flag, is not paused, and no sequence is in
+// The server is stopping (dungeons WD9d) or the party's person said to wait (groups-3 GC14): the run's owner has the
+// drain or the held flag, is not paused, and no sequence is in
 // progress (DcRunStop::SequenceOf), so the driver would begin a pull, an event or the next point: the run pauses
-// itself instead. Out of combat only (the non-combat ladder); one flag read while no stop is prepared.
+// itself instead. Out of combat only (the non-combat ladder); two flag reads while neither is on.
 class DungeonClearDrainTrigger : public Trigger
 {
 public:
     DungeonClearDrainTrigger(PlayerbotAI* botAI) : Trigger(botAI, "dungeon clear drain", 1) {}
+    bool IsActive() override;
+};
+
+// The run's owner is paused by its person's hold (DcRunStop::HOLD_REASON), which is lifted (groups-3 GC14). A few
+// flag reads.
+class DungeonClearHoldLiftedTrigger : public Trigger
+{
+public:
+    DungeonClearHoldLiftedTrigger(PlayerbotAI* botAI) : Trigger(botAI, "dungeon clear hold lifted", 1) {}
     bool IsActive() override;
 };
 

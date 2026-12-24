@@ -48,6 +48,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRaidMuster.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcHandIn.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyRunRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunStop.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcBreathProvision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStrandedRecovery.h"
@@ -1135,11 +1136,17 @@ bool DungeonClearDoorBlockedTrigger::IsActive()
 bool DungeonClearDrainTrigger::IsActive()
 {
     DcRunState const& run = DcRun::Of(context);
-    if (!run.drain || !run.enabled || run.paused || !bot)
+    if (!bot || DcPartyRunRules::PauseDue(run.enabled, run.paused, run.drain, run.held) == DcPartyRunRules::Pause::None)
         return false;
     if (!DcLeaderSignal::IsDungeonClearLeader(bot))
         return false;
     return DcRunStop::SequenceOf(bot, botAI, false).empty();
+}
+
+bool DungeonClearHoldLiftedTrigger::IsActive()
+{
+    return bot && !bot->isDead() && DcRunStop::HoldLifted(DcRun::Of(context)) &&
+           DcLeaderSignal::IsDungeonClearLeader(bot);
 }
 
 bool DungeonClearDoorReopenedTrigger::IsActive()
