@@ -20,7 +20,6 @@
 #include "CombatTarget.h"
 #include "Creature.h"
 #include "EventLog.h"
-#include "GameTime.h"
 #include "Group.h"
 #include "Log.h"
 #include "Map.h"
@@ -192,11 +191,7 @@ void DcNoFight::Tick(Player* bot)
 bool DcNoFight::Is(Player* member, Unit const* unit)
 {
     PlayerbotAI* const ai = member && unit ? GET_PLAYERBOT_AI(member) : nullptr;
-    if (!ai)
-        return false;
-    EngineRules::DropMarks const& marks = ai->EngineDropMarks();
-    return !marks.Empty() && marks.Holds(unit->GetGUID().GetRawValue(),
-                                         static_cast<uint64>(GameTime::GetGameTimeMS().count()));
+    return ai && CombatTarget::Marked(ai, unit);
 }
 
 bool DcNoFight::HeldOnly(Player* member)
