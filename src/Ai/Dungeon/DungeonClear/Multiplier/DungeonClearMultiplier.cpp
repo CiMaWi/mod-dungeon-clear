@@ -32,6 +32,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcOwnFight.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcOwnFightRules.h"
+#include "Ai/Dungeon/DungeonClear/Action/DcWipeActions.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
 #include "NewRpgAction.h"
 #include "Timer.h"
@@ -717,7 +718,8 @@ bool DcOwnFight::Refuses(PlayerbotAI* botAI)
     DcOwnFightRules::Facts facts;
     facts.inInstance = true;
     facts.walkingOut = run.exit && run.exit->instanceId == map->GetInstanceId();
-    facts.ownerAway = DcWipeRules::AwayOwnerLive(run.away, map->GetInstanceId(), getMSTime());
+    facts.ownerAway = run.away.sinceMs && DcWipeRules::AwayOwnerLive(run.away, map->GetInstanceId(), getMSTime(),
+                                                                     DcWipe::RecoveryMs(bot));
     if (!facts.walkingOut && !facts.ownerAway)
     {
         // The owner keeps `enabled` while the run is paused (a wipe's hold, a door); FindRunOwner finds it dead or

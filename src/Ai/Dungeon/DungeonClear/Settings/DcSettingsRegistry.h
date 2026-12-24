@@ -184,6 +184,8 @@ inline constexpr DcSettingDef kDcSettings[] =
     // seconds after the last one stands inside (a second wipe there ends the run).
     // See Util/DcWipeRules.h.
     { "WipeRetrySeconds",         DcType::UInt,  30,  0, 600,  false },
+    // How long a member has to be back inside after its death (groups-3 GC17; DcWipeRules::kRecoveryMs).
+    { "WipeRecoverSeconds",       DcType::UInt, 600, 10, 3600, false },
     // Quests handed in during a run (dungeons WD28, Util/DcHandInRules.h): a
     // member hands in at an ender within this many yards of where the party
     // stands as the driver begins its next point (40: about a room, the detour a

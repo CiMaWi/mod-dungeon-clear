@@ -23,7 +23,9 @@ class PlayerbotAI;
 // (the core resurrects a ghost that enters the instance holding its corpse: no teleport, no grant). The run's owner
 // holds the run paused until all are back and DungeonClear.WipeRetrySeconds passed, then writes `retry` and goes on
 // to the place. A second wipe at the same place ends the run `wiped_out`; the members still run back, rise and leave
-// as after a finished run (WD3a). A raid's wipe stays the entrance regroup's (DcRezRecovery).
+// as after a finished run (WD3a). A raid's wipe stays the entrance regroup's (DcRezRecovery). In a dungeon party with a
+// person (groups-3 GC17) the bots run back the same way, the hold counts only them and ends on the person's answer,
+// and no wipe ends the run.
 //
 // Threading: each member's way back is on its own run state (DcRunState::wipe): a ghost ticks on the continent's
 // map thread while the owner is elsewhere. The first body that sees the wipe marks it for every member on its own
@@ -39,9 +41,16 @@ namespace DcWipe
     // on its map). Once per death; O(party).
     void NoteBody(Player* bot, bool heldForRaiser);
 
-    // The bot's death is this rule's (a 5-man dungeon, not the Oculus, a party of bots only): a release there runs
-    // back and rejoins, so the death funnel does not end the run for want of a raiser (dungeons WD19). O(party).
+    // The bot's death is this rule's (a 5-man dungeon, not the Oculus, DcWipeRules::BotsRunBack: a party of bots or a
+    // person's dungeon party): a release there runs back and rejoins, so the death funnel does not end the run for
+    // want of a raiser (dungeons WD19). O(party).
     bool RunsBack(Player* bot);
+
+    // The bot's group has a dungeon purpose with a person (groups-3 GC17). One read of the published view.
+    bool WithPerson(Player* bot);
+
+    // DungeonClear.WipeRecoverSeconds in milliseconds: the bound of a way back and of the waits for it.
+    uint32 RecoveryMs(Player* bot);
 }
 
 // The ghost's way back after a wipe. Overrides mod-playerbots' "find corpse" (the same last-registration seam as

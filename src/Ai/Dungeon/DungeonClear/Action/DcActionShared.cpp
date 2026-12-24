@@ -4,6 +4,7 @@
  */
 
 #include "DungeonClearActions.h"
+#include "Ai/Dungeon/DungeonClear/Action/DcWipeActions.h"
 #include "Ai/Dungeon/DungeonClear/Data/HealLeashRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcHazard.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
@@ -416,7 +417,7 @@ namespace DcActionShared
             if (!memberAI)
                 continue;
             DcAwayOwner& away = DcRun::Of(memberAI).away;
-            if (DcWipeRules::AwayOwnerLive(away, map->GetInstanceId(), now) &&
+            if (DcWipeRules::AwayOwnerLive(away, map->GetInstanceId(), now, DcWipe::RecoveryMs(member)) &&
                 DcWipeRules::NoteAwayCredit(away, map->GetInstanceId(), completedMask, creditedBits))
                 ++kept;
         }

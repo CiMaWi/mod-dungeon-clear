@@ -117,6 +117,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcNoFight.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPartyRunRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPullBrake.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunStop.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSectionStart.h"
@@ -335,8 +336,16 @@ public:
     DungeonClearLoginPlayerScript()
         : PlayerScript("DungeonClearLoginPlayerScript", {
             PLAYERHOOK_ON_LOGIN,
-            PLAYERHOOK_ON_MAP_CHANGED
+            PLAYERHOOK_ON_MAP_CHANGED,
+            PLAYERHOOK_ON_PLAYER_JUST_DIED
         }) {}
+
+    // A new death of a person may be raised again (groups-3 GC17).
+    void OnPlayerJustDied(Player* player) override
+    {
+        if (!GET_PLAYERBOT_AI(player) || DcPlayerbotCompat::IsSelfBot(player))
+            DcRezRecovery::ForgetOffer(player->GetGUID());
+    }
 
     // Both drivers go through DcStrategyGate::Reconcile, which is itself gated
     // on the master switch — a disabled module installs nothing on any bot.

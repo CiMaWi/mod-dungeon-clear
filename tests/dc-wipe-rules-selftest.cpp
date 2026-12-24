@@ -701,6 +701,8 @@ void PersonRules()
     Check(!HoldCounts(person, false, true) && !HoldCounts(person, true, false) && HoldCounts(person, true, true) &&
               HoldCounts(Whose::Bots, true, false),
           "the hold beside a person counts the bots that go in");
+    Check(KeepsHold(person, true) && !KeepsHold(person, false) && !KeepsHold(Whose::Bots, true),
+          "an owner back from a second death goes on waiting for the person's answer");
 
     for (bool const ends : {false, true})
         for (bool const holdEnds : {false, true})

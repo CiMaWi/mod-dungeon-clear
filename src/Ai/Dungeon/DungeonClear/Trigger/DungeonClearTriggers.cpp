@@ -919,12 +919,9 @@ bool DungeonClearPartyDiedTrigger::IsActive()
     // Disable runs the classic funnel; Regroup is the raid wipe verdict — the
     // same action routes it to the entrance regroup instead (the run continues).
     // A 5-man party of bots with no raiser left (dungeons WD19): the bodies release on their own ways back and rejoin
-    // (DcWipe::NoteBody), so the want of a raiser no longer ends the run.
+    // (DcWipe::NoteBody), so the want of a raiser no longer ends the run. No death ends a person's run (groups-3 GC17).
     DcRezDecision::Result const verdict = DcRezRecovery::Evaluate(bot).verdict;
-    if (verdict.outcome == DcRezDecision::Outcome::Disable && verdict.reason == DcRezDecision::Reason::NoRezzer &&
-        DcWipe::RunsBack(bot))
-        return false;
-    return verdict.outcome == DcRezDecision::Outcome::Disable || verdict.outcome == DcRezDecision::Outcome::Regroup;
+    return DcRezDecision::DeathActs(verdict, DcWipe::RunsBack(bot), DcWipe::WithPerson(bot));
 }
 
 bool DungeonClearRezPartyTrigger::IsActive()

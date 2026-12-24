@@ -59,9 +59,13 @@ namespace DcWipeRules
     // Whether a member inside stops waiting for the run's owner and leaves. A person's party never does by itself
     inline bool AwayWaitEnds(Party party, bool awayLive) { return party != Party::Person && !awayLive; }
 
+    // Whether an owner back from its own way goes on resting: beside a person the hold of a wipe ends on the person's
+    // answer alone, also when its owner died once more while it waited
+    inline bool KeepsHold(Party party, bool holdActive) { return party == Party::Person && holdActive; }
+
     // How long a wiped party has to be back inside, alive, counted from the wipe: the ghost's walk from the
     // graveyard to the entrance plus the wait for the slowest member. Past it the ghost takes the spirit healer and
-    // the run ends. A safety bound, never a pace.
+    // the run ends. A safety bound, never a pace. DungeonClear.WipeRecoverSeconds sets it (DcWipe::RecoveryMs).
     inline constexpr uint32_t kRecoveryMs = 10u * 60u * 1000u;
 
     // A refused zone-line report is repeated this often (the walk-out's own resend).
@@ -350,6 +354,7 @@ struct DcWipeRecovery
     uint32_t map = 0;          // the run's map: the ghost walks to the zone line that leads there
     uint32_t instanceId = 0;   // the run's instance
     uint32_t point = 0;        // the owner's own way back: the run's place at its death, for a late `wipe all` row
+    uint32_t wipes = 0;        // the same beside a person: its purpose's count of wipes at that death (LivedOn)
     uint32_t sinceMs = 0;      // getMSTime() of the wipe (never 0)
     uint32_t triggerId = 0;    // the entrance zone line the ghost walks to (0: not chosen yet)
     uint32_t triggerSentMs = 0;
