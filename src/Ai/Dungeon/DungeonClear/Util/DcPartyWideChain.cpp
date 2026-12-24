@@ -443,8 +443,10 @@ bool DcPartyWideChain::DriveFollower(Player* bot, PlayerbotAI* botAI, AiObjectCo
         case StepOutcome::Stalled:
             if (landing)
             {
-                // Hold the follower until the leader's required crossing
-                // times out. Ordinary follow cannot finish this jump.
+                // Ordinary follow cannot finish this jump: the follower tries
+                // again with fresh clocks, until the leader's required crossing
+                // (its timeout and its one retry) ends.
+                st.BeginStep(now);
                 DcMovement::StopBot(bot, DcMovement::Stop::Hold);
                 return true;
             }

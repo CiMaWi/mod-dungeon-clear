@@ -54,6 +54,10 @@ namespace DcStrandedRecovery
     // DungeonClear.StrandedRecovery, per-run override -> conf -> default.
     bool Enabled(Player* bot);
 
+    // The leader's combat engine, each tick: a fight re-arms the clocks as Evaluate does out of combat (the party's
+    // fight the no-progress clock, the leader's own the wait's too). `leader` owns an enabled run. Map thread only.
+    void NoteFight(Player* leader);
+
     // Tick the run's no-progress clock and evaluate the failsafe for `bot`'s run.
     // Callable by any bot every tick; no-ops (returns false) unless `bot` is the
     // elected clock owner of an enabled, unpaused run — the leader tank, or the

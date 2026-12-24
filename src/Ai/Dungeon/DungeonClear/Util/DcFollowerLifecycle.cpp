@@ -311,13 +311,17 @@ void DcFollowerLifecycle::ReapStrandedPassives()
 
     for (ObjectGuid guid : marked)
     {
-        Player* player = ObjectAccessor::FindPlayer(guid);
+        Player* player = ObjectAccessor::FindConnectedPlayer(guid);
+        // Between two maps (its own way back after a death): the AI and its strategies live on, so the mark stays and
+        // the next tick on a map releases it
+        if (player && !player->IsInWorld() && GET_PLAYERBOT_AI(player))
+            continue;
 
         // Player gone, or its AI was deleted (self-bot left bot mode): we can no
         // longer drive a ChangeStrategy, so just drop the mark. The strategy was
         // never persisted to the DB (direct ChangeStrategy doesn't Save), so it
         // evaporates with the engine anyway.
-        if (!player || !player->IsInWorld() || !GET_PLAYERBOT_AI(player))
+        if (!player || !GET_PLAYERBOT_AI(player))
         {
             std::lock_guard<std::mutex> lock(g_dcPassiveMutex);
             g_dcCampHolds.Release(guid);

@@ -30,7 +30,10 @@ namespace DungeonClearDispatch
         if (!issuer)
             return 0;
 
-        Player* leader = DcLeaderSignal::FindLeaderTank(issuer);
+        // `dc off` goes to the run's owner first: a dead one is no elected leader, yet its run goes on once raised.
+        Player* leader = action == "dc off" ? DcLeaderSignal::FindRunOwner(issuer) : nullptr;
+        if (!leader)
+            leader = DcLeaderSignal::FindLeaderTank(issuer);
         if (!leader)
             return 0;
 
