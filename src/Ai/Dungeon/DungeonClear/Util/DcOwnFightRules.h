@@ -11,8 +11,10 @@
 // The game-free half of "a member of a dungeon run opens no fight of its own" (dungeons WD23-ii): inside the run's
 // instance the run decides every pull, so the bot's own pickers (questing, grinding, wandering, the stock pulls) stay
 // off for every member while the run is live, paused or its owner away, and while the member walks out after the
-// run. Defending itself (the combat engine against what attacks it) is untouched. The reader
-// (DcOwnFight::Refuses, Util/DcOwnFight.h, defined in Multiplier/DungeonClearMultiplier.cpp) gathers the facts;
+// run. In a person's dungeon party they stay off without a run too (groups-3 GC15): before its start, and while the
+// person goes first, who then decides every pull. Defending itself (the combat engine against what attacks it) is
+// untouched. The reader (DcOwnFight::Refuses, Util/DcOwnFight.h, defined in Multiplier/DungeonClearMultiplier.cpp)
+// gathers the facts;
 // pinned by tests/dc-own-fight-rules-selftest.cpp.
 namespace DcOwnFightRules
 {
@@ -40,12 +42,13 @@ namespace DcOwnFightRules
         bool runLive = false;     // its party's run owner stands in this instance with the run enabled (paused or not)
         bool ownerAway = false;   // the run's owner is away on its own way back (the member's live away marker)
         bool walkingOut = false;  // the member walks out of this instance after the run (its exit walk)
+        bool personsParty = false;  // its group is a dungeon purpose's party with a person
     };
 
     // The bot opens no fight of its own.
     inline bool Refuses(Facts const& facts)
     {
-        return facts.inInstance && (facts.runLive || facts.ownerAway || facts.walkingOut);
+        return facts.inInstance && (facts.runLive || facts.ownerAway || facts.walkingOut || facts.personsParty);
     }
 }
 

@@ -50,6 +50,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
 #include "Ai/Dungeon/DungeonClear/Util/NavmeshSnap.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTankForm.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSocialQuarantine.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTickMemo.h"
@@ -660,6 +661,10 @@ bool DungeonClearPullAction::Execute(Event /*event*/)
     uint32 const since = pull.phaseSince;
     uint32 const now = getMSTime();
     DcPullPhase const phase = pull.phase;
+    // Queued on the tick the run paused (as advance, DcAdvanceAction.cpp): the pause has just reset the pull, and a new
+    // one would keep the party at its camp through the whole pause, away from the person it is to walk behind
+    if (phase == DcPullPhase::Idle && DcRun::Of(context).paused)
+        return false;
     DcLatchRoomCampFight(bot, context, pull);
 
     std::optional<DungeonBossInfo> next = AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);

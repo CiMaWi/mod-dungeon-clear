@@ -84,6 +84,7 @@
 
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -115,6 +116,8 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcStratTrapAlley.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFirstContact.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcNoFight.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyRunRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPullBrake.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunStop.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSectionStart.h"
@@ -596,14 +599,49 @@ public:
 namespace
 {
     // Dungeons WD6b (WD.12): the party of a dungeon purpose starts its run by itself once every member stands in one
-    // instance of the purpose's dungeon, from the purpose, as `.dc start` would (StartPartyRun), with the wing of the
+    // instance of the purpose's dungeon, from the purpose (StartPartyRun, kPurposeStartSource), with the wing of the
     // purpose's catalogue target. The purpose's step is the cue and the latch: the playerbots pass sets ALL_IN_STEP,
     // a start (or a run already going) moves it to RUN_STEP, so a run is started at most once per purpose, also while
     // the members are still inside after its end. A refusal (no living tank, a member left) is tried again at the next
-    // pass and logged once per asker. World thread, between map updates.
-    void StartAllInParties(std::unordered_set<uint32>& refused)
+    // pass and logged once per asker. A party with a person (groups-3 GC14) starts at that person's word or own step
+    // (DungeonCompanyRules::MayStart), hears of a refusal once, and its running run rests while the person holds it or
+    // goes first (GC15). Once the run is done or given up the pass ends what is left of it, and when the party leaves
+    // it hands the bots inside their way out (GC18; DungeonCompanyRules::AtEnd says when).
+    // World thread, between map updates.
+    bool IsRunBot(Player const* player)
+    {
+        Player* const member = const_cast<Player*>(player);
+        return GET_PLAYERBOT_AI(member) && !DcPlayerbotCompat::IsSelfBot(member);
+    }
+
+    // A purpose that ends while its run is held would leave it paused: the pass lifts its own hold then
+    void LiftEndedHolds(GroupPurposeMgr::View const* view, std::unordered_set<uint32>& holds)
+    {
+        for (auto it = holds.begin(); it != holds.end();)
+        {
+            bool const lives = view && std::any_of(view->byGroup.begin(), view->byGroup.end(),
+                                                   [asker = *it](auto const& entry)
+                                                   {
+                                                       return entry.second.asker == asker &&
+                                                              entry.second.kind == GroupPurposeRules::Kind::Dungeon;
+                                                   });
+            if (lives)
+            {
+                ++it;
+                continue;
+            }
+            DcRunStop::SetHeld(*it, false, false);
+            it = holds.erase(it);
+        }
+    }
+
+    // leaving: by asker, the members that have their way out
+    void StartAllInParties(std::unordered_set<uint32>& refused, std::unordered_set<uint32>& holds,
+                           std::unordered_map<uint32, std::unordered_set<uint32>>& leaving)
     {
         std::shared_ptr<GroupPurposeMgr::View const> const view = GroupPurposeMgr::Instance().CurrentView();
+        LiftEndedHolds(view.get(), holds);
+        std::erase_if(leaving, [&view](auto const& party) { return !view || !view->byAsker.count(party.first); });
         if (!view || view->byGroup.empty())
         {
             refused.clear();
@@ -619,8 +657,40 @@ namespace
         std::vector<uint32> started;
         for (auto const& [groupId, purpose] : view->byGroup)
         {
-            if (purpose.kind != GroupPurposeRules::Kind::Dungeon ||
-                purpose.state != GroupPurposeRules::State::Ready || purpose.step != GroupPurposeRules::ALL_IN_STEP)
+            if (purpose.kind != GroupPurposeRules::Kind::Dungeon || purpose.state != GroupPurposeRules::State::Ready)
+                continue;
+
+            DungeonCompanyRules::Facts const& run = purpose.run;
+            if (purpose.withPerson && (run.done || run.ends))
+            {
+                holds.erase(purpose.asker);
+                DcRunStop::EndForPerson(purpose.asker, run.done);
+                if (run.ends)
+                    DcRunStop::WalkOut(purpose.asker, GroupPurposeMgr::DungeonMapOf(purpose), leaving[purpose.asker]);
+                continue;
+            }
+            DcPartyRunRules::Party party;
+            party.allIn = purpose.step == GroupPurposeRules::ALL_IN_STEP;
+            party.started = purpose.step == GroupPurposeRules::RUN_STEP;
+            party.withPerson = purpose.withPerson;
+            party.mayStart = run.mayStart;
+            party.held = run.held;
+            // A person that goes first and logged out still does: its party waits
+            if (purpose.withPerson && run.first)
+            {
+                Player const* const first =
+                    ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(run.first));
+                party.personFirst = !first || !IsRunBot(first);
+            }
+            DcPartyRunRules::Step const step = DcPartyRunRules::StepOf(party);
+            if (step == DcPartyRunRules::Step::Hold)
+                holds.insert(purpose.asker);
+            else if (party.started)
+                holds.erase(purpose.asker);
+            if (party.started && DcRunStop::SetHeld(purpose.asker, step == DcPartyRunRules::Step::Hold,
+                                                    purpose.withPerson && !party.personFirst))
+                GroupPurposeMgr::Instance().SayNeedsYou(groupId);
+            if (step != DcPartyRunRules::Step::Start)
                 continue;
 
             Player* member = nullptr;
@@ -632,7 +702,7 @@ namespace
                 catalogue && purpose.target ? catalogue->Find(purpose.target) : nullptr;
             std::string const wing = entry ? entry->row.wing : std::string();
             DcActionShared::PartyStart const result =
-                member ? DcActionShared::StartPartyRun(member, wing)
+                member ? DcActionShared::StartPartyRun(member, wing, DcActionShared::kPurposeStartSource)
                        : DcActionShared::PartyStart{false, "refused: no member in world"};
             if (result.started)
             {
@@ -643,10 +713,14 @@ namespace
             }
             waiting.insert(purpose.asker);
             if (refused.insert(purpose.asker).second)
+            {
                 LOG_WARN("playerbots.dungeonclear",
                          "Dungeon purpose of asker {} (group {}): the party is all in, the start {} (tried again "
                          "every second)",
                          purpose.asker, groupId, result.text);
+                if (purpose.withPerson)
+                    GroupPurposeMgr::Instance().SayNeedsYou(groupId);
+            }
         }
 
         for (auto it = refused.begin(); it != refused.end();)
@@ -762,7 +836,7 @@ public:
         if (_autoStartAccumMs >= DC_AUTO_START_SWEEP_MS)
         {
             _autoStartAccumMs = 0;
-            StartAllInParties(_autoStartRefused);
+            StartAllInParties(_autoStartRefused, _autoStartHolds, _leaving);
         }
     }
 
@@ -770,6 +844,8 @@ private:
     uint32 _gateSweepAccumMs = 0;
     uint32 _autoStartAccumMs = 0;
     std::unordered_set<uint32> _autoStartRefused;  // askers whose refused start was logged
+    std::unordered_set<uint32> _autoStartHolds;    // askers whose run this pass holds
+    std::unordered_map<uint32, std::unordered_set<uint32>> _leaving;  // by asker: the members with a way out
 };
 
 // WORKAROUND for an upstream Zul'Farrak core-script typo (fixed on branch

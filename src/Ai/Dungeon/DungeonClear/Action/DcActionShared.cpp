@@ -4,6 +4,7 @@
  */
 
 #include "DungeonClearActions.h"
+#include "Ai/Dungeon/DungeonClear/Action/DcWipeActions.h"
 #include "Ai/Dungeon/DungeonClear/Data/HealLeashRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcHazard.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
@@ -67,6 +68,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcCombatPurge.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcDoorPolicy.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyRunRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSectionPoints.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSocialQuarantine.h"
@@ -283,11 +285,28 @@ namespace DcActionShared
         return true;
     }
 
+    bool IsPersonsDungeon(Player* bot)
+    {
+        Group* const group = bot ? bot->GetGroup() : nullptr;
+        if (!group)
+            return false;
+        std::shared_ptr<GroupPurposeMgr::View const> const view = GroupPurposeMgr::Instance().CurrentView();
+        auto const found = view->byGroup.find(group->GetGUID().GetCounter());
+        return found != view->byGroup.end() && found->second.withPerson &&
+               found->second.kind == GroupPurposeRules::Kind::Dungeon;
+    }
+
+    bool AcceptsParty(Player* bot, std::string const& source)
+    {
+        bool const byPurpose = source == kPurposeStartSource || source == kResumeStartSource;
+        return DcPartyRunRules::Accepts(byPurpose, IsAllBotParty(bot), byPurpose && IsPersonsDungeon(bot));
+    }
+
     PartyStart StartPartyRun(Player* bot, std::string const& wing, char const* source)
     {
         if (!bot || !bot->GetGroup())
             return {false, "refused: not in a party"};
-        if (!IsAllBotParty(bot))
+        if (!AcceptsParty(bot, source))
             return {false, "refused: the party holds a player or an offline member"};
         Player* const leader = DcLeaderSignal::FindLeaderTank(bot);
         PlayerbotAI* const leaderAI = leader ? GET_PLAYERBOT_AI(leader) : nullptr;
@@ -317,7 +336,7 @@ namespace DcActionShared
         DcStrategyGate::Reconcile(leader);
         leaderAI->DoSpecificAction("dc on", Event(source, wing, nullptr), true);
         if (!DcRun::Of(leaderAI).enabled)
-            return {false, "refused: dc on did not start the run (its reason is in DungeonClear.log)," + where};
+            return {false, "refused: dc on did not start the run (" + DcRun::Of(leaderAI).refusal + ")," + where};
         return {true, "ok," + where};
     }
 
@@ -401,7 +420,7 @@ namespace DcActionShared
             if (!memberAI)
                 continue;
             DcAwayOwner& away = DcRun::Of(memberAI).away;
-            if (DcWipeRules::AwayOwnerLive(away, map->GetInstanceId(), now) &&
+            if (DcWipeRules::AwayOwnerLive(away, map->GetInstanceId(), now, DcWipe::RecoveryMs(member)) &&
                 DcWipeRules::NoteAwayCredit(away, map->GetInstanceId(), completedMask, creditedBits))
                 ++kept;
         }

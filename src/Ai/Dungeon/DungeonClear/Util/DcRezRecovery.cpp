@@ -34,6 +34,7 @@
 #include "GridNotifiers.h"
 #include "GridNotifiersImpl.h"
 #include "Group.h"
+#include "GroupPurposeMgr.h"
 #include "InstanceScript.h"
 #include "Log.h"
 #include "Map.h"
@@ -155,10 +156,12 @@ namespace
     void BuildSnapshot(Player* bot, Player* owner, std::vector<Member>& out,
                        std::vector<Player*>& players)
     {
+        Group* group = bot->GetGroup();
         auto add = [&](Player* member)
         {
             Member m;
             m.isDead = member->isDead();
+            m.offered = m.isDead && GroupPurposeMgr::Instance().HadItsRaise(member);
             m.canRezClass = IsRezClass(member);
             m.isHealerRole = PlayerbotAI::IsHeal(member);
             m.isTankRole = PlayerbotAI::IsTank(member);
@@ -169,7 +172,6 @@ namespace
             players.push_back(member);
         };
 
-        Group* group = bot->GetGroup();
         if (!group)
         {
             add(owner ? owner : bot);

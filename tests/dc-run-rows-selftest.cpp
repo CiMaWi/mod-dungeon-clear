@@ -56,7 +56,8 @@ int main()
     char const* const causes[] = {
         DcRunRowRules::kCauseLeftMap,      DcRunRowRules::kCauseDcOff,     DcRunRowRules::kCauseSkipped,
         DcRunRowRules::kCauseTestTeardown, DcRunRowRules::kCauseLab,       DcRunRowRules::kCauseStuckEvent,
-        DcRunRowRules::kCauseEventFailed,  DcRunRowRules::kCauseNoWayBack, DcRunRowRules::kCauseUnnamed};
+        DcRunRowRules::kCauseEventFailed,  DcRunRowRules::kCauseNoWayBack, DcRunRowRules::kCausePerson,
+        DcRunRowRules::kCauseUnnamed};
     for (char const* cause : causes)
     {
         std::string const c = cause;
@@ -108,6 +109,8 @@ int main()
         {"DcLabJob: lab restage", End::Abandoned, DcRunRowRules::kCauseLab},
         {"DcLabJob: lab run scored", End::Abandoned, DcRunRowRules::kCauseLab},
         {"DcLabJob: lab run abandoned", End::Abandoned, DcRunRowRules::kCauseLab},
+        {"DcRunStop: the person gave it up", End::Abandoned, DcRunRowRules::kCausePerson},
+        {"DcRunStop: the last boss behind the person", End::Done, nullptr},
         {"DcEngageActions: event stuck twice", End::Failed, DcRunRowRules::kCauseStuckEvent},
         {"DcEngageActions: death funnel, no rezzer", DcRunRowRules::EndOfDeath(Reason::NoRezzer),
          DcRunRowRules::DeathCause(Reason::NoRezzer)},

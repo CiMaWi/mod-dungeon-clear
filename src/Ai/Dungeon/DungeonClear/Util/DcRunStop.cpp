@@ -28,6 +28,9 @@
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonEventRegistry.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcExitWalk.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyRunRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
@@ -236,6 +239,70 @@ namespace
         }
     }
 }  // namespace
+
+bool DcRunStop::HoldLifted(DcRunState const& run)
+{
+    return DcPartyRunRules::GoesOn(run.enabled, run.paused, run.held, run.pauseReason == HOLD_REASON);
+}
+
+bool DcRunStop::SetHeld(uint32 asker, bool held, bool tellsPerson)
+{
+    Player* const owner = OwnerOf(asker);
+    if (!owner)
+        return false;
+
+    DcRunState& run = DcRun::Of(GET_PLAYERBOT_AI(owner));
+    run.held = held;
+    if (!tellsPerson || !run.paused || run.pausedDoor.IsEmpty() || run.needSaid)
+        return false;
+
+    run.needSaid = true;
+    return true;
+}
+
+void DcRunStop::EndForPerson(uint32 asker, bool done)
+{
+    Player* const owner = OwnerOf(asker);
+    if (!owner)
+        return;
+
+    PlayerbotAI* const ownerAI = GET_PLAYERBOT_AI(owner);
+    if (done)
+        DcActionShared::DisableDungeonClear(ownerAI, DcActionShared::kReasonAllCleared, DcRunRowRules::End::Done);
+    else
+        DcActionShared::DisableDungeonClear(ownerAI, "You asked to leave \xe2\x80\x94 dungeon clear ended.",
+                                            DcRunRowRules::End::Abandoned, DcRunRowRules::kCausePerson);
+}
+
+void DcRunStop::WalkOut(uint32 asker, uint32 map, std::unordered_set<uint32>& handed)
+{
+    Group* const group = GroupOf(asker);
+    if (!group || !map)
+        return;
+
+    uint32 door = 0;
+    std::vector<Player*> late;
+    for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+    {
+        Player* const member = ref->GetSource();
+        PlayerbotAI* const memberAI = member ? GET_PLAYERBOT_AI(member) : nullptr;
+        if (!memberAI || DcPlayerbotCompat::IsSelfBot(member) || !member->IsInWorld() || member->IsBeingTeleported() ||
+            member->GetMapId() != map)
+            continue;
+        if (DcExitWalk const* const exit = DcRun::Of(memberAI).exit.get())
+            door = exit->runDoor;
+        if (member->IsAlive() && !handed.count(member->GetGUID().GetCounter()))
+            late.push_back(member);
+    }
+    // The leave trigger lives in the run's strategies: a member that logged in inside may not have them yet
+    for (Player* const member : late)
+        DcStrategyGate::Reconcile(member);
+    bool const first = handed.empty();
+    // One call hands the way to every member on the map; another is due only for a member of another instance
+    for (Player* const member : late)
+        if (!handed.count(member->GetGUID().GetCounter()))
+            DcActionShared::BeginLeaving(member, door, first, &handed);
+}
 
 std::string DcRunStop::SequenceOf(Player* owner, PlayerbotAI* ownerAI, bool withMembers)
 {

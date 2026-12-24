@@ -98,6 +98,16 @@ struct DcRunState
     // `paused`, which a wipe's retry or a manual resume lifts; then the trigger pauses the run again.
     bool        drain   = false;
 
+    // The person of the party said to wait (groups-3 GC14) or goes first (GC15): set and lifted on the run's owner by
+    // the once-a-second pass over the dungeon purposes (world thread, DungeonClearModule.cpp), read beside `drain`: the
+    // run pauses itself with DcRunStop::HOLD_REASON, without an end, and goes on once the flag is off.
+    bool        held    = false;
+
+    // Why the last `dc` command was refused (DcRefuse); StartPartyRun reads it for a start nobody in the party asked
+    // for. `needSaid`: the party told its person that this pause needs it (once per pause, see OnResume).
+    std::string refusal;
+    bool        needSaid = false;
+
     // This run is on a RAID map — stamped by `dc on` from Map::IsRaid(), read
     // via DcRun::IsRaid. Raid runs change the non-interference contract: DC
     // owns everything BETWEEN fights and stands down completely during a boss
@@ -973,6 +983,7 @@ struct DcRunState
         paused = false;
         pauseReason.clear();
         pausedDoor.Clear();
+        needSaid = false;
     }
 };
 
