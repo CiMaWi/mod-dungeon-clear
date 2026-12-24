@@ -514,10 +514,6 @@ bool DcDungeonQueueFillJob::RedrawSlot(std::size_t i)
                  _id, slot.plan.role, DcBotProvisioning::ClassToken(alt.classId),
                  DcBotProvisioning::ClassToken(slot.plan.classId));
 
-        // The character swapped out is logged in: hand it back, nothing would own it any more.
-        if (slot.guid)
-            DcPoolBots::ReleaseBot(slot.guid, ObjectAccessor::FindPlayer(slot.guid), true, "QUEUEFILL", _id);
-
         slot.plan.classId = alt.classId;
         slot.plan.specName = alt.specName;
         slot.plan.fallbackSpec = alt.fallbackSpec;
