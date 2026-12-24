@@ -898,7 +898,11 @@ void DcDungeonQueueFillJob::TickQueueing()
         // dungeon set will never match our player. Sending ours anyway is
         // harmless: JoinLfg's LFG_STATE_QUEUED case removes the old entry and
         // re-adds with the dungeons we asked for.
-        if (slot.queueSent && sLFGMgr->GetState(slot.guid) == lfg::LFG_STATE_QUEUED)
+        //
+        // PROPOSAL counts too: where one bot completes the party, the matchmaker
+        // pairs it before this tick ever sees it queued.
+        lfg::LfgState const state = sLFGMgr->GetState(slot.guid);
+        if (slot.queueSent && (state == lfg::LFG_STATE_QUEUED || state == lfg::LFG_STATE_PROPOSAL))
         {
             slot.queued = true;
             continue;
