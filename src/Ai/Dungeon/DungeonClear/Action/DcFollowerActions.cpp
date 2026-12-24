@@ -17,7 +17,9 @@
 #include <vector>
 
 #include "Creature.h"
+#include "CreatureTargets.h"
 #include "DBCStores.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcAssistPickRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFormation.h"
 #include "GameObject.h"
 #include "Group.h"
@@ -1224,11 +1226,14 @@ namespace
     // nothing (proven live: `target=leader` at 0.0yd while assistWanted=1). Resolve
     // from the WHOLE fight instead:
     //   1. anything attacking the leader / the leader's own victim (the held pack), then
-    //   2. the nearest hostile any NEARBY in-combat groupmate is fighting (their
+    //   2. a hostile any NEARBY in-combat groupmate is fighting (their
     //      attackers + victim) — the mobs that fixated the DPS.
-    // Returns the nearest valid, reachable such hostile, or nullptr → the caller
+    // Returns the first valid, reachable such hostile, or nullptr → the caller
     // STANDS DOWN (never orbits the leader). Members are gated within 1.5x
     // PartyMaxSpread of the tank so this stays "the tank's fight", not a far skirmish.
+    // First is the one the kill order for creatures names (CreatureTargetRules.h), as
+    // for every damage dealer; of those out of sight the nearest
+    // (DcAssistPickRules.h). The one marked with the moon is left for control.
     //
     // "REACHABLE" was a promise this comment made and the code did not keep: there
     // was no level test at all. While the party's own pack is alive that costs
@@ -1257,16 +1262,29 @@ namespace
         DcApproachState const& approach =
             context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get();
         uint32 const now = getMSTime();
+        constexpr uint8 MOON_ICON = 4;
+        ObjectGuid const moon = bot->GetGroup() ? bot->GetGroup()->GetTargetIcon(MOON_ICON) : ObjectGuid::Empty;
         Unit* best = nullptr;
-        float bestDist = 0.0f;
+        DcAssistPickRules::Place bestPlace;
+        CreatureTargetRules::Facts bestFacts;
+        std::optional<CreatureTargetReader> reader;  // made for the first candidate
         auto consider = [&](Unit* u)
         {
-            if (!u || !u->IsAlive() || u->GetMapId() != bot->GetMapId())
+            // several members can have the same holder
+            if (!u || u == best || !u->IsAlive() || u->GetMapId() != bot->GetMapId())
+                return;
+            if (moon && u->GetGUID() == moon)
                 return;
             if (!bot->IsValidAttackTarget(u))
                 return;
-            float const d = bot->GetExactDist2d(u);
-            if (best && d >= bestDist)
+            if (!reader)
+                reader.emplace(GET_PLAYERBOT_AI(bot));
+            DcAssistPickRules::Place const place{bot->IsWithinLOSInMap(u), bot->GetExactDist2d(u)};
+            CreatureTargetRules::Facts const facts = reader->Read(u);
+            if (best &&
+                !DcAssistPickRules::Sooner(
+                    place, bestPlace,
+                    [&] { return CreatureTargetRules::Before(facts, bestFacts, reader->TankInReach()); }))
                 return;
             // A holder this bot was refused every route to (the assist camp's
             // no-LOS close-in, AssistCloseGivenUp) is no fight it can join.
@@ -1286,7 +1304,8 @@ namespace
             if (!DcTickMemoAccess::LevelReachable(bot, context, u))
                 return;
             best = u;
-            bestDist = d;
+            bestPlace = place;
+            bestFacts = facts;
         };
         // EVERY HOLDER, NOT JUST THE MELEE ONES. getAttackers() lists units whose
         // CURRENT VICTIM is `src`; a mob that tagged the party from range and then

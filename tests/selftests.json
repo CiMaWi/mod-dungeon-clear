@@ -195,6 +195,13 @@
                 "src"
             ],
             "success": "dc-no-fight-rules: \\d+ passed, 0 failed"
+        },
+        {
+            "file": "dc-assist-pick-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-assist-pick-rules: \\d+ passed, 0 failed"
         }
     ]
 }
