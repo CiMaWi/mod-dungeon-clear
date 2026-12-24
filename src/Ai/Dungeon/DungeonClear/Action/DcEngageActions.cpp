@@ -2943,6 +2943,8 @@ bool DungeonClearDisableOnDeathAction::Execute(Event /*event*/)
 
     DisableDungeonClear(ownerAI, reason, DcRunRowRules::EndOfDeath(plan.verdict.reason),
                         DcRunRowRules::DeathCause(plan.verdict.reason));
+    // The living walk out, as after every other failed end (WD.23); from `bot`, since the owner may be the body
+    DcActionShared::BeginLeaving(bot);
     return true;
 }
 

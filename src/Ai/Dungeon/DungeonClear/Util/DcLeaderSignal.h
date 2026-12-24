@@ -29,7 +29,7 @@ public:
     // that holds a run wins, so the lead stays with the bot `dc on` reached.
     // Otherwise the winner is mod-playerbots' main tank (PlayerbotAI::
     // GetMainTankGuid: the member flagged Main Tank, else the first living tank
-    // in group order) when that is a candidate, so the playerbots raid
+    // within reach, in group order) when that is a candidate, so the playerbots raid
     // strategies and dungeon clear agree on who tanks first; when it is not (a
     // real player, a dead or non-tank member, or one on another map) the first
     // candidate in group order.
