@@ -138,8 +138,8 @@ namespace
                                    float* hpSum = nullptr);
 
     // Unlatch a scripted stage on an ABORT path — the two places that give a pack up
-    // to the normal walk-in engage (the tag watchdog and the navmesh wedge) rather
-    // than finishing it. EndCampFight is the success-side teardown and does much more
+    // to the normal walk-in engage (the tag watchdog and the navmesh wedge) and the
+    // one where the pack is gone before the tag — rather than finishing it. EndCampFight is the success-side teardown and does much more
     // (the fizzle latch, the pull-back flag); all an abort needs is to stop the plan
     // owning the run.
     //
@@ -1186,6 +1186,9 @@ bool DungeonClearPullAction::Execute(Event /*event*/)
                 // toward a pack nobody is pulling any more.
                 DcMovement::StopBot(bot, DcMovement::Stop::HardPin);
                 DcMovement::ClearMovementWait(bot);
+                // A scripted stage goes with its pack: left latched, it stands the advance and boss rungs down with
+                // no target left to pull, so nothing would drive the tank any more (see AbandonScriptedStage).
+                AbandonScriptedStage(pull);
                 DcSetPullPhase(context, DcPullPhase::Idle);
                 DC_PULL_DEBUG("[DC:{}] pull advancing: target gone -> idle",
                               bot->GetName());

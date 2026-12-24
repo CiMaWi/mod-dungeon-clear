@@ -1239,6 +1239,44 @@ namespace DungeonClearMath
     // construction.
     inline constexpr float TrailJumpGuard = 12.0f;
 
+    // The part of the trail a follower glides along: from the crumb where it stands (`nearIdx`) forward to the first
+    // crumb at least `lag` yards behind the tank (`lagIdx`). -1 where there is none.
+    struct TrailWindow
+    {
+        int   lagIdx = -1;
+        int   nearIdx = -1;
+        float nearDist = std::numeric_limits<float>::max();
+    };
+
+    // A follower this close to a crumb stands on that pass of the trail (the crumbs' spacing).
+    inline constexpr float TrailOnPass = 4.0f;
+
+    // The follower stands on the NEWEST pass of the trail that comes by it. The tank walks out of a dead end over the
+    // crumbs it walked in by; the nearest crumb of the whole trail may be one of the way in, and the window from
+    // there leads the follower into the dead end and out again.
+    inline TrailWindow FindTrailWindow(std::vector<Position> const& crumbs, Position const& tank,
+                                       Position const& follower, float lag)
+    {
+        TrailWindow window;
+        WalkTrailBack(crumbs, tank, TrailJumpGuard,
+            [&](TrailStep const& s) -> bool
+            {
+                if (s.along < lag)
+                    return true;  // still ahead of the lag point, not part of the window
+                if (window.lagIdx < 0)
+                    window.lagIdx = static_cast<int>(s.index);
+                float const d = follower.GetExactDist(&s.crumb);
+                if (d < window.nearDist)
+                {
+                    window.nearDist = d;
+                    window.nearIdx = static_cast<int>(s.index);
+                    return true;
+                }
+                return window.nearDist > TrailOnPass;  // past the crumb it stands on: older passes do not count
+            });
+        return window;
+    }
+
     // ---- off-line rejoin rung (DungeonClearAdvanceAction) -------------------
 
     // Is the bot off the corridor, WITH HYSTERESIS? The rejoin rung engages at

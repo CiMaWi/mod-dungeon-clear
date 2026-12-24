@@ -408,11 +408,13 @@ std::unique_ptr<DcTestRunJob> DcTestRunJob::CreateWithComp(Player* gm, DcTestDun
         return ObjectGuid::Empty;
     };
 
-    // Fill each slot with its drawn class, then start its async login. When the
-    // drawn class has no free pool character, substitute another class of the
-    // same role that does (and isn't already in the party) rather than fail —
-    // randomisation shouldn't abort a run just because one class is un-seeded.
-    // Only a role with no fillable class at all is fatal.
+    // Fill each slot with its drawn class. When the drawn class has no free pool
+    // character, substitute another class of the same role that does (and isn't
+    // already in the party) rather than fail — randomisation shouldn't abort a run
+    // just because one class is un-seeded. Only a role with no fillable class at
+    // all is fatal. The async logins start only once every slot has its character:
+    // a run refused here must not leave bots online that no job owns, and that the
+    // next attempt would miss in the pool.
     std::set<uint8> usedClasses;
     for (Slot& slot : job->_slots)
     {
@@ -452,6 +454,10 @@ std::unique_ptr<DcTestRunJob> DcTestRunJob::CreateWithComp(Player* gm, DcTestDun
         }
         slot.guid = guid;
         usedClasses.insert(slot.classId);
+    }
+
+    for (Slot const& slot : job->_slots)
+    {
         // Harness adds are exempt from Playerbots.MaxAddedBots. That cap is
         // playerbots' per-account limit on hand-added bots, and every run's
         // party is added under the one issuing GM (usually the test driver),

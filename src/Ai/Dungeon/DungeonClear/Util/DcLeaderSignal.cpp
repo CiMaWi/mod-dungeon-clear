@@ -15,7 +15,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <limits>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -1304,33 +1303,18 @@ bool DcLeaderSignal::GetLeaderScoutTrail(Player* bot, float lag, std::vector<Pos
     // Walk BACK along the trail (newest -> oldest) accumulating real walked
     // distance, exactly like GetLeaderScoutTrailPoint. Two indices fall out of
     // the walk:
-    //   * lagIdx  — the FIRST crumb at least `lag` yards behind the tank: the
-    //               forward (toward-tank) end of the follower's glide window.
-    //   * nearIdx — the crumb NEAREST the follower among the crumbs at/behind the
-    //               lag point: the near end the glide starts from.
+    //   * lagIdx: the FIRST crumb at least `lag` yards behind the tank: the
+    //             forward (toward-tank) end of the follower's glide window.
+    //   * nearIdx: the crumb the follower stands at, on the newest pass of the
+    //              trail that comes by it: the near end the glide starts from.
     // The window is then crumbs[nearIdx .. lagIdx] (increasing index == forward),
     // so the follower rides the trail from where it stands up to `lag`
     // behind the tank, never closing past the lag. A 3D segment > kJumpGuard is a
-    // drag/teleport seam — stop, nothing beyond it is contiguously behind the tank.
-    int lagIdx = -1;
-    int nearIdx = -1;
-    float nearDist = std::numeric_limits<float>::max();
-    DungeonClearMath::WalkTrailBack(
-        crumbs, tankPos, DungeonClearMath::TrailJumpGuard,
-        [&](DungeonClearMath::TrailStep const& s) -> bool
-        {
-            if (s.along < lag)
-                return true;  // still ahead of the lag point — not part of the window
-            if (lagIdx < 0)
-                lagIdx = static_cast<int>(s.index);
-            float const d = botPos.GetExactDist(&s.crumb);
-            if (d < nearDist)
-            {
-                nearDist = d;
-                nearIdx = static_cast<int>(s.index);
-            }
-            return true;
-        });
+    // drag/teleport seam: stop, nothing beyond it is contiguously behind the tank.
+    DungeonClearMath::TrailWindow const trail = DungeonClearMath::FindTrailWindow(crumbs, tankPos, botPos, lag);
+    int const lagIdx = trail.lagIdx;
+    int const nearIdx = trail.nearIdx;
+    float const nearDist = trail.nearDist;
 
     // No crumb as far back as `lag` (trail shorter than the lag), or the follower
     // is at/ahead of the lag crumb (already caught up): nothing to glide. Let the

@@ -514,6 +514,7 @@ bool DcDungeonQueueFillJob::RedrawSlot(std::size_t i)
                  _id, slot.plan.role, DcBotProvisioning::ClassToken(alt.classId),
                  DcBotProvisioning::ClassToken(slot.plan.classId));
 
+        ObjectGuid const old = slot.guid;
         slot.plan.classId = alt.classId;
         slot.plan.specName = alt.specName;
         slot.plan.fallbackSpec = alt.fallbackSpec;
@@ -522,9 +523,19 @@ bool DcDungeonQueueFillJob::RedrawSlot(std::size_t i)
         slot.relocated = false;
         slot.provisioned = false;
         slot.sanitized = false;
+        slot.attuned = false;
         slot.queueSent = false;
         slot.queued = false;
         slot.redrawn = true;
+
+        // The swapped-out character is logged in and no slot names it any more: TickReleasing would never find it.
+        if (old)
+            DcPoolBots::ReleaseBot(old, ObjectAccessor::FindPlayer(old),
+                                   DcSettings::GetBool(ObjectGuid::Empty, "DungeonQueueFill.LogoutOnRelease"),
+                                   "QUEUEFILL", _id);
+
+        // A swap after provisioning finished sends the walk back to this slot; TickProvisioning skips the others.
+        _provisionIdx = i;
         sRandomPlayerbotMgr.AddPlayerBot(slot.guid, 0);
         RememberRoster();
         return true;
@@ -724,6 +735,9 @@ void DcDungeonQueueFillJob::TickProvisioning()
         return;
     }
 
+    while (_provisionIdx < _slots.size() && _slots[_provisionIdx].provisioned)
+        ++_provisionIdx;
+
     if (_provisionIdx >= _slots.size())
     {
         EnterStage(Stage::Sanitizing);
@@ -795,6 +809,10 @@ void DcDungeonQueueFillJob::TickSanitizing()
     bool allReady = true;
     for (Slot& slot : _slots)
     {
+        // After a swap the other bots already stand in the queue: SanitizeCommon would take them out again.
+        if (slot.queued)
+            continue;
+
         Player* const bot = ObjectAccessor::FindPlayer(slot.guid);
         if (!bot || !bot->IsInWorld() || !GET_PLAYERBOT_AI(bot))
         {
