@@ -473,7 +473,6 @@ void DcLabManager::Stop(std::string* msg)
     std::size_t queued = 0;
     for (auto const& kv : _queues)
         queued += kv.second.size();
-    _queues.clear();
     std::size_t stopped = 0;
     for (Party const& p : _parties)
     {
@@ -481,6 +480,8 @@ void DcLabManager::Stop(std::string* msg)
         if (DcTestRunManager::Instance().Stop(p.hostRunId, &m))
             ++stopped;
     }
+    // After the parties: one stopped while still logging in hands its run back.
+    _queues.clear();
     _batches.clear();
     *msg = Acore::StringFormat("Lab stopped: {} queued run(s) dropped, {} party(ies) stopping", queued, stopped);
 }
