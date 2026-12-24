@@ -1034,7 +1034,7 @@ public:
         Player* const target = ObjectAccessor::FindPlayerByName(name, false);
         if (!target)
         {
-            handler->PSendSysMessage("No player named '%s' is online.", name.c_str());
+            handler->PSendSysMessage("No player named '{}' is online.", name);
             return true;
         }
 
@@ -1096,7 +1096,7 @@ public:
         Player* const target = ObjectAccessor::FindPlayerByName(name, false);
         if (!target)
         {
-            handler->PSendSysMessage("No player named '%s' is online.", name.c_str());
+            handler->PSendSysMessage("No player named '{}' is online.", name);
             return true;
         }
 
