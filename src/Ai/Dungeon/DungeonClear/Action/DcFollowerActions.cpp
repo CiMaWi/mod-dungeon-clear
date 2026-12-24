@@ -78,6 +78,9 @@ using namespace DcActionShared;
 
 namespace
 {
+    // The close follow's distance, at most
+    constexpr float FOLLOW_FAN_YARDS = 6.0f;
+
     // Trail-arrival tolerance. A follower gliding up the tank's breadcrumb trail
     // stops HOLDING once it is within this many yards of its target crumb, so its
     // true rest distance from the tank is the lag PLUS up to this slack. The
@@ -219,7 +222,8 @@ bool DungeonClearFollowTankAction::Execute(Event /*event*/)
     ObjectGuid& followedTank =
         context->GetValue<ObjectGuid>(DcKey::FollowedTank)->RefGet();
 
-    Player* tank = AI_VALUE(Player*, DcKey::PartyTank);
+    DcLeaderSignal::WayAhead const ahead = DcLeaderSignal::WayLeader(bot);
+    Player* const tank = ahead.leader;
     if (!tank || tank == bot)
     {
         // No DC tank: tear down the leftover continuous MoveFollow we
@@ -244,6 +248,11 @@ bool DungeonClearFollowTankAction::Execute(Event /*event*/)
         }
         return false;
     }
+
+    // Behind a person nothing of the run applies: it leads no transit, records no breadcrumbs, and the tank bot's old
+    // trail leads elsewhere. The follow finds its own way over the navmesh.
+    if (ahead.person)
+        return !bot->GetVehicle() && !YieldsToLoot() && FollowFan(tank);
 
     // Leader is dropping down a narrow one-way hole the followers can't path
     // (Wailing Caverns' return-fall off Verdan's shelf). HOLD here at the ledge
@@ -279,6 +288,11 @@ bool DungeonClearFollowTankAction::Execute(Event /*event*/)
         return true;
     }
 
+    return !YieldsToLoot() && FollowRun(tank);
+}
+
+bool DungeonClearFollowTankAction::YieldsToLoot()
+{
     // Loot yield (with commit-timeout). Followers run ONLY this action while DC
     // is active (their own DC is never enabled — `dc on` is tank-only — so the
     // advance/engage triggers are all inactive for them; follow-tank, relevance
@@ -330,7 +344,7 @@ bool DungeonClearFollowTankAction::Execute(Event /*event*/)
         // move that would drag the bot off the corpse.
         LOG_DEBUG("playerbots.dungeonclear", "[DC:{}] follow-tank yielding: loot in progress ({}ms)", bot->GetName(),
                   DcLootClockRules::Age(lootClock, lootNow));
-        return false;
+        return true;
     }
     if (lootClockResult == DcLootClockRules::Result::TimedOut || lootClockResult == DcLootClockRules::Result::Expired)
     {
@@ -344,6 +358,12 @@ bool DungeonClearFollowTankAction::Execute(Event /*event*/)
                      "[DC:{}] follow-tank loot-yield timed out after {}ms -> giving up on corpse, following",
                      bot->GetName(), DcLootClockRules::Age(lootClock, lootNow));
     }
+    return false;
+}
+
+bool DungeonClearFollowTankAction::FollowRun(Player* tank)
+{
+    ObjectGuid& followedTank = context->GetValue<ObjectGuid>(DcKey::FollowedTank)->RefGet();
 
     // A transit is driving the column to a published cursor: every branch below
     // positions against the TANK instead, and while the tank is snared behind its
@@ -636,10 +656,8 @@ bool DungeonClearFollowTankAction::Execute(Event /*event*/)
         }
     }
 
-    // Tighter cluster than default. Keeps followers in healer LOS and out
-    // of mob aggro-radius arcs during the advance. Default followDistance
-    // (~10yd) had them strung out by the time the tank engaged.
-    float const dist = std::min<float>(DC_PB_CONFIG(FollowDistance, followDistance), 6.0f);
+    // The fan's distance (FollowFan)
+    float const dist = std::min<float>(DC_PB_CONFIG(FollowDistance, followDistance), FOLLOW_FAN_YARDS);
 
     // Trail-follow. Stock Follow() / MoveFollow re-paths to the follow slot through
     // the core PathGenerator, so followers would each derive a parallel path of
@@ -734,9 +752,19 @@ bool DungeonClearFollowTankAction::Execute(Event /*event*/)
         }
     }
 
+    return FollowFan(tank);
+}
+
+bool DungeonClearFollowTankAction::FollowFan(Player* leader)
+{
+    // Tighter cluster than default. Keeps followers in healer LOS and out
+    // of mob aggro-radius arcs during the advance. Default followDistance
+    // (~10yd) had them strung out by the time the tank engaged.
+    float const dist = std::min<float>(DC_PB_CONFIG(FollowDistance, followDistance), FOLLOW_FAN_YARDS);
+
     // Remember who we're chasing so the teardown branch above can cancel this
     // continuous MoveFollow once the DC tank goes away.
-    followedTank = tank->GetGUID();
+    context->GetValue<ObjectGuid>(DcKey::FollowedTank)->RefGet() = leader->GetGUID();
     // Record that this player now carries a follow generator so the world-tick
     // orphan reaper can cancel it if the AI is deleted out from under us — a
     // self-bot leaving bot mode never runs the teardown branch above.
@@ -767,7 +795,7 @@ bool DungeonClearFollowTankAction::Execute(Event /*event*/)
                     ++sameMap;
         followDist = std::max(followDist, DcFormation::RingRadius(sameMap, followDist));
     }
-    return Follow(tank, followDist, angle);
+    return Follow(leader, followDist, angle);
 }
 
 bool DungeonClearFilterLootAction::Execute(Event /*event*/)

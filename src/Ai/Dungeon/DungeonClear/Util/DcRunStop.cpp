@@ -243,7 +243,7 @@ bool DcRunStop::HoldLifted(DcRunState const& run)
     return DcPartyRunRules::GoesOn(run.enabled, run.paused, run.held, run.pauseReason == HOLD_REASON);
 }
 
-bool DcRunStop::SetHeld(uint32 asker, bool held, bool withPerson)
+bool DcRunStop::SetHeld(uint32 asker, bool held, bool tellsPerson)
 {
     Player* const owner = OwnerOf(asker);
     if (!owner)
@@ -251,7 +251,7 @@ bool DcRunStop::SetHeld(uint32 asker, bool held, bool withPerson)
 
     DcRunState& run = DcRun::Of(GET_PLAYERBOT_AI(owner));
     run.held = held;
-    if (!withPerson || !run.paused || run.pausedDoor.IsEmpty() || run.needSaid)
+    if (!tellsPerson || !run.paused || run.pausedDoor.IsEmpty() || run.needSaid)
         return false;
 
     run.needSaid = true;

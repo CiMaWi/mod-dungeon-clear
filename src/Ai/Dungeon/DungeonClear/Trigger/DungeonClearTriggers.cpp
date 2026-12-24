@@ -1173,6 +1173,16 @@ bool DungeonClearDoorReopenedTrigger::IsActive()
 
 bool DungeonClearFollowTankTrigger::IsActive()
 {
+    if (!bot || bot->isDead())
+        return false;
+
+    // Behind a person (groups-3 GC15) only the bot's own fight stands the follow down: a member that does not see the
+    // person's enemy round a corner has no target there and would stand until the fight is over. With one in sight the
+    // stock assist outranks this rung. No camp: that is the tank's.
+    DcLeaderSignal::WayAhead const ahead = DcLeaderSignal::WayLeader(bot);
+    if (ahead.person)
+        return !DcCombatFlag::IsEngaged(bot);
+
     // MayDrive, not the raw flag — the follower half of the same hole S1356 closed
     // on the leader's eight driver triggers. A 45yd aura (the Arcatraz Eredar
     // room, entries 20879 / 20880) flags the whole party in with nothing aggroed;
@@ -1183,7 +1193,7 @@ bool DungeonClearFollowTankTrigger::IsActive()
     // four deaths, followers parked for 15 minutes 30yd behind). A REAL fight
     // still stands this rung down — that is
     // AnyPartyEngagement, and it is what lets a follower peel off and help tank.
-    if (!bot || bot->isDead() || !MayDrive(bot, context))
+    if (!MayDrive(bot, context))
         return false;
 
     // In advanced-pull mode the party HOLDS and leapfrogs camp-to-camp instead of
@@ -1203,8 +1213,7 @@ bool DungeonClearFollowTankTrigger::IsActive()
     // `tank != bot` guard below excludes only the leader (it doesn't follow
     // itself); a non-leader tank follows the leader out of combat just like any
     // DPS, then peels off to help tank once it enters combat (checked above).
-    Player* tank = AI_VALUE(Player*, DcKey::PartyTank);
-    if (tank && tank != bot)
+    if (ahead.leader && ahead.leader != bot)
     {
         // No distance gate: while DC is active on the tank, the follow-tank
         // action runs every non-combat tick. MovementAction::Follow yields a

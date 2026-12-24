@@ -211,7 +211,8 @@ public:
 
 // Fires on non-tank party bots when a tank in their party has DC enabled and
 // the bot is too far from that tank. Redirects follow from the player master
-// to the tank for the duration of the clear.
+// to the tank for the duration of the clear, or to the person of a dungeon
+// purpose's party while it goes first (DcLeaderSignal::WayLeader).
 class DungeonClearFollowTankTrigger : public Trigger
 {
 public:

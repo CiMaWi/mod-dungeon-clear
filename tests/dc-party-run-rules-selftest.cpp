@@ -60,6 +60,7 @@ void CasePerson()
     Check(StepOf({false, false, true, true, false, false}) == Step::None, "a run started before all were in");
     Check(StepOf({false, true, true, false, true, false}) == Step::Hold, "a hold does not rest the run");
     Check(StepOf({false, true, true, false, false, false}) == Step::Go, "a run without a hold rests");
+    Check(StepOf({false, true, true, true, false, true}) == Step::Hold, "the run goes on though the person goes first");
 }
 
 // The run's flags from tick to tick, as the pass, the trigger and the action set them

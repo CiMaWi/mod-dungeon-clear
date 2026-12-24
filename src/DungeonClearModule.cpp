@@ -603,7 +603,8 @@ namespace
     // a start (or a run already going) moves it to RUN_STEP, so a run is started at most once per purpose, also while
     // the members are still inside after its end. A refusal (no living tank, a member left) is tried again at the next
     // pass and logged once per asker. A party with a person (groups-3 GC14) starts at that person's word or own step
-    // (DungeonCompanyRules::MayStart), hears of a refusal once, and its running run rests while the person holds it.
+    // (DungeonCompanyRules::MayStart), hears of a refusal once, and its running run rests while the person holds it or
+    // goes first (GC15).
     // World thread, between map updates.
     bool IsRunBot(Player const* player)
     {
@@ -639,14 +640,16 @@ namespace
             party.withPerson = purpose.withPerson;
             party.mayStart = run.mayStart;
             party.held = run.held;
-            if (Player const* const first = purpose.withPerson && run.first
-                                                ? ObjectAccessor::FindConnectedPlayer(
-                                                      ObjectGuid::Create<HighGuid::Player>(run.first))
-                                                : nullptr)
-                party.personFirst = !IsRunBot(first);
+            // A person that goes first and logged out still does: its party waits
+            if (purpose.withPerson && run.first)
+            {
+                Player const* const first =
+                    ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(run.first));
+                party.personFirst = !first || !IsRunBot(first);
+            }
             DcPartyRunRules::Step const step = DcPartyRunRules::StepOf(party);
             if (party.started && DcRunStop::SetHeld(purpose.asker, step == DcPartyRunRules::Step::Hold,
-                                                    purpose.withPerson))
+                                                    purpose.withPerson && !party.personFirst))
                 GroupPurposeMgr::Instance().SayNeedsYou(groupId);
             if (step != DcPartyRunRules::Step::Start)
                 continue;

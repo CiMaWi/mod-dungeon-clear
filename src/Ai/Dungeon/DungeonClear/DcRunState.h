@@ -98,9 +98,9 @@ struct DcRunState
     // `paused`, which a wipe's retry or a manual resume lifts; then the trigger pauses the run again.
     bool        drain   = false;
 
-    // The person of the party said to wait (groups-3 GC14): set and lifted on the run's owner by the once-a-second
-    // pass over the dungeon purposes (world thread, DungeonClearModule.cpp), read beside `drain`: the run pauses
-    // itself with DcRunStop::HOLD_REASON, without an end, and goes on once the flag is off.
+    // The person of the party said to wait (groups-3 GC14) or goes first (GC15): set and lifted on the run's owner by
+    // the once-a-second pass over the dungeon purposes (world thread, DungeonClearModule.cpp), read beside `drain`: the
+    // run pauses itself with DcRunStop::HOLD_REASON, without an end, and goes on once the flag is off.
     bool        held    = false;
 
     // Why the last `dc` command was refused (DcRefuse); StartPartyRun reads it for a start nobody in the party asked

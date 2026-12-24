@@ -11,6 +11,9 @@
 
 // The leader-tank election rule, apart from the group walk that feeds it, so it
 // can be unit tested. DcLeaderSignal::FindLeaderTank builds the candidates.
+// Beside it the wider question behind whom a bot walks (groups-3 GC15), which a
+// person can answer too; DcLeaderSignal::WayLeader gathers its facts. Pinned by
+// tests/dc-leader-election-selftest.cpp.
 namespace DcLeaderElection
 {
     // An alive tank bot on the reference's map, in group order.
@@ -42,6 +45,37 @@ namespace DcLeaderElection
             if (candidates[i].mainTank)
                 return static_cast<int>(i);
         return candidates.empty() ? -1 : 0;
+    }
+
+    struct WayFacts
+    {
+        bool stays = false;        // the bot was told to stay
+        bool tankGoes = false;     // the elected tank's run is on and not paused
+        bool withPerson = false;   // the group is a dungeon purpose's party with a person
+        bool personFirst = false;  // DungeonCompanyRules::Facts::first is that person
+        bool held = false;         // the person said to wait
+        bool ends = false;         // the party takes the way out
+        bool personHere = false;   // the person is alive on the bot's map and in reach
+    };
+
+    enum class Way
+    {
+        Nobody,
+        Tank,
+        Person
+    };
+
+    // Behind whom a bot walks. The tank comes first: a run that is about to rest because the person takes the lead
+    // still ends its fight or sequence with the party behind it.
+    inline Way WayOf(WayFacts const& facts)
+    {
+        if (facts.stays)
+            return Way::Nobody;
+        if (facts.tankGoes)
+            return Way::Tank;
+
+        bool const follows = facts.withPerson && facts.personFirst && !facts.held && !facts.ends && facts.personHere;
+        return follows ? Way::Person : Way::Nobody;
     }
 }
 

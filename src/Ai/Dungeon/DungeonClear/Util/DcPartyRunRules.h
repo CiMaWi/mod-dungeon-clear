@@ -8,7 +8,7 @@
 
 // What the driver does with the run of a dungeon purpose's party (dungeons WD6b, groups-3 GC14): it starts a party of
 // bots once all are in, a party with a person at that person's word or own step, and holds the run while the person
-// says to wait. Game-free; the glue is DungeonClearModule.cpp's once-a-second pass. Pinned by
+// says to wait or goes first (GC15). Game-free; the glue is DungeonClearModule.cpp's once-a-second pass. Pinned by
 // tests/dc-party-run-rules-selftest.cpp.
 namespace DcPartyRunRules
 {
@@ -35,14 +35,14 @@ namespace DcPartyRunRules
         None,
         Start,
         Hold,  // the running run pauses, or stays paused, without an end
-        Go     // no hold of the person's is on the run
+        Go     // no hold of the person's is on the run, and it does not go first
     };
 
     inline Step StepOf(Party const& party)
     {
         // A hold ends with the person that said it: the bots it left behind go on
         if (party.started)
-            return party.withPerson && party.held ? Step::Hold : Step::Go;
+            return party.withPerson && (party.held || party.personFirst) ? Step::Hold : Step::Go;
         if (!party.allIn)
             return Step::None;
         if (!party.withPerson)
@@ -56,7 +56,7 @@ namespace DcPartyRunRules
     {
         None,
         Stop,   // the server stops (DcRunState::drain)
-        Person  // the person said to wait (DcRunState::held)
+        Person  // the person said to wait or goes first (DcRunState::held)
     };
 
     // The pause due where the run would begin a pull, an event or the next point

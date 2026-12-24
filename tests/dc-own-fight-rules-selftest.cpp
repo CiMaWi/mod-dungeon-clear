@@ -70,6 +70,13 @@ int main()
     Check(!Refuses(Facts(false, false, false, false)), "outside an instance: its own AI decides");
     Check(!Refuses(Facts(false, true, true, true)), "outside an instance, stale run facts: its own AI decides");
 
+    // A person's dungeon party has no run while the person goes first, or before the start (groups-3 GC15).
+    DcOwnFightRules::Facts person;
+    person.personsParty = true;
+    Check(!Refuses(person), "outside an instance a person's party: its own AI decides");
+    person.inInstance = true;
+    Check(Refuses(person), "inside with a person and no run: the person decides every pull");
+
     std::cout << "dc-own-fight-rules: " << passed << " passed, " << failed << " failed\n";
     return failed == 0 ? 0 : 1;
 }
