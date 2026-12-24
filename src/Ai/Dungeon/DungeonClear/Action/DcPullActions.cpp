@@ -139,9 +139,9 @@ namespace
 
     // Unlatch a scripted stage on an ABORT path — the two places that give a pack up
     // to the normal walk-in engage (the tag watchdog and the navmesh wedge) and the
-    // one where the pack is gone before the tag — rather than finishing it. EndCampFight is the success-side teardown and does much more
-    // (the fizzle latch, the pull-back flag); all an abort needs is to stop the plan
-    // owning the run.
+    // one where the pack is gone before the tag — rather than finishing it. EndCampFight
+    // is the success-side teardown and does much more (the fizzle latch, the pull-back
+    // flag); all an abort needs is to stop the plan owning the run.
     //
     // Skipping it is what turned a bounded, recoverable abort into a permanent freeze.
     // A latched stage short-circuits every gate above it: ScriptedPullRegistry::Find
