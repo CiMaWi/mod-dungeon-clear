@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "Ai/Dungeon/DungeonClear/Util/DcExitRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
 
 // The party's way out after a finished run (dungeons WD25-i, WD.39): a finished all-bot party leaves as one group.
 // The leader chooses the door once; the run does not end at its last boss but goes on to that door as its last leg,
@@ -255,6 +256,33 @@ namespace DcWalkOutRules
         if (!RunEndsAfterHold(retryDue, missingOverdue, endsRun))
             return retryDue ? AfterHold::Retry : AfterHold::Wait;
         return stage == Stage::NotStarted && allBots && door ? AfterHold::LeaveTogether : AfterHold::End;
+    }
+
+    // === The same with a person in the party (groups-3 GC17, GC.9) ===
+    // No wipe ends the run or takes the party out: it regroups every time, and its purpose asks to try again or, after
+    // a second wipe at one place and with members missing, whether to leave. The driver only waits for the answer.
+
+    inline AtWipe OnWipeDecided(bool ends, bool holdEndsRun, Stage stage, DcWipeRules::Party party)
+    {
+        return party == DcWipeRules::Party::Person
+                   ? AtWipe::Retry
+                   : OnWipeDecided(ends, holdEndsRun, stage, party == DcWipeRules::Party::Bots);
+    }
+
+    inline bool AsksDoorAfterHold(bool retryDue, bool missingOverdue, bool endsRun, Stage stage,
+                                  DcWipeRules::Party party)
+    {
+        return party != DcWipeRules::Party::Person &&
+               AsksDoorAfterHold(retryDue, missingOverdue, endsRun, stage, party == DcWipeRules::Party::Bots);
+    }
+
+    // answered: no wipe waits for the person's word or own step any more (DungeonCompanyRules::Facts::again)
+    inline AfterHold OnHoldStep(bool retryDue, bool missingOverdue, bool endsRun, Stage stage,
+                                DcWipeRules::Party party, uint32_t door, bool answered)
+    {
+        if (party != DcWipeRules::Party::Person)
+            return OnHoldStep(retryDue, missingOverdue, endsRun, stage, party == DcWipeRules::Party::Bots, door);
+        return answered && (retryDue || missingOverdue) ? AfterHold::Retry : AfterHold::Wait;
     }
 
     // The roster's answer once a wiped run's way out ended (reached or overdue): none, so the all-cleared tick ends

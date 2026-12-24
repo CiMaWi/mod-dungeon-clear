@@ -66,7 +66,13 @@ namespace DcRezDecision
         // downs below mean "carry on short-handed", and with THIS member the corpse
         // nobody can carry on: the run only ticks on its leader. See LeaderCorpse.
         bool isLeader = false;
+        // A dead person that has had its raise for this death (groups-3 GC17): it takes the offer, or runs back
+        // itself. Never offered twice, so a person that declined is left in peace.
+        bool offered = false;
     };
+
+    // Whether a bot may walk to this corpse and raise it now
+    inline bool Raisable(Member const& m) { return m.isDead && !m.offered; }
 
     // A corpse the recovery skips because walking to it walks into an unpulled pack.
     // Never the leader's: standing down over it leaves nobody to carry on — in
@@ -150,7 +156,8 @@ namespace DcRezDecision
         TimedOut,        // out-of-combat recovery clock expired
         BlockedWaiting,  // the instance forbids resurrection — hold, it may lift
         BlockedStandDown, // ...it did not lift; carry on short-handed, do not disable
-        UnsafeStandDown   // every corpse lies among idle hostiles; carry on short-handed
+        UnsafeStandDown,  // every corpse lies among idle hostiles; carry on short-handed
+        PersonDecides     // only persons lie dead, each with its offer: theirs to answer, nothing to recover
     };
 
     struct Result
@@ -183,7 +190,7 @@ namespace DcRezDecision
             int firstDead = -1, deadTank = -1;
             for (std::size_t i = 0; i < members.size(); ++i)
             {
-                if (!members[i].isDead || (skipUnsafe && SkipAsUnsafe(members[i])))
+                if (!members[i].isDead || (skipUnsafe && (!Raisable(members[i]) || SkipAsUnsafe(members[i]))))
                     continue;
                 if (members[i].isHealerRole)
                     return static_cast<int>(i);
@@ -211,7 +218,7 @@ namespace DcRezDecision
             for (std::size_t i = 0; i < members.size(); ++i)
             {
                 Member const& m = members[i];
-                if (!m.isDead || SkipAsUnsafe(m))
+                if (!Raisable(m) || SkipAsUnsafe(m))
                     continue;
                 if (healerPass != m.isHealerRole)
                     continue;
@@ -282,6 +289,17 @@ namespace DcRezDecision
         {
             r.outcome = in.regroupOnWipe ? Outcome::Regroup : Outcome::Disable;
             r.reason = Reason::Wipe;
+            return r;
+        }
+
+        // Every dead member is a person that has had its offer: no clock runs for it and nobody stands over the body.
+        // Its party waits for it by its purpose (DungeonCompanyRules::Wait::Dead).
+        bool anyRaisable = false;
+        for (Member const& m : members)
+            anyRaisable = anyRaisable || Raisable(m);
+        if (!anyRaisable)
+        {
+            r.reason = Reason::PersonDecides;
             return r;
         }
 
@@ -443,7 +461,7 @@ namespace DcRezDecision
         {
             bool anySafeCorpse = false;
             for (Member const& m : members)
-                anySafeCorpse = anySafeCorpse || (m.isDead && !SkipAsUnsafe(m));
+                anySafeCorpse = anySafeCorpse || (Raisable(m) && !SkipAsUnsafe(m));
             if (!anySafeCorpse)
             {
                 r.targetIdx = PickTarget(members);
@@ -472,6 +490,18 @@ namespace DcRezDecision
         if (botRezzer >= 0)
             r.pairs = PickPairs(members);
         return r;
+    }
+
+    // Whether the verdict ends the run or regroups the raid (the disable-on-death rung). runsBack: a 5-man party whose
+    // bodies release on their own ways back (dungeons WD19), so the want of a raiser ends nothing. withPerson: a
+    // dungeon purpose with a person, whose run no death ends (groups-3 GC17, GC.9); a raid's regroup ends none
+    inline bool DeathActs(Result const& verdict, bool runsBack, bool withPerson)
+    {
+        if (verdict.outcome == Outcome::Regroup)
+            return true;
+        if (verdict.outcome != Outcome::Disable || withPerson)
+            return false;
+        return !(runsBack && verdict.reason == Reason::NoRezzer);
     }
 }
 

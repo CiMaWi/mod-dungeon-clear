@@ -16,6 +16,8 @@
 #include <utility>
 #include <vector>
 
+#include "Ai/Dungeon/DungeonClear/Util/DcRezDecision.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcWalkOutRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
 
 namespace
@@ -355,10 +357,448 @@ Sweep Generated(int count)
     }
     return sweep;
 }
+
+// === The same with a person (groups-3 GC17, GC.9) ===
+// Four bots, one of them the run's owner, and a person that has no AI: nothing marks it, nothing moves it, and it comes
+// back early, late or never. The purpose looks once per step (DungeonCompanyRules::See, its own selftest) and counts
+// the wipes; a word counts when the person says it inside after the last one. Invariants: no death ends the run, no
+// bot takes the stock way or leaves; after a wipe the run goes again only on the person's word, and then it does once
+// the bots are back; a party that lived on needs no word.
+enum class Act : uint8_t
+{
+    Die,
+    Release,
+    Rise,
+    GiveUp,  // the ghost's bound passed: risen by the spirit healer, alive outside
+    WalkIn,  // and in again on foot
+    Say,     // the person's word
+};
+
+struct Beside
+{
+    static constexpr std::size_t PERSON = 4;
+    enum class At : uint8_t
+    {
+        Alive,
+        Body,
+        Ghost,
+        Outside,
+    };
+
+    struct One
+    {
+        At at = At::Alive;
+        bool way = false;
+        bool alone = false;
+        uint32_t wipesThen = 0;
+    };
+
+    DcWipeRules::Party party = DcWipeRules::PartyOf(false, true);
+    std::array<One, 5> m;
+    std::size_t owner = 0;
+    bool awaits = false;  // the run paused for its owner
+    bool hold = false;
+    bool ended = false;
+    bool stock = false;
+    bool left = false;
+    bool gaveUp = false;  // the owner
+    int decided = 0;      // wipes the driver decided
+    // The purpose's
+    bool lived = true;
+    uint32_t wipes = 0;
+    uint32_t went = 0;
+    bool word = false;
+    bool unasked = false;  // the run went on after a wipe without a word
+
+    bool Lives(std::size_t self) const
+    {
+        for (std::size_t j = 0; j < m.size(); ++j)
+            if (j != self && m[j].at == At::Alive)
+                return true;
+        return false;
+    }
+
+    bool Going() const { return !awaits && !hold && !ended; }
+
+    void MarkWays()
+    {
+        for (std::size_t j = 0; j < PERSON; ++j)
+            if (m[j].at != At::Ghost && m[j].at != At::Outside)
+                m[j].way = true, m[j].alone = false;
+    }
+
+    void Decide()
+    {
+        ++decided;
+        // As a second wipe at one place, the case that ends a bots' run
+        switch (DcWalkOutRules::OnWipeDecided(true, hold, DcWalkOutRules::Stage::NotStarted, party))
+        {
+            case DcWalkOutRules::AtWipe::Retry:
+                hold = true;
+                awaits = false;
+                return;
+            default:
+                ended = true;
+        }
+    }
+
+    void Body(std::size_t i)
+    {
+        One& self = m[i];
+        if (self.way || !DcWipeRules::BotsRunBack(party))
+            return;
+        bool const ownerHere = m[owner].at == At::Alive || m[owner].at == At::Body;
+        switch (DcWipeRules::OnBody(DcWipeRules::RunLive(party, ownerHere, false), Lives(i), false))
+        {
+            case DcWipeRules::Death::Alone:
+                self.way = self.alone = true;
+                self.wipesThen = wipes;
+                awaits = awaits || i == owner;
+                return;
+            case DcWipeRules::Death::Wipe:
+                if (ownerHere)
+                    Decide();
+                MarkWays();
+                return;
+            default:
+                return;
+        }
+    }
+
+    void Tick(std::size_t i)
+    {
+        One& self = m[i];
+        if (i == PERSON || ended)
+            return;
+        if (self.at == At::Body)
+            Body(i);
+        if (self.at != At::Alive)
+            return;
+        if (self.way)
+        {
+            bool const alone = self.alone;
+            self.way = self.alone = false;
+            // Whom the bot finds alive inside vouches, also a person just risen
+            bool const livedOn = DcWipeRules::LivedOn(party, Lives(i), self.wipesThen, wipes);
+            switch (DcWipeRules::OnRisen(i == owner, alone, true, false, livedOn))
+            {
+                case DcWipeRules::Rise::Wipe:
+                    Decide();
+                    break;
+                case DcWipeRules::Rise::Rejoin:
+                    awaits = awaits && i != owner;
+                    break;
+                case DcWipeRules::Rise::Leave:
+                    left = true;
+                    break;
+                default:
+                    break;
+            }
+        }
+        if (i != owner || !hold)
+            return;
+        bool back = true;
+        for (std::size_t j = 0; j < m.size(); ++j)
+            back = back && (!DcWipeRules::HoldCounts(party, j != PERSON, true) || m[j].at == At::Alive);
+        switch (DcWalkOutRules::OnHoldStep(back, !back, true, DcWalkOutRules::Stage::NotStarted, party, 22u,
+                                           back && went == wipes))
+        {
+            case DcWalkOutRules::AfterHold::Retry:
+                hold = false;
+                break;
+            case DcWalkOutRules::AfterHold::Wait:
+                break;
+            default:
+                ended = true;
+        }
+    }
+
+    void Do(std::size_t i, Act act)
+    {
+        One& self = m[i];
+        switch (act)
+        {
+            case Act::Die:
+                if (self.at == At::Alive)
+                    self.at = At::Body;
+                return;
+            case Act::Release:
+                if (self.at != At::Body)
+                    return;
+                Tick(i);
+                stock = stock || (i != PERSON && !self.way);
+                self.at = At::Ghost;
+                return;
+            case Act::Rise:
+                if (self.at == At::Ghost)
+                    self.at = At::Alive;
+                return;
+            case Act::GiveUp:
+                if (self.at != At::Ghost || !self.way)
+                    return;
+                switch (DcWipeRules::OnGiveUp(party, i == owner, self.alone, Lives(i)))
+                {
+                    case DcWipeRules::GiveUp::Hold:
+                        hold = gaveUp = true;
+                        awaits = false;
+                        break;
+                    case DcWipeRules::GiveUp::Healer:
+                        break;
+                    default:
+                        ended = true;
+                }
+                self.way = self.alone = false;
+                self.at = At::Outside;
+                return;
+            case Act::WalkIn:
+                if (self.at == At::Outside)
+                    self.at = At::Alive;
+                return;
+            case Act::Say:
+                word = word || m[PERSON].at == At::Alive;
+                return;
+        }
+    }
+
+    // The purpose's look
+    void Look()
+    {
+        bool lives = false;
+        bool dead = false;
+        bool bots = true;
+        for (std::size_t j = 0; j < m.size(); ++j)
+        {
+            lives = lives || m[j].at == At::Alive;
+            dead = dead || m[j].at == At::Body || m[j].at == At::Ghost;
+            bots = bots && (j == PERSON || m[j].at == At::Alive);
+        }
+        if (lived && !lives && dead)
+        {
+            ++wipes;
+            word = false;
+        }
+        lived = lives;
+        if (bots && word)
+            went = wipes;
+        unasked = unasked || (wipes && !word && Going() && m[owner].at == At::Alive && !m[owner].way);
+        left = left || DcWipeRules::AwayWaitEnds(party, false);
+    }
+};
+
+struct BesideSweep
+{
+    int orders = 0;
+    int wiped = 0;
+    int never = 0;
+    int early = 0;  // the person back before the owner, after a wipe
+    int gaveUp = 0;
+    int ended = 0;
+    int stock = 0;
+    int unasked = 0;
+    int stuck = 0;
+    int decided = 0;
+};
+
+// One party's order: every bot dies with a chance and comes back in one of two ways, the person perhaps never; the
+// person says its word at random moments, and in half the orders once more at the end
+BesideSweep GeneratedBeside(int count)
+{
+    BesideSweep sweep;
+    std::mt19937 rng(20261224u);
+    for (int n = 0; n < count; ++n)
+    {
+        Beside run;
+        run.owner = static_cast<std::size_t>(n) % 4u;
+        std::array<std::vector<Act>, 5> lines;
+        for (std::size_t i = 0; i < 5; ++i)
+        {
+            if (rng() % 100u >= 90u)
+                continue;
+            lines[i] = {Act::Die, Act::Release};
+            bool const comes = i != Beside::PERSON || rng() % 100u < 60u;
+            if (i != Beside::PERSON && rng() % 100u < 20u)
+                lines[i].insert(lines[i].end(), {Act::GiveUp, Act::WalkIn});
+            else if (comes)
+                lines[i].push_back(Act::Rise);
+        }
+        for (uint32_t said = rng() % 3u; said > 0; --said)
+            lines[Beside::PERSON].insert(lines[Beside::PERSON].begin() + rng() % (lines[Beside::PERSON].size() + 1),
+                                         Act::Say);
+        std::array<std::size_t, 5> next{};
+        bool personFirst = false;
+        auto const step = [&run, &rng](std::vector<std::pair<std::size_t, Act>> const& acts)
+        {
+            for (auto const& [i, act] : acts)
+                run.Do(i, act);
+            std::array<std::size_t, 5> order{0, 1, 2, 3, 4};
+            for (std::size_t k = order.size(); k > 1; --k)
+                std::swap(order[k - 1], order[rng() % k]);
+            bool const looksFirst = rng() % 2u;
+            if (looksFirst)
+                run.Look();
+            for (std::size_t i : order)
+                run.Tick(i);
+            if (!looksFirst)
+                run.Look();
+        };
+        for (;;)
+        {
+            std::vector<std::size_t> open;
+            for (std::size_t i = 0; i < 5; ++i)
+                if (next[i] < lines[i].size())
+                    open.push_back(i);
+            if (open.empty())
+                break;
+            std::vector<std::pair<std::size_t, Act>> acts;
+            std::size_t const i = open[rng() % open.size()];
+            acts.emplace_back(i, lines[i][next[i]++]);
+            // Two at one blow
+            std::size_t const other = open[rng() % open.size()];
+            if (other != i && acts[0].second == Act::Die && lines[other][next[other]] == Act::Die)
+                acts.emplace_back(other, lines[other][next[other]++]);
+            step(acts);
+            personFirst = personFirst || (run.wipes && run.m[Beside::PERSON].at == Beside::At::Alive &&
+                                          run.m[run.owner].at == Beside::At::Ghost);
+        }
+        bool const inside = run.m[Beside::PERSON].at == Beside::At::Alive;
+        if (inside && rng() % 2u)
+            step({{Beside::PERSON, Act::Say}});
+        for (int round = 0; round < 3; ++round)
+            step({});
+
+        ++sweep.orders;
+        sweep.wiped += run.wipes ? 1 : 0;
+        sweep.never += run.wipes && !inside ? 1 : 0;
+        sweep.early += personFirst ? 1 : 0;
+        sweep.gaveUp += run.gaveUp ? 1 : 0;
+        sweep.ended += run.ended || run.left ? 1 : 0;
+        sweep.stock += run.stock ? 1 : 0;
+        sweep.unasked += run.unasked ? 1 : 0;
+        // In the end every bot is inside again: it goes on exactly when nothing waits for the person
+        sweep.stuck += run.Going() != (!run.wipes || run.word) ? 1 : 0;
+        sweep.decided += !run.gaveUp && run.decided != static_cast<int>(run.wipes) ? 1 : 0;
+    }
+    return sweep;
+}
+
+void PersonRules()
+{
+    using namespace DcWipeRules;
+    using DcWalkOutRules::AfterHold;
+    using DcWalkOutRules::AtWipe;
+    using DcWalkOutRules::Stage;
+    using Whose = DcWipeRules::Party;
+
+    Whose const person = PartyOf(false, true);
+    Check(PartyOf(true, false) == Whose::Bots && PartyOf(false, false) == Whose::Other,
+          "bots alone, and a player's group without a purpose, are what they were");
+    Check(person == Whose::Person && PartyOf(true, true) == Whose::Person,
+          "a dungeon with a person is its party's, also while the person is logged out");
+    Check(BotsRunBack(Whose::Bots) && BotsRunBack(person) && !BotsRunBack(Whose::Other),
+          "who runs back: bots alone and beside a person, not in another player's group");
+    Check(RunLive(person, false, false) && !RunLive(Whose::Bots, false, false) && RunLive(Whose::Bots, false, true),
+          "a person's party runs back without a run too, bots alone only to a live one");
+    Check(!HoldCounts(person, false, true) && !HoldCounts(person, true, false) && HoldCounts(person, true, true) &&
+              HoldCounts(Whose::Bots, true, false),
+          "the hold beside a person counts the bots that go in");
+
+    for (bool const ends : {false, true})
+        for (bool const holdEnds : {false, true})
+            for (Stage const stage : {Stage::NotStarted, Stage::Walking, Stage::Ended})
+            {
+                Check(OnWipeDecided(ends, holdEnds, stage, person) == AtWipe::Retry,
+                      "a person's party regroups after every wipe");
+                Check(OnWipeDecided(ends, holdEnds, stage, Whose::Bots) == OnWipeDecided(ends, holdEnds, stage, true) &&
+                          OnWipeDecided(ends, holdEnds, stage, Whose::Other) ==
+                              OnWipeDecided(ends, holdEnds, stage, false),
+                      "the others decide a wipe as before");
+                for (int due = 0; due < 3; ++due)
+                    for (bool const answered : {false, true})
+                    {
+                        bool const retry = due == 1;
+                        bool const missing = due == 2;
+                        Check(OnHoldStep(retry, missing, ends, stage, person, 22u, answered) ==
+                                      (due && answered ? AfterHold::Retry : AfterHold::Wait) &&
+                                  !AsksDoorAfterHold(retry, missing, ends, stage, person),
+                              "beside a person the hold ends in a retry on its word, or lasts");
+                        Check(OnHoldStep(retry, missing, ends, stage, Whose::Bots, 22u, answered) ==
+                                      OnHoldStep(retry, missing, ends, stage, true, 22u) &&
+                                  AsksDoorAfterHold(retry, missing, ends, stage, Whose::Bots) ==
+                                      AsksDoorAfterHold(retry, missing, ends, stage, true),
+                              "the bots' hold ends as before, whatever is answered");
+                    }
+            }
+
+    BesideSweep const sweep = GeneratedBeside(30000);
+    std::cout << "beside a person: " << sweep.orders << " orders, " << sweep.wiped << " wiped, " << sweep.never
+              << " never back, " << sweep.early << " back before the owner, " << sweep.gaveUp << " owners gave up\n";
+    Check(sweep.wiped > 5000 && sweep.orders - sweep.wiped > 5000 && sweep.never > 1500 && sweep.early > 500 &&
+              sweep.gaveUp > 1500,
+          "the generator covers a person that comes back early, late and never");
+    Check(sweep.ended == 0, "no order of deaths ends its run or sends a bot out: " + std::to_string(sweep.ended));
+    Check(sweep.stock == 0, "no bot takes the stock way: " + std::to_string(sweep.stock));
+    Check(sweep.unasked == 0, "no try after a wipe without the word: " + std::to_string(sweep.unasked));
+    Check(sweep.stuck == 0, "with the word, or without a wipe, it goes on: " + std::to_string(sweep.stuck));
+    Check(sweep.decided == 0, "one decision per wipe: " + std::to_string(sweep.decided));
+}
+
+// The raise of a person, and what a death may do to its run
+void PersonRaise()
+{
+    using namespace DcRezDecision;
+    auto const dead = [](bool bot, bool offered = false, bool unsafe = false)
+    {
+        DcRezDecision::Member member;
+        member.isDead = true;
+        member.isBot = bot;
+        member.offered = offered;
+        member.corpseUnsafe = unsafe;
+        return member;
+    };
+    DcRezDecision::Member healer;
+    healer.isBot = healer.canRezClass = healer.isHealerRole = true;
+    DcRezDecision::Member tank;
+    tank.isBot = tank.isTankRole = true;
+    Inputs in;
+    in.nowMs = 200000u;
+    in.pendingSinceMs = 190000u;
+
+    Result const first = Decide(in, {dead(false), healer, tank});
+    Check(first.outcome == Outcome::Hold && first.reason == Reason::Recovering && first.targetIdx == 0,
+          "a bot healer raises a dead person as it does a member");
+    Result const offered = Decide(in, {dead(false, true), healer, tank});
+    Check(offered.outcome == Outcome::None && offered.reason == Reason::PersonDecides && offered.pairs.empty(),
+          "once per death: a person that had its offer is left to answer it");
+    in.pendingSinceMs = 1u;
+    Check(Decide(in, {dead(false, true), healer, tank}).outcome == Outcome::None, "and no clock runs out over it");
+    in.pendingSinceMs = 190000u;
+    Result const both = Decide(in, {dead(false, true), dead(true), healer});
+    Check(both.outcome == Outcome::Hold && both.targetIdx == 1 && both.pairs.size() == 1 && both.pairs[0].second == 1,
+          "a dead bot beside it is raised");
+    Check(Decide(in, {dead(false, true), dead(true, false, true), healer}).reason == Reason::UnsafeStandDown,
+          "one offered and one out of reach: nobody walks");
+    Check(Decide(in, {dead(false, true), dead(true, true)}).reason == Reason::Wipe, "all dead stays a wipe");
+
+    for (Reason const reason : {Reason::Wipe, Reason::NoRezzer, Reason::TimedOut})
+    {
+        Result verdict;
+        verdict.outcome = Outcome::Disable;
+        verdict.reason = reason;
+        Check(!DeathActs(verdict, true, true) && !DeathActs(verdict, false, true), "no death ends a person's run");
+        Check(DeathActs(verdict, false, false) && DeathActs(verdict, true, false) == (reason != Reason::NoRezzer),
+              "the bots' runs end as before");
+    }
+    Result regroup;
+    regroup.outcome = Outcome::Regroup;
+    Check(DeathActs(regroup, false, true) && DeathActs(regroup, false, false), "a raid regroups with a person too");
+    Check(!DeathActs(first, true, true) && !DeathActs(first, true, false), "a recovery under way ends nothing");
+}
 }  // namespace
 
 int main()
 {
+    PersonRules();
+    PersonRaise();
     using DcWipeRules::Hold;
     using DcWipeRules::Next;
 
