@@ -15,14 +15,18 @@ namespace DcAssistPickRules
     {
         bool seen = false;   // in its line of sight
         float yards = 0.0f;  // in the plane
+        bool held = false;   // by a control that damage breaks, or banished
     };
 
-    // Whether left is taken before right. An enemy in sight comes first, and of two the kill order every damage dealer
-    // uses decides: before() asks it. One out of sight the follower has to walk to: the nearer one, the shorter way
-    // into the fight, where the kill order then chooses among what it sees
+    // Whether left is taken before right. A held enemy comes last: the follower's attack would end the control. An
+    // enemy in sight comes before one out of it, and of two in sight the kill order every damage dealer uses decides:
+    // before() asks it. One out of sight the follower has to walk to: the nearer one, the shorter way into the fight,
+    // where the kill order then chooses among what it sees
     template <class Before>
     bool Sooner(Place const& left, Place const& right, Before const& before)
     {
+        if (left.held != right.held)
+            return right.held;
         if (left.seen != right.seen)
             return left.seen;
         return left.seen ? before() : left.yards < right.yards;

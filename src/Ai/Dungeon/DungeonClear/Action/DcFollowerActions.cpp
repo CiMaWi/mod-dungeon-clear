@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "CombatTarget.h"
 #include "Creature.h"
 #include "CreatureTargets.h"
 #include "DBCStores.h"
@@ -1233,7 +1234,8 @@ namespace
     // PartyMaxSpread of the tank so this stays "the tank's fight", not a far skirmish.
     // First is the one the kill order for creatures names (CreatureTargetRules.h), as
     // for every damage dealer; of those out of sight the nearest
-    // (DcAssistPickRules.h). The one marked with the moon is left for control.
+    // (DcAssistPickRules.h). One held by a control comes last of all, and the one marked
+    // with the moon is left for control.
     //
     // "REACHABLE" was a promise this comment made and the code did not keep: there
     // was no level test at all. While the party's own pack is alive that costs
@@ -1268,28 +1270,13 @@ namespace
         DcAssistPickRules::Place bestPlace;
         CreatureTargetRules::Facts bestFacts;
         std::optional<CreatureTargetReader> reader;  // made for the first candidate
-        auto consider = [&](Unit* u)
+        PlayerbotAI* const botAI = GET_PLAYERBOT_AI(bot);
+        auto const joinable = [&](Unit* u)
         {
-            // several members can have the same holder
-            if (!u || u == best || !u->IsAlive() || u->GetMapId() != bot->GetMapId())
-                return;
-            if (moon && u->GetGUID() == moon)
-                return;
-            if (!bot->IsValidAttackTarget(u))
-                return;
-            if (!reader)
-                reader.emplace(GET_PLAYERBOT_AI(bot));
-            DcAssistPickRules::Place const place{bot->IsWithinLOSInMap(u), bot->GetExactDist2d(u)};
-            CreatureTargetRules::Facts const facts = reader->Read(u);
-            if (best &&
-                !DcAssistPickRules::Sooner(
-                    place, bestPlace,
-                    [&] { return CreatureTargetRules::Before(facts, bestFacts, reader->TankInReach()); }))
-                return;
             // A holder this bot was refused every route to (the assist camp's
             // no-LOS close-in, AssistCloseGivenUp) is no fight it can join.
             if (approach.AssistGivenUp(u->GetGUID(), now))
-                return;
+                return false;
             // CHEAPEST LAST: only a candidate that would actually WIN the rank pays
             // for the probe, and the same-level answer is one float compare — so a
             // fight on one floor, which is nearly every fight in nearly every
@@ -1301,7 +1288,32 @@ namespace
             // formation overhead flagging a forty-man through the floor — that is a
             // dozen Detour queries, on every follower, on every tick, for the same
             // dozen candidates. The answer cannot change inside one tick.
-            if (!DcTickMemoAccess::LevelReachable(bot, context, u))
+            return DcTickMemoAccess::LevelReachable(bot, context, u);
+        };
+        auto consider = [&](Unit* u)
+        {
+            // several members can have the same holder
+            if (!u || u == best || !u->IsAlive() || u->GetMapId() != bot->GetMapId())
+                return;
+            if (moon && u->GetGUID() == moon)
+                return;
+            if (!bot->IsValidAttackTarget(u))
+                return;
+            // The first candidate is asked before anything is read of it: while none passes, as with a
+            // formation on another floor, a tick costs this memoised answer and no sight test per holder.
+            if (!best && !joinable(u))
+                return;
+            if (!reader)
+                reader.emplace(botAI);
+            bool const held = CombatTarget::RefusedForControl(botAI, u) || CombatTarget::BreakableControl(botAI, u);
+            DcAssistPickRules::Place const place{bot->IsWithinLOSInMap(u), bot->GetExactDist2d(u), held};
+            CreatureTargetRules::Facts const facts = reader->Read(u);
+            if (best &&
+                !DcAssistPickRules::Sooner(
+                    place, bestPlace,
+                    [&] { return CreatureTargetRules::Before(facts, bestFacts, reader->TankInReach()); }))
+                return;
+            if (best && !joinable(u))
                 return;
             best = u;
             bestPlace = place;

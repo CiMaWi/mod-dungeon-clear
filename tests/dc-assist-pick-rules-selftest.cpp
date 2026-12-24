@@ -32,6 +32,8 @@ constexpr Place NEAR_SEEN{true, 5.0f};
 constexpr Place FAR_SEEN{true, 25.0f};
 constexpr Place NEAR_UNSEEN{false, 5.0f};
 constexpr Place FAR_UNSEEN{false, 25.0f};
+constexpr Place HELD_SEEN{true, 5.0f, true};
+constexpr Place HELD_UNSEEN{false, 5.0f, true};
 
 bool Yes() { return true; }
 bool No() { return false; }
@@ -45,6 +47,9 @@ int main()
     Check(!Sooner(NEAR_UNSEEN, FAR_SEEN, Yes), "one out of sight never before one in sight");
     Check(Sooner(NEAR_UNSEEN, FAR_UNSEEN, No), "two out of sight: the nearer one");
     Check(!Sooner(FAR_UNSEEN, NEAR_UNSEEN, Yes), "two out of sight: not the farther one, whatever the kill order says");
+    Check(!Sooner(HELD_SEEN, FAR_UNSEEN, Yes), "a held one never before a free one, though it alone is in sight");
+    Check(Sooner(FAR_SEEN, HELD_SEEN, No), "a free one before a held one, whatever the kill order says");
+    Check(Sooner(HELD_SEEN, HELD_UNSEEN, No), "two held ones: the one in sight");
     Check(!Sooner(NEAR_UNSEEN, NEAR_UNSEEN, Yes), "never before itself");
 
     std::cout << "dc-assist-pick-rules: " << passed << " passed, " << failed << " failed\n";
