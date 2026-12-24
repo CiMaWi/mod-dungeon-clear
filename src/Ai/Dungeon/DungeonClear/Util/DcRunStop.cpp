@@ -5,6 +5,7 @@
 
 #include "DcRunStop.h"
 
+#include <algorithm>
 #include <optional>
 #include <unordered_set>
 
@@ -181,7 +182,7 @@ namespace
         GroupPurposeRules::Purpose const* const purpose = GroupPurposeMgr::Instance().ByAsker(asker);
         std::shared_ptr<DungeonCatalog::Catalogue const> const catalogue = DungeonCatalog::Current();
         DungeonCatalog::Entry const* const entry =
-            catalogue && purpose && purpose->target ? catalogue->Find(purpose->target) : nullptr;
+            catalogue && purpose && purpose->target ? catalogue->FindAny(purpose->target) : nullptr;
         DcActionShared::PartyStart const start = DcActionShared::StartPartyRun(
             member, entry ? entry->row.wing : std::string(), DcActionShared::kResumeStartSource);
         Player* const owner = start.started ? OwnerOf(asker) : nullptr;
@@ -227,13 +228,25 @@ namespace
         {
             Player* const member = ref->GetSource();
             PlayerbotAI* const memberAI = member ? GET_PLAYERBOT_AI(member) : nullptr;
-            if (!memberAI || !member->IsInWorld() || !member->GetMap() || !member->GetMap()->IsDungeon())
+            // A dead member gets no way out; asking for it would choose the party's door again
+            if (!memberAI || !member->IsInWorld() || !member->IsAlive() || !member->GetMap() ||
+                !member->GetMap()->IsDungeon())
                 continue;
             // The leave trigger lives in the run's strategies: a member that logged in inside may not have them yet
             DcStrategyGate::Reconcile(member);
             if (!DcRun::Of(memberAI).exit)
                 DcActionShared::BeginLeaving(member);
         }
+    }
+
+    // PvE development WPE40: the purpose of a raid ended (its evening over, too few members left, never all in): the
+    // run ends with it, and the members inside walk out. The purpose holds its own end, so it ignores this run end.
+    void Stop(uint32 asker, char const* cause)
+    {
+        if (Player* const owner = OwnerOf(asker))
+            DcActionShared::DisableDungeonClear(GET_PLAYERBOT_AI(owner), "The raid's evening is over.",
+                                                DcRunRowRules::End::Abandoned, cause);
+        Release(asker);
     }
 }  // namespace
 
@@ -314,6 +327,7 @@ void DcRunStop::NoteFights()
         bool inCombat = false;
         uint32 victimEntry = 0;
         bool victimBoss = false;
+        uint32 bossLeftPct = DcWipeRules::kUntouchedPct;
         Group* const group = owner->GetGroup();
         for (GroupReference* ref = group ? group->GetFirstMember() : nullptr; ref; ref = ref->next())
         {
@@ -327,6 +341,8 @@ void DcRunStop::NoteFights()
                 victimEntry = victim->GetEntry();
                 victimBoss = victim->IsDungeonBoss();
             }
+            if (victim && victim->IsDungeonBoss())
+                bossLeftPct = std::min(bossLeftPct, static_cast<uint32>(victim->GetHealthPct()));
         }
         if (!group && owner->IsInCombat())
             inCombat = true;
@@ -335,6 +351,10 @@ void DcRunStop::NoteFights()
         bool const wasFighting = run.fight.sinceMs != 0;
         if (DcRunRowRules::ObserveFight(run.fight, now, inCombat, victimEntry, victimBoss, row))
             EventLog::DungeonRun(owner, runMap, row.word, row.entry, row.seconds);
+        // Kept after the fight, for the raid's wipe that is judged once it is over
+        if (!wasFighting && run.fight.sinceMs)
+            run.bossLeftPct = DcWipeRules::kUntouchedPct;
+        run.bossLeftPct = std::min(run.bossLeftPct, bossLeftPct);
 
         // The `section` row (dungeons WD29): the first fight to start after a boss credit ended a section (the
         // next section's first pull; the boss's own fight, still running at the credit, starts nothing).
@@ -352,6 +372,7 @@ void DcRunStop::Register()
     hooks.exportProgress = &ExportProgress;
     hooks.resume = &Resume;
     hooks.release = &Release;
+    hooks.stop = &Stop;
     hooks.version = DcStopRules::VERSION;
     DungeonRunMgr::Instance().RegisterDriver(hooks);
 }

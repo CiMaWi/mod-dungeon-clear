@@ -458,8 +458,13 @@ namespace DcActionShared
             DcRunRowRules::RunOutcome const outcome = DcRunRowRules::OutcomeOf(end);
             if (outcome != DcRunRowRules::RunOutcome::None)
                 if (Group* group = bot->GetGroup())
-                    GroupPurposeMgr::Instance().QueueRunEnd(group->GetGUID().GetCounter(),
-                                                            outcome == DcRunRowRules::RunOutcome::Done);
+                {
+                    if (outcome == DcRunRowRules::RunOutcome::Stuck)
+                        GroupPurposeMgr::Instance().QueueRunStuck(group->GetGUID().GetCounter());
+                    else
+                        GroupPurposeMgr::Instance().QueueRunEnd(group->GetGUID().GetCounter(),
+                                                                outcome == DcRunRowRules::RunOutcome::Done);
+                }
         }
         if (bot)
         {

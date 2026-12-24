@@ -355,6 +355,95 @@ Sweep Generated(int count)
     }
     return sweep;
 }
+
+// === A raid's tries (PvE development WPE40) ===
+// The invariant, over whole raids in which every pull is lost or won at random: no boss is tried more often than
+// kRaidTries, a boss given up is never tried again, and a raid that only wipes ends.
+void RaidTries()
+{
+    using namespace DcWipeRules;
+    {
+        std::vector<BossTries> all;
+        uint32_t tries = 0;
+        Check(OnRaidWipe(all, 7, 80, false, tries) == RaidNext::TryAgain && tries == 1 &&
+                  OnRaidWipe(all, 7, 60, false, tries) == RaidNext::TryAgain && tries == 2 &&
+                  OnRaidWipe(all, 7, 40, false, tries) == RaidNext::TryAgain && tries == 3 && !AnyGivenUp(all) &&
+                  OnRaidWipe(all, 7, 20, false, tries) == RaidNext::NextBoss && tries == 4 && AnyGivenUp(all),
+              "tries that get further: four, then the next boss");
+        Check(OnRaidWipe(all, 7, 1, false, tries) == RaidNext::End && tries == 0,
+              "a wipe at a boss given up is no try and ends the run");
+    }
+    {
+        std::vector<BossTries> all;
+        uint32_t tries = 0;
+        OnRaidWipe(all, 7, 60, false, tries);
+        OnRaidWipe(all, 7, 60, false, tries);
+        Check(OnRaidWipe(all, 7, 90, false, tries) == RaidNext::NextBoss && tries == 3,
+              "two tries in a row that got no further: given up after three");
+    }
+    {
+        std::vector<BossTries> all;
+        uint32_t tries = 0;
+        OnRaidWipe(all, 7, 60, false, tries);
+        OnRaidWipe(all, 8, 60, false, tries);
+        Check(OnRaidWipe(all, 7, 50, false, tries) == RaidNext::TryAgain && tries == 2,
+              "another target between two tries does not renew the count");
+        Check(OnRaidWipe(all, 8, 50, true, tries) == RaidNext::End && tries == 0, "a wipe on the way out ends the run");
+    }
+    {
+        std::vector<BossTries> all;
+        uint32_t tries = 0;
+        RaidNext next = RaidNext::TryAgain;
+        for (int wipe = 0; wipe < 3; ++wipe)
+            next = OnRaidWipe(all, 0, kUntouchedPct, false, tries);
+        Check(next == RaidNext::End && tries == 3, "wipes without a target end the run, no boss is passed over");
+    }
+
+    std::mt19937 rng(40);
+    uint32_t mostTries = 0;
+    uint32_t stuck = 0;
+    uint32_t cleared = 0;
+    uint32_t broken = 0;
+    for (int raid = 0; raid < 20000; ++raid)
+    {
+        std::vector<BossTries> all;
+        uint32_t const bosses = 1 + rng() % 12;
+        std::vector<uint32_t> open;
+        for (uint32_t boss = 1; boss <= bosses; ++boss)
+            open.push_back(boss);
+        std::vector<uint32_t> tried(bosses + 1, 0);
+        uint32_t const winPercent = rng() % 60;
+        uint32_t pulls = 0;
+        bool ended = false;
+        while (!open.empty() && !ended && ++pulls <= 1000)
+        {
+            // The driver's target may change between two tries
+            std::size_t const at = rng() % 4 ? 0 : rng() % open.size();
+            uint32_t const boss = open[at];
+            if (rng() % 100 < winPercent)
+            {
+                open.erase(open.begin() + static_cast<std::ptrdiff_t>(at));
+                continue;
+            }
+            ++tried[boss];
+            uint32_t tries = 0;
+            RaidNext const next = OnRaidWipe(all, boss, rng() % 101, false, tries);
+            broken += tries != tried[boss];
+            if (next == RaidNext::NextBoss)
+                open.erase(open.begin() + static_cast<std::ptrdiff_t>(at));
+            ended = next == RaidNext::End;
+        }
+        broken += ended || pulls > bosses * kRaidTries;
+        for (uint32_t const count : tried)
+            mostTries = std::max(mostTries, count);
+        ++(AnyGivenUp(all) ? stuck : cleared);
+    }
+    Check(mostTries == kRaidTries, "generated raids: the most tries at a boss are the bound (" +
+                                       std::to_string(mostTries) + ")");
+    Check(broken == 0, "generated raids: every try counted, every raid ended (" + std::to_string(broken) + " wrong)");
+    Check(stuck > 1000 && cleared > 500, "generated raids: stuck " + std::to_string(stuck) + ", cleared " +
+                                             std::to_string(cleared));
+}
 }  // namespace
 
 int main()
@@ -551,6 +640,8 @@ int main()
                   "), of them a party that died, a member inside, no row: " + std::to_string(sweep.leftInside));
         Check(sweep.stock == 0, "generated orderings: no body of the live run takes the stock way");
     }
+
+    RaidTries();
 
     std::cout << "dc-wipe-rules: " << passed << " passed, " << failed << " failed\n";
     return failed == 0 ? 0 : 1;

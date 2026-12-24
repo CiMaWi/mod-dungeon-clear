@@ -25,6 +25,7 @@
 #include "GameObject.h"
 #include "Group.h"
 #include "Log.h"
+#include "LootObjectStack.h"
 #include "Map.h"
 #include "MotionMaster.h"
 #include "MoveSplineInitArgs.h"
@@ -743,13 +744,14 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::TryLootYield(AdvanceS
         // GiveUpCurrentLoot blacklists our committed loot; StripSkippedLoot
         // next tick removes it so the flags clear. The clock stays expired (no
         // new log or row) until the flags drop.
+        ObjectGuid const target = AI_VALUE(LootObject, DcKey::Stock::LootTarget).guid;
         DcLootPolicy::GiveUpCurrentLoot(botAI, DC_LOOT_GIVEUP_TTL_MS);
         if (clock == DcLootClockRules::Result::TimedOut)
         {
             uint32 const waited = DcLootClockRules::Age(lootClock, now);
             LOG_INFO("playerbots.dungeonclear",
-                     "[DC:{}] loot-yield timed out after {}ms -> giving up on corpse, advancing", bot->GetName(),
-                     waited);
+                     "[DC:{}] loot-yield timed out after {}ms -> giving up on {}, advancing", bot->GetName(),
+                     waited, target ? target.ToString() : std::string("a member's loot"));
             // The row: a hold that reached its timeout (the run's owner writes; DcLeftBehind's pattern).
             Map* const map = bot->GetMap();
             if (map)

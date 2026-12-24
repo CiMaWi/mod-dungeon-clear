@@ -104,6 +104,31 @@ int main()
             reports += Step(c, t, true, kTimeout) == Result::TimedOut;
         Check(reports == 2, "two holds, each reports once");
     }
+    // A fight shorter than the stale bound: the gap alone keeps the old arm, the combat start clears it.
+    {
+        Clock gapOnly;
+        Clock c;
+        uint32_t t = 1000;
+        for (int i = 0; i < 10; ++i, t += 1000)
+        {
+            Step(gapOnly, t, true, kTimeout);
+            Step(c, t, true, kTimeout);
+        }
+        Fought(c);
+        t += 7000;
+        Check(Step(gapOnly, t, true, kTimeout) == Result::TimedOut, "a 7 s fight seen only as a gap times out at once");
+        Check(Step(c, t, true, kTimeout) == Result::Waiting && Age(c, t) == 0, "the combat start makes it a new wait");
+    }
+    // Slow ticks (WPE40b: a leader without a fight ticks up to 5 s apart) still reach the timeout.
+    {
+        Clock c;
+        Result last = Result::Idle;
+        uint32_t t = 1000;
+        for (; last != Result::TimedOut && t < 1000 + 3 * kTimeout; t += 5000)
+            last = Step(c, t, true, kTimeout);
+        Check(last == Result::TimedOut, "ticks 5 s apart: the wait still times out");
+    }
+
     // A gap inside the stale bound does not restart the wait.
     {
         Clock c;

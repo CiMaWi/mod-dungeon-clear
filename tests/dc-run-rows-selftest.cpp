@@ -45,6 +45,8 @@ int main()
     Check(Same(DcRunRowRules::EndWord(End::Failed), "end failed"), "Failed -> end failed");
     Check(Same(DcRunRowRules::EndWord(End::WipedOut), "end wiped_out"), "WipedOut -> end wiped_out");
     Check(Same(DcRunRowRules::EndWord(End::Abandoned), "end abandoned"), "Abandoned -> end abandoned");
+    Check(Same(DcRunRowRules::EndWord(End::Stuck), "end stuck") && !DcRunRowRules::NeedsCause(End::Stuck),
+          "Stuck -> end stuck, no cause");
     Check(DcRunRowRules::EndWord(End::None) == nullptr, "None -> no row");
 
     // Every end names its cause (dungeons-2 WE1): abandoned and failed ends after their word, one token each.
@@ -115,6 +117,8 @@ int main()
          DcRunRowRules::DeathCause(Reason::Wipe)},
         {"DcEngageActions: wiped and left together", End::WipedOut, nullptr},
         {"DcEngageActions: all cleared", End::Done, nullptr},
+        {"DcEngageActions: a raid gave up the bosses left", End::Stuck, nullptr},
+        {"DcRunStop: a raid's evening is over", End::Abandoned, "deadline"},
         {"DcWipeActions: wiped twice (owner)", End::WipedOut, nullptr},
         {"DcWipeActions: no way back after the wipe", End::WipedOut, nullptr},
         {"DcWipeActions: no way back after dying", End::Failed, DcRunRowRules::kCauseNoWayBack},
@@ -154,6 +158,7 @@ int main()
     Check(DcRunRowRules::OutcomeOf(End::Failed) == RunOutcome::Failed, "outcome: failed -> failed");
     Check(DcRunRowRules::OutcomeOf(End::WipedOut) == RunOutcome::Failed, "outcome: wiped out -> failed");
     Check(DcRunRowRules::OutcomeOf(End::Abandoned) == RunOutcome::Failed, "outcome: abandoned -> failed (WE.5)");
+    Check(DcRunRowRules::OutcomeOf(End::Stuck) == RunOutcome::Stuck, "outcome: stuck -> stuck");
     Check(DcRunRowRules::OutcomeOf(End::None) == RunOutcome::None, "outcome: moved to another tank -> nothing");
     Check(DcRunRowRules::OutcomeOf(DcRunRowRules::EndOfDeath(Reason::Wipe)) == RunOutcome::Failed &&
               DcRunRowRules::OutcomeOf(DcRunRowRules::EndOfDeath(Reason::TimedOut)) == RunOutcome::Failed,

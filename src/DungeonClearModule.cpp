@@ -105,6 +105,8 @@
 #include "Util/DcSpectator.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
 #include "Ai/Dungeon/DungeonClear/Action/DcActionShared.h"
+#include "Ai/Dungeon/DungeonClear/DcApproachState.h"
+#include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/DungeonClearActionContext.h"
 #include "Ai/Dungeon/DungeonClear/DungeonClearStrategyContext.h"
 #include "Ai/Dungeon/DungeonClear/DungeonClearTriggerContext.h"
@@ -432,6 +434,11 @@ public:
         // Same 0->1 edge: a new fight restarts the threat-lead clock.
         if (fight)
             DcLeaderSignal::NoteLeaderEnterCombat(player);
+        // And the loot wait of before it, the leader's and a member's (DcLootClockRules::Fought).
+        if (fight && player->GetMap()->IsDungeon())
+            if (PlayerbotAI* const botAI = GET_PLAYERBOT_AI(player))
+                DcLootClockRules::Fought(
+                    botAI->GetAiObjectContext()->GetValue<DcApproachState&>(DcKey::ApproachState)->Get().lootClock);
         // Same hook, second reader: `enemy` was discarded here for as long as this
         // script has existed, and it is the only record anywhere of what STARTED a
         // fight. See DcFirstContact.h for what that cost.
@@ -596,6 +603,7 @@ public:
 // just after them, which is the same place in the cyclic order.)
 namespace
 {
+    // PvE development WPE40: a raid's group starts its run the same way.
     // Dungeons WD6b (WD.12): the party of a dungeon purpose starts its run by itself once every member stands in one
     // instance of the purpose's dungeon, from the purpose, as `.dc start` would (StartPartyRun), with the wing of the
     // purpose's catalogue target. The purpose's step is the cue and the latch: the playerbots pass sets ALL_IN_STEP,
@@ -620,7 +628,7 @@ namespace
         std::vector<uint32> started;
         for (auto const& [groupId, purpose] : view->byGroup)
         {
-            if (purpose.kind != GroupPurposeRules::Kind::Dungeon ||
+            if (!GroupPurposeRules::EntersInstance(purpose.kind) ||
                 purpose.state != GroupPurposeRules::State::Ready || purpose.step != GroupPurposeRules::ALL_IN_STEP)
                 continue;
 
@@ -630,7 +638,7 @@ namespace
                     if (Player* const candidate = ref->GetSource(); candidate && candidate->IsInWorld())
                         member = candidate;
             DungeonCatalog::Entry const* const entry =
-                catalogue && purpose.target ? catalogue->Find(purpose.target) : nullptr;
+                catalogue && purpose.target ? catalogue->FindAny(purpose.target) : nullptr;
             std::string const wing = entry ? entry->row.wing : std::string();
             DcActionShared::PartyStart const result =
                 member ? DcActionShared::StartPartyRun(member, wing)
@@ -638,16 +646,16 @@ namespace
             if (result.started)
             {
                 started.push_back(purpose.asker);
-                LOG_INFO("playerbots.dungeonclear", "Dungeon purpose of asker {} (group {}): the party is all in, {}",
-                         purpose.asker, groupId, result.text);
+                LOG_INFO("playerbots.dungeonclear", "{} purpose of asker {} (group {}): the party is all in, {}",
+                         GroupPurposeRules::KindWord(purpose.kind), purpose.asker, groupId, result.text);
                 continue;
             }
             waiting.insert(purpose.asker);
             if (refused.insert(purpose.asker).second)
                 LOG_WARN("playerbots.dungeonclear",
-                         "Dungeon purpose of asker {} (group {}): the party is all in, the start {} (tried again "
-                         "every second)",
-                         purpose.asker, groupId, result.text);
+                         "{} purpose of asker {} (group {}): the party is all in, the start {} (tried again every "
+                         "second)",
+                         GroupPurposeRules::KindWord(purpose.kind), purpose.asker, groupId, result.text);
         }
 
         for (auto it = refused.begin(); it != refused.end();)

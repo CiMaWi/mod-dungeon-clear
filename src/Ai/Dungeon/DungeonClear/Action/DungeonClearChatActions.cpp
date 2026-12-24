@@ -361,6 +361,7 @@ bool DcOnAction::Execute(Event event)
     // there and no second start row here, and its minutes count from the start.
     uint32 movedStartMs = 0;
     bool movedDrain = false;  // a stop's hold moves with the run (dungeons WD9d)
+    std::vector<DcWipeRules::BossTries> movedTries;  // a raid's tries stay bounded on another tank (WPE40)
     if (Group* group = bot->GetGroup())
     {
         for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
@@ -376,6 +377,8 @@ bool DcOnAction::Execute(Event event)
             if (DcRun::Of(memberAI).startMs)
                 movedStartMs = DcRun::Of(memberAI).startMs;
             movedDrain = movedDrain || DcRun::Of(memberAI).drain;
+            if (!DcRun::Of(memberAI).raidTries.empty())
+                movedTries = DcRun::Of(memberAI).raidTries;
             DcActionShared::DisableDungeonClear(memberAI, "Dungeon clear moved to " + bot->GetName() + ".",
                                                 DcRunRowRules::End::None);
             DcRun::Of(memberAI).runWing = DcRunWing::Latch{};
@@ -408,6 +411,8 @@ bool DcOnAction::Execute(Event event)
     DcRun::Of(context).enabled = true;
     if (movedDrain)
         DcRun::Of(context).drain = true;
+    if (!movedTries.empty())
+        DcRun::Of(context).raidTries = std::move(movedTries);
     // Raid runs flip the non-interference contract (boss stand-down; see
     // DcRunState). Map::IsDungeon() was verified above, so this is the honest
     // map type, stamped once for the run session.
@@ -429,6 +434,9 @@ bool DcOnAction::Execute(Event event)
     ApplyPullSetting(bot, context, AI_VALUE(uint32, DcKey::PullSetting));
     DcRun::Of(context).selectedBossEntry = 0u;
     context->GetValue<std::unordered_set<uint32>&>(DcKey::Skipped)->Get().clear();
+    for (DcWipeRules::BossTries const& tries : DcRun::Of(context).raidTries)
+        if (tries.givenUp && tries.boss)
+            context->GetValue<std::unordered_set<uint32>&>(DcKey::Skipped)->Get().insert(tries.boss);
     context->GetValue<std::unordered_set<uint32>&>(DcKey::ClearedAnchors)->Get().clear();
     context->GetValue<std::unordered_set<uint32>&>(DcKey::SeenBosses)->Get().clear();
     context->GetValue<std::unordered_set<uint32>&>(DcKey::SeenDueEvents)->Get().clear();

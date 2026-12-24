@@ -131,6 +131,7 @@ namespace DcWalkOutRules
     {
         Done,
         WipedOut,
+        Stuck,  // no boss left that the raid had not given up (DcWipeRules, *A raid's tries*)
     };
 
     struct Leg

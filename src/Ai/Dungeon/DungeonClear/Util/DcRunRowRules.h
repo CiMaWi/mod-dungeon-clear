@@ -27,11 +27,13 @@ namespace DcRunRowRules
         Failed,     // a death the run could not recover from, or a scripted event lost
         WipedOut,   // the whole party died
         Abandoned,  // `dc off`, the party left the dungeon, a harness teardown
+        Stuck,      // a raid gave up every boss that was left (DcWipeRules, *A raid's tries*)
     };
 
     // The cause an abandoned or failed end names after its word (dungeons-2 WE1): one token, so the hub splits word
     // and detail at the space. Abandoned: the owner left the run's map alive (left_map), `dc off` (dc_off), `dc skip`
-    // of the last boss (skipped), the `.dc test` harness's teardown (test_teardown), the `.dc lab` job (lab). Failed:
+    // of the last boss (skipped), the `.dc test` harness's teardown (test_teardown), the `.dc lab` job (lab), a raid's
+    // purpose that ended (its end's word: deadline, too_few, never_in). Failed:
     // an event step that failed twice (stuck_event), a scripted event lost (event_failed), the leader could not return
     // to the dungeon after dying while others were inside (no_way_back; with nobody inside it is a wipe, WF.13); the
     // death funnel names its own (DeathCause). `unnamed` is no caller's: the
@@ -59,6 +61,8 @@ namespace DcRunRowRules
                 return "end wiped_out";
             case End::Abandoned:
                 return "end abandoned";
+            case End::Stuck:
+                return "end stuck";
             default:
                 return nullptr;
         }
@@ -94,6 +98,7 @@ namespace DcRunRowRules
         None,
         Done,
         Failed,
+        Stuck,  // a raid's (QueueRunStuck)
     };
 
     inline RunOutcome OutcomeOf(End end)
@@ -106,6 +111,8 @@ namespace DcRunRowRules
             case End::WipedOut:
             case End::Abandoned:
                 return RunOutcome::Failed;
+            case End::Stuck:
+                return RunOutcome::Stuck;
             default:
                 return RunOutcome::None;
         }

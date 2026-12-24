@@ -326,6 +326,10 @@ struct DcRunState
     DcWipeRecovery wipe;
     DcWipeHold wipeHold;
     DcWipeRules::Count wipeCount;
+    // A raid's tries per boss (PvE development WPE40), and the lowest health percent of a boss in the current or last
+    // fight (DcRunStop::NoteFights). Both on the run's owner; the tries move with the run.
+    std::vector<DcWipeRules::BossTries> raidTries;
+    uint32 bossLeftPct = DcWipeRules::kUntouchedPct;
     // `away` (dungeons WD19): the run's owner away on its own way back (a death short of a wipe), on this member's own
     // state: stamped by the owner's body on the members on its map before it releases (or by a member risen alone
     // with no owner inside), cleared by the owner when it rises inside; a member alive inside past its bound leaves.

@@ -53,6 +53,72 @@ namespace DcWipeRules
         return Next::End;
     }
 
+    // === A raid's tries (PvE development WPE40, WPE.18) ===
+    // A raid that runs for its purpose tries a boss up to kRaidTries times, fewer when its tries do not get further:
+    // kRaidFlatTries in a row that did not bring the boss lower than the best one. Then it gives the boss up and goes
+    // on to the next one; with none left its run ends `stuck`. The count is the boss's own, so another target between
+    // two tries does not renew it. A wipe on the way to a boss is a try at him. First values.
+    inline constexpr uint32_t kRaidTries = 4;
+    inline constexpr uint32_t kRaidFlatTries = 2;
+    // The health a boss nobody fought has left, in percent.
+    inline constexpr uint32_t kUntouchedPct = 100;
+
+    struct BossTries
+    {
+        uint32_t boss = 0;  // the run's target at the wipe; 0: it had none
+        uint32_t tries = 0;
+        uint32_t flat = 0;  // the tries since the best one
+        uint32_t bestLeftPct = kUntouchedPct;
+        bool givenUp = false;
+    };
+
+    enum class RaidNext : uint8_t
+    {
+        TryAgain,
+        NextBoss,  // given up: the driver passes the boss over
+        End,       // the run ends: the raid was on its way out, or there is no boss to pass over
+    };
+
+    // A raid's wipe. `leftPct`: the lowest health of a boss in the lost fight. `leaving`: the run is on its way out.
+    // `tries` gets the number of this try, 0 when the wipe was none.
+    inline RaidNext OnRaidWipe(std::vector<BossTries>& all, uint32_t boss, uint32_t leftPct, bool leaving,
+                               uint32_t& tries)
+    {
+        tries = 0;
+        if (leaving)
+            return RaidNext::End;
+        auto it = std::find_if(all.begin(), all.end(), [boss](BossTries const& t) { return t.boss == boss; });
+        if (it == all.end())
+        {
+            BossTries first;
+            first.boss = boss;
+            it = all.insert(all.end(), first);
+        }
+        if (it->givenUp)
+            return RaidNext::End;
+        tries = ++it->tries;
+        if (it->tries == 1 || leftPct < it->bestLeftPct)
+        {
+            it->bestLeftPct = leftPct;
+            it->flat = 0;
+        }
+        else
+            ++it->flat;
+        if (it->tries < kRaidTries && it->flat < kRaidFlatTries)
+            return RaidNext::TryAgain;
+        it->givenUp = true;
+        return boss ? RaidNext::NextBoss : RaidNext::End;
+    }
+
+    // The raid gave a boss up: its run ends `stuck`, not `done`, when no other is left.
+    inline bool AnyGivenUp(std::vector<BossTries> const& all)
+    {
+        return std::any_of(all.begin(), all.end(), [](BossTries const& t) { return t.givenUp; });
+    }
+
+    // The row of a boss given up (index = its entry, value = the tries).
+    inline char const* GaveUpWord() { return "gave_up"; }
+
     // getMSTime() stamps: `budgetMs` passed since `sinceMs` (the difference wraps like getMSTimeDiff). A stamp of 0 is
     // "not started" and never overdue.
     inline bool Overdue(uint32_t sinceMs, uint32_t nowMs, uint32_t budgetMs)
