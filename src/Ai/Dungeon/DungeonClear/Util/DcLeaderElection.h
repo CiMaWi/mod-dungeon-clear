@@ -56,6 +56,7 @@ namespace DcLeaderElection
         bool held = false;         // the person said to wait
         bool ends = false;         // the party takes the way out
         bool personHere = false;   // the person is alive on the bot's map and in reach
+        bool helps = false;        // the person fights out of reach (DungeonCompanyRules::Facts::helps)
     };
 
     enum class Way
@@ -71,6 +72,9 @@ namespace DcLeaderElection
     {
         if (facts.stays)
             return Way::Nobody;
+        // The party comes to the person's fight, the tank too; it begins no pull meanwhile (HoldsPull)
+        if (facts.helps && !facts.ends && facts.personHere)
+            return Way::Person;
         if (facts.tankGoes)
             return Way::Tank;
 

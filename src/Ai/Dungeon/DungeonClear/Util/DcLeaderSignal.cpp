@@ -422,16 +422,18 @@ DcLeaderSignal::WayAhead DcLeaderSignal::WayLeader(Player* bot)
     DcLeaderElection::WayFacts facts;
     facts.stays = botAI->HasStrategy("stay", BOT_STATE_NON_COMBAT);
     facts.tankGoes = tank != nullptr;
-    if (Group* const group = tank || facts.stays ? nullptr : bot->GetGroup())
+    if (Group* const group = facts.stays ? nullptr : bot->GetGroup())
     {
         DungeonCompanyRules::Facts const run =
             GroupPurposeMgr::Instance().RunFactsOf(group->GetGUID().GetCounter());
         facts.withPerson = run.withPerson;
         facts.held = run.held;
         facts.ends = run.ends;
+        facts.helps = run.helps;
         // The bot's own map and group, as ValidateCachedLeader: never a player another map thread moves
-        if (run.withPerson && run.first)
-            person = ObjectAccessor::GetPlayer(*bot, ObjectGuid::Create<HighGuid::Player>(run.first));
+        uint32 const followed = run.helps ? run.user : tank ? 0 : run.first;
+        if (run.withPerson && followed)
+            person = ObjectAccessor::GetPlayer(*bot, ObjectGuid::Create<HighGuid::Player>(followed));
         if (person)
         {
             facts.personFirst = person != bot && (!GET_PLAYERBOT_AI(person) || DcPlayerbotCompat::IsSelfBot(person));

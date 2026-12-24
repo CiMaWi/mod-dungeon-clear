@@ -49,7 +49,7 @@ void CaseWay()
 {
     int tanks = 0;
     int persons = 0;
-    for (int bits = 0; bits < 128; ++bits)
+    for (int bits = 0; bits < 256; ++bits)
     {
         WayFacts facts;
         facts.stays = (bits & 1) != 0;
@@ -59,18 +59,21 @@ void CaseWay()
         facts.held = (bits & 16) != 0;
         facts.ends = (bits & 32) != 0;
         facts.personHere = (bits & 64) != 0;
+        facts.helps = (bits & 128) != 0;
         Way const way = WayOf(facts);
         std::string const at = " (facts " + std::to_string(bits) + ")";
         tanks += way == Way::Tank;
         persons += way == Way::Person;
         Check(!facts.stays || way == Way::Nobody, "a bot told to stay walks off" + at);
-        Check(facts.stays || !facts.tankGoes || way == Way::Tank, "a run that goes is left for the person" + at);
+        Check(facts.stays || !facts.tankGoes || facts.helps || way == Way::Tank,
+              "a run that goes is left for the person" + at);
         Check(facts.tankGoes || way != Way::Tank, "a tank without a running run is followed" + at);
-        Check(way != Way::Person || (facts.withPerson && facts.personFirst && facts.personHere),
+        Check(way != Way::Person || facts.helps || (facts.withPerson && facts.personFirst && facts.personHere),
               "a person is followed that does not go first, or is dead or away" + at);
-        Check(way != Way::Person || (!facts.held && !facts.ends), "the party follows though it waits or leaves" + at);
+        Check(way != Way::Person || facts.helps || (!facts.held && !facts.ends),
+              "the party follows though it waits or leaves" + at);
     }
-    Check(tanks == 32 && persons == 1, "the tank's run or the person goes first in other cases than named");
+    Check(tanks == 56 && persons == 17, "the tank's run or the person goes first in other cases than named");
 }
 
 // "I'll lead" in the middle of a run, then "you lead": behind the tank until its run rests, never behind both
@@ -87,6 +90,8 @@ void CaseSwitch()
     Check(WayOf(facts) == Way::Nobody, "the party still follows a person that gave the lead back");
     facts.tankGoes = true;
     Check(WayOf(facts) == Way::Tank, "the party does not follow the run that goes on");
+    facts.helps = true;
+    Check(WayOf(facts) == Way::Person, "the party does not come to the person's fight, the tank's run going");
 }
 }  // namespace
 

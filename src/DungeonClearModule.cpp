@@ -612,9 +612,31 @@ namespace
         return GET_PLAYERBOT_AI(member) && !DcPlayerbotCompat::IsSelfBot(member);
     }
 
-    void StartAllInParties(std::unordered_set<uint32>& refused)
+    // A purpose that ends while its run is held would leave it paused: the pass lifts its own hold then
+    void LiftEndedHolds(GroupPurposeMgr::View const* view, std::unordered_set<uint32>& holds)
+    {
+        for (auto it = holds.begin(); it != holds.end();)
+        {
+            bool const lives = view && std::any_of(view->byGroup.begin(), view->byGroup.end(),
+                                                   [asker = *it](auto const& entry)
+                                                   {
+                                                       return entry.second.asker == asker &&
+                                                              entry.second.kind == GroupPurposeRules::Kind::Dungeon;
+                                                   });
+            if (lives)
+            {
+                ++it;
+                continue;
+            }
+            DcRunStop::SetHeld(*it, false, false);
+            it = holds.erase(it);
+        }
+    }
+
+    void StartAllInParties(std::unordered_set<uint32>& refused, std::unordered_set<uint32>& holds)
     {
         std::shared_ptr<GroupPurposeMgr::View const> const view = GroupPurposeMgr::Instance().CurrentView();
+        LiftEndedHolds(view.get(), holds);
         if (!view || view->byGroup.empty())
         {
             refused.clear();
@@ -648,6 +670,10 @@ namespace
                 party.personFirst = !first || !IsRunBot(first);
             }
             DcPartyRunRules::Step const step = DcPartyRunRules::StepOf(party);
+            if (step == DcPartyRunRules::Step::Hold)
+                holds.insert(purpose.asker);
+            else if (party.started)
+                holds.erase(purpose.asker);
             if (party.started && DcRunStop::SetHeld(purpose.asker, step == DcPartyRunRules::Step::Hold,
                                                     purpose.withPerson && !party.personFirst))
                 GroupPurposeMgr::Instance().SayNeedsYou(groupId);
@@ -797,7 +823,7 @@ public:
         if (_autoStartAccumMs >= DC_AUTO_START_SWEEP_MS)
         {
             _autoStartAccumMs = 0;
-            StartAllInParties(_autoStartRefused);
+            StartAllInParties(_autoStartRefused, _autoStartHolds);
         }
     }
 
@@ -805,6 +831,7 @@ private:
     uint32 _gateSweepAccumMs = 0;
     uint32 _autoStartAccumMs = 0;
     std::unordered_set<uint32> _autoStartRefused;  // askers whose refused start was logged
+    std::unordered_set<uint32> _autoStartHolds;    // askers whose run this pass holds
 };
 
 // WORKAROUND for an upstream Zul'Farrak core-script typo (fixed on branch
