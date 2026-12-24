@@ -468,7 +468,8 @@ public:
     // entry of the running run's roster reached, as the objective latch does
     // (ClearedAnchors), so the run's own end follows: the all-cleared trigger, the
     // `end done` row, the members' way out. The completed-encounter mask the
-    // driver reads cannot be set from outside. A party of bots only. One reply
+    // driver reads cannot be set from outside. A party of bots, or a dungeon
+    // purpose's party with a person (groups-3 GC18). One reply
     // line, `DCCLEARED <bot>: ok ...` or `... refused: why`. With `<before>`
     // (dungeons WD9d) only the entries of a lower encounter index, bosses and
     // objectives alike: a test starts the run at a later point, which the
@@ -487,8 +488,8 @@ public:
             return reply("refused: not online");
         if (!GET_PLAYERBOT_AI(bot) || DcPlayerbotCompat::IsSelfBot(bot))
             return reply("refused: not a bot");
-        if (!bot->GetGroup() || !DcActionShared::IsAllBotParty(bot))
-            return reply("refused: not in a party of bots alone");
+        if (!DcActionShared::IsAllBotParty(bot) && !DcActionShared::IsPersonsDungeon(bot))
+            return reply("refused: neither in a party of bots alone nor in a person's dungeon party");
         Player* const owner = DcLeaderSignal::FindRunOwner(bot);
         PlayerbotAI* const ownerAI = owner ? GET_PLAYERBOT_AI(owner) : nullptr;
         if (!ownerAI || !DcRun::Of(ownerAI).enabled)

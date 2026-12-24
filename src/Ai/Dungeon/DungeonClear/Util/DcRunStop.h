@@ -7,6 +7,7 @@
 #define _PLAYERBOT_DCRUNSTOP_H
 
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "Define.h"
@@ -36,6 +37,15 @@ namespace DcRunStop
     // `asker`'s party, or off it. True once per pause at a door the driver cannot open, when `tellsPerson`:
     // the person is told. Not while the person goes first: the driver goes nowhere then.
     bool SetHeld(uint32 asker, bool held, bool tellsPerson);
+
+    // World thread (groups-3 GC18): the run of `asker`'s party with a person is over without its driver's end. `done`:
+    // the person went first and the last boss is down; else the person gave it up. Nothing without a running run.
+    void EndForPerson(uint32 asker, bool done);
+
+    // World thread, once a second while the party of `asker` leaves behind its person: every living member bot on
+    // `map` gets its way out, once (`handed`: the guids that have it). The first call chooses the party's door; a
+    // member raised or back later takes the same one.
+    void WalkOut(uint32 asker, uint32 map, std::unordered_set<uint32>& handed);
 
     // The sequence a stop waits for on the run `owner` drives, as a short name ("event <id>", "conditional <id>",
     // "wipe", "rez"); empty when none is in progress: a started persistent anchored event, a conditional event past

@@ -84,6 +84,7 @@
 
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -604,7 +605,8 @@ namespace
     // the members are still inside after its end. A refusal (no living tank, a member left) is tried again at the next
     // pass and logged once per asker. A party with a person (groups-3 GC14) starts at that person's word or own step
     // (DungeonCompanyRules::MayStart), hears of a refusal once, and its running run rests while the person holds it or
-    // goes first (GC15).
+    // goes first (GC15). Once the run is done or given up the pass ends what is left of it, and when the party leaves
+    // it hands the bots inside their way out (GC18; DungeonCompanyRules::AtEnd says when).
     // World thread, between map updates.
     bool IsRunBot(Player const* player)
     {
@@ -633,10 +635,13 @@ namespace
         }
     }
 
-    void StartAllInParties(std::unordered_set<uint32>& refused, std::unordered_set<uint32>& holds)
+    // leaving: by asker, the members that have their way out
+    void StartAllInParties(std::unordered_set<uint32>& refused, std::unordered_set<uint32>& holds,
+                           std::unordered_map<uint32, std::unordered_set<uint32>>& leaving)
     {
         std::shared_ptr<GroupPurposeMgr::View const> const view = GroupPurposeMgr::Instance().CurrentView();
         LiftEndedHolds(view.get(), holds);
+        std::erase_if(leaving, [&view](auto const& party) { return !view || !view->byAsker.count(party.first); });
         if (!view || view->byGroup.empty())
         {
             refused.clear();
@@ -656,6 +661,14 @@ namespace
                 continue;
 
             DungeonCompanyRules::Facts const& run = purpose.run;
+            if (purpose.withPerson && (run.done || run.ends))
+            {
+                holds.erase(purpose.asker);
+                DcRunStop::EndForPerson(purpose.asker, run.done);
+                if (run.ends)
+                    DcRunStop::WalkOut(purpose.asker, GroupPurposeMgr::DungeonMapOf(purpose), leaving[purpose.asker]);
+                continue;
+            }
             DcPartyRunRules::Party party;
             party.allIn = purpose.step == GroupPurposeRules::ALL_IN_STEP;
             party.started = purpose.step == GroupPurposeRules::RUN_STEP;
@@ -823,7 +836,7 @@ public:
         if (_autoStartAccumMs >= DC_AUTO_START_SWEEP_MS)
         {
             _autoStartAccumMs = 0;
-            StartAllInParties(_autoStartRefused, _autoStartHolds);
+            StartAllInParties(_autoStartRefused, _autoStartHolds, _leaving);
         }
     }
 
@@ -832,6 +845,7 @@ private:
     uint32 _autoStartAccumMs = 0;
     std::unordered_set<uint32> _autoStartRefused;  // askers whose refused start was logged
     std::unordered_set<uint32> _autoStartHolds;    // askers whose run this pass holds
+    std::unordered_map<uint32, std::unordered_set<uint32>> _leaving;  // by asker: the members with a way out
 };
 
 // WORKAROUND for an upstream Zul'Farrak core-script typo (fixed on branch

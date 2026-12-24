@@ -17,6 +17,7 @@
 #include <list>
 #include <optional>
 #include <string>
+#include <unordered_set>
 
 #include "Define.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
@@ -152,6 +153,9 @@ namespace DcActionShared
     // offline member counts as a player: nothing proves it is a bot.
     bool IsAllBotParty(Player* bot);
 
+    // Whether `bot`'s party is the party of a dungeon purpose with a person (any thread, from the published view).
+    bool IsPersonsDungeon(Player* bot);
+
     // Whether a start without an owner from `source` may take `bot`'s party (DcPartyRunRules::Accepts): any thread,
     // from the published view of the purposes
     bool AcceptsParty(Player* bot, std::string const& source);
@@ -192,11 +196,14 @@ namespace DcActionShared
     uint32 RunPoint(PlayerbotAI* ownerAI, Map* map);
 
     // The way out begins (dungeons WD3a): every living member bot of the party in the driver's instance gets its exit
-    // state, decided and walked on its own tick. Only a party of bots; members on the driver's map only (same map
-    // thread). Called after DisableDungeonClear, whose Reset would clear it. Defined with the leave action.
+    // state, decided and walked on its own tick. A party with a player only once its purpose's facts say `ends`
+    // (groups-3 GC18); members on the driver's map only (same map thread). Called after DisableDungeonClear, whose
+    // Reset would clear it. Defined with the leave action.
     // door: the exit trigger the leader chose for the party (the way out's door, dungeons WD25-i); 0: the driver
     // chooses it here, once, and every member takes it (chooseDoor false: the run's end asked already, none found).
-    void BeginLeaving(Player* driver, uint32 door = 0, bool chooseDoor = true);
+    // handed: the members (guids) that have their way already; they keep it, and the others are added.
+    void BeginLeaving(Player* driver, uint32 door = 0, bool chooseDoor = true,
+                      std::unordered_set<uint32>* handed = nullptr);
 
     // The party's way out as the run's last leg (dungeons WD25-i, WD.39; DcWalkOutRules). ChoosePartyDoor: the
     // leader's one choice of the door (routes to the nearest doors, from the driver, else from each living member);

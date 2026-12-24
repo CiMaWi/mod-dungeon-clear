@@ -162,22 +162,37 @@ namespace DcWalkOutRules
         return kLegBaseMs + static_cast<uint32_t>(routeYd) * kLegMsPerYd;
     }
 
-    // What the all-cleared tick does (DungeonClearDisableOnClearedAction). allBots: no player in the party (a player
-    // decides when to leave). door: ChooseDoor's answer, asked only when AsksDoor says so (two path builds, once).
+    // Who decides when the party leaves after its run: the bots of a party without a player, or the player (groups-3
+    // GC18). With a player the run ends where the party stands; its purpose says when the bots walk out
+    // (DungeonCompanyRules::AtEnd), and DcRunStop::WalkOut hands them the way.
+    enum class Decides : uint8_t
+    {
+        Bots,
+        Person,
+    };
+
+    // What the all-cleared tick does (DungeonClearDisableOnClearedAction). door: ChooseDoor's answer, asked only when
+    // AsksDoor says so (two path builds, once).
     enum class AtAllCleared : uint8_t
     {
         StartWayOut,
-        Wait,  // the party is on its way out: the run does not end
+        Wait,            // the party is on its way out: the run does not end
+        StayWithPerson,  // the run ends, and nobody leaves
         End,
     };
 
-    inline bool AsksDoor(Stage stage, bool allBots) { return stage == Stage::NotStarted && allBots; }
+    inline bool AsksDoor(Stage stage, Decides decides)
+    {
+        return stage == Stage::NotStarted && decides == Decides::Bots;
+    }
 
-    inline AtAllCleared OnAllCleared(Stage stage, bool allBots, uint32_t door)
+    inline AtAllCleared OnAllCleared(Stage stage, Decides decides, uint32_t door)
     {
         if (stage == Stage::Walking)
             return AtAllCleared::Wait;
-        if (stage == Stage::NotStarted && allBots && door)
+        if (stage == Stage::NotStarted && decides == Decides::Person)
+            return AtAllCleared::StayWithPerson;
+        if (stage == Stage::NotStarted && door)
             return AtAllCleared::StartWayOut;
         return AtAllCleared::End;
     }
@@ -247,7 +262,8 @@ namespace DcWalkOutRules
 
     inline bool AsksDoorAfterHold(bool retryDue, bool missingOverdue, bool endsRun, Stage stage, bool allBots)
     {
-        return RunEndsAfterHold(retryDue, missingOverdue, endsRun) && AsksDoor(stage, allBots);
+        return RunEndsAfterHold(retryDue, missingOverdue, endsRun) &&
+               AsksDoor(stage, allBots ? Decides::Bots : Decides::Person);
     }
 
     inline AfterHold OnHoldStep(bool retryDue, bool missingOverdue, bool endsRun, Stage stage, bool allBots,

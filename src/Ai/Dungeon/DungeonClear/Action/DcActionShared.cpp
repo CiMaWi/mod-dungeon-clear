@@ -285,18 +285,21 @@ namespace DcActionShared
         return true;
     }
 
+    bool IsPersonsDungeon(Player* bot)
+    {
+        Group* const group = bot ? bot->GetGroup() : nullptr;
+        if (!group)
+            return false;
+        std::shared_ptr<GroupPurposeMgr::View const> const view = GroupPurposeMgr::Instance().CurrentView();
+        auto const found = view->byGroup.find(group->GetGUID().GetCounter());
+        return found != view->byGroup.end() && found->second.withPerson &&
+               found->second.kind == GroupPurposeRules::Kind::Dungeon;
+    }
+
     bool AcceptsParty(Player* bot, std::string const& source)
     {
         bool const byPurpose = source == kPurposeStartSource || source == kResumeStartSource;
-        bool personsDungeon = false;
-        if (Group* const group = byPurpose && bot ? bot->GetGroup() : nullptr)
-        {
-            std::shared_ptr<GroupPurposeMgr::View const> const view = GroupPurposeMgr::Instance().CurrentView();
-            auto const found = view->byGroup.find(group->GetGUID().GetCounter());
-            personsDungeon = found != view->byGroup.end() && found->second.withPerson &&
-                             found->second.kind == GroupPurposeRules::Kind::Dungeon;
-        }
-        return DcPartyRunRules::Accepts(byPurpose, IsAllBotParty(bot), personsDungeon);
+        return DcPartyRunRules::Accepts(byPurpose, IsAllBotParty(bot), byPurpose && IsPersonsDungeon(bot));
     }
 
     PartyStart StartPartyRun(Player* bot, std::string const& wing, char const* source)

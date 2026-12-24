@@ -26,6 +26,7 @@
 #include "DBCStores.h"
 #include "GameObject.h"
 #include "Group.h"
+#include "GroupPurposeMgr.h"
 #include "InstanceScript.h"
 #include "ItemUse.h"
 #include "Log.h"
@@ -2969,17 +2970,18 @@ namespace
 }
 
 // The way out begins (dungeons WD3a): every living member bot of the party in the
-// run's instance gets its exit state, decided and walked on its own tick. Only a
-// party of bots: with a player in it, the player decides when to leave. Members
+// run's instance gets its exit state, decided and walked on its own tick. With a
+// player in the party only once its purpose says that the bots leave (GC18). Members
 // on the driver's map only (same map thread). The door is the party's, chosen once
 // (dungeons WD25-i): the way out's door, or the driver's choice here.
-void DcActionShared::BeginLeaving(Player* driver, uint32 door, bool chooseDoor)
+void DcActionShared::BeginLeaving(Player* driver, uint32 door, bool chooseDoor, std::unordered_set<uint32>* handed)
 {
     Map* const map = driver ? driver->GetMap() : nullptr;
     Group* const group = driver ? driver->GetGroup() : nullptr;
     if (!map || !map->IsDungeon() || !group)
         return;
-    if (Player* const player = PlayerInParty(group))
+    if (Player* const player = PlayerInParty(group);
+        player && !GroupPurposeMgr::Instance().RunFactsOf(group->GetGUID().GetCounter()).ends)
     {
         LOG_INFO("playerbots.dungeonclear", "[DC:{}] run done: {} is a player, the party stays until it leaves",
                  driver->GetName(), player->GetName());
@@ -2994,7 +2996,8 @@ void DcActionShared::BeginLeaving(Player* driver, uint32 door, bool chooseDoor)
     {
         Player* const member = ref->GetSource();
         PlayerbotAI* const memberAI = member ? GET_PLAYERBOT_AI(member) : nullptr;
-        if (!memberAI || member->GetMap() != map || !member->IsAlive())
+        if (!memberAI || member->GetMap() != map || !member->IsAlive() ||
+            (handed && !handed->insert(member->GetGUID().GetCounter()).second))
             continue;
         auto exit = std::make_shared<DcExitWalk>();
         exit->map = map->GetId();
@@ -3215,22 +3218,26 @@ bool DungeonClearDisableOnClearedAction::Execute(Event /*event*/)
     // the run's own clearing, camps, rez and wipe rules; the run ends `done` at the door.
     PlayerbotAI* const ownerAI = RunOwnerAI(bot, botAI);
     DcWalkOutRules::Leg& wayOut = DcRun::Of(ownerAI).wayOut;
-    bool const allBots = PlayerInParty(bot->GetGroup()) == nullptr;
+    DcWalkOutRules::Decides const decides =
+        PlayerInParty(bot->GetGroup()) ? DcWalkOutRules::Decides::Person : DcWalkOutRules::Decides::Bots;
     DcWalkOutRules::Leg leg;
-    uint32 const door = DcWalkOutRules::AsksDoor(wayOut.stage, allBots) && ChooseWayOut(bot, leg) ? leg.door : 0;
-    switch (DcWalkOutRules::OnAllCleared(wayOut.stage, allBots, door))
+    uint32 const door = DcWalkOutRules::AsksDoor(wayOut.stage, decides) && ChooseWayOut(bot, leg) ? leg.door : 0;
+    switch (DcWalkOutRules::OnAllCleared(wayOut.stage, decides, door))
     {
         case DcWalkOutRules::AtAllCleared::StartWayOut:
             BeginWayOut(ownerAI, leg, DcWalkOutRules::LegEnd::Done);
             return true;
         case DcWalkOutRules::AtAllCleared::Wait:
             return false;
+        case DcWalkOutRules::AtAllCleared::StayWithPerson:
+            DisableDungeonClear(ownerAI, DcActionShared::kReasonAllCleared, DcRunRowRules::End::Done);
+            return true;
         default:
             break;
     }
     uint32 const runDoor = wayOut.door;
     // Asked here and none found: the members' walk does not ask again
-    bool const chooseDoor = !DcWalkOutRules::AsksDoor(wayOut.stage, allBots);
+    bool const chooseDoor = !DcWalkOutRules::AsksDoor(wayOut.stage, decides);
     // A run that ended at a wipe and left together (DcWalkOutRules, *After a wipe*) writes its end at the door
     if (wayOut.end == DcWalkOutRules::LegEnd::WipedOut)
         DisableDungeonClear(ownerAI,
