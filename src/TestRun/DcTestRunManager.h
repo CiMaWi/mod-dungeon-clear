@@ -142,6 +142,7 @@ public:
     // started (by its runId). False when no live run has that id.
     bool EnableTrace(std::string const& runId);
     bool SetKnows(std::string const& runId, bool all);
+    bool SetBuffs(std::string const& runId);
 
     std::string StatusText() const;
     bool IsActive() const { return !_runs.empty(); }

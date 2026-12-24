@@ -753,8 +753,10 @@ public:
 
         static constexpr char const* kUsage =
             "Usage: .dc test start <dungeon> [heroic] [section=K] [size=N|10|25] [level=N] [seed=N] "
-            "[ilvl=N|none] [quality=normal|uncommon|rare|epic|legendary] [knows=all|none] [trace=1]\n"
-            "   or: .dc test start <dungeon> party=Tank,Heal,Dps1,Dps2,... [heroic] [knows=all|none] [trace=1]";
+            "[ilvl=N|none] [quality=normal|uncommon|rare|epic|legendary] [knows=all|none] [buffs=0|1] "
+            "[trace=1]\n"
+            "   or: .dc test start <dungeon> party=Tank,Heal,Dps1,Dps2,... [heroic] [knows=all|none] [buffs=0|1] "
+            "[trace=1]";
 
         std::string token;
         std::string party;
@@ -766,6 +768,7 @@ public:
         bool heroic = false;
         bool trace = false;  // Pull Lab trace + oracles (lab_traces/<runId>.jsonl)
         std::optional<bool> knows;  // what the bots know of the encounters; none: the book decides
+        bool buffs = false;  // simulated flask and food effects
         std::istringstream in{std::string(args)};
         std::string word;
         while (in >> word)
@@ -811,6 +814,8 @@ public:
                 heroic = true;
             else if (word == "knows=all" || word == "knows=none")
                 knows = word == "knows=all";
+            else if (word == "buffs=0" || word == "buffs=1")
+                buffs = word == "buffs=1";
             else if (word.rfind("trace=", 0) == 0)
                 trace = word.substr(6) == "1" || word.substr(6) == "on";
             else if (token.empty())
@@ -863,6 +868,8 @@ public:
             msg += " [trace armed: oracles scored at teardown]";
         if (knows && !runId.empty() && DcTestRunManager::Instance().SetKnows(runId, *knows))
             msg += *knows ? " [knows=all]" : " [knows=none]";
+        if (buffs && !runId.empty() && DcTestRunManager::Instance().SetBuffs(runId))
+            msg += " [buffs=1]";
         handler->SendSysMessage(msg);
         return true;
     }

@@ -474,6 +474,17 @@ bool DcTestRunManager::SetKnows(std::string const& runId, bool all)
     return false;
 }
 
+bool DcTestRunManager::SetBuffs(std::string const& runId)
+{
+    for (std::unique_ptr<DcTestRunJob> const& job : _runs)
+        if (job->RunId() == runId)
+        {
+            job->SetBuffs();
+            return true;
+        }
+    return false;
+}
+
 std::string DcTestRunManager::StatusText() const
 {
     if (_runs.empty())

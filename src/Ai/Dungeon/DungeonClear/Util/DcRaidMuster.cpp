@@ -51,8 +51,8 @@ void ApplyMusterRestOverride(Player* bot, DcRunState& run)
 
 // One ForceRebuff round: every same-map bot member opens a rebuff window
 // (group-variant buffs, reagents, buff-first multiplier — all the stock
-// machinery). The worldbuff strategy (simulated flasks/food) is installed
-// by DcStrategyGate on raid maps, so its auras land during the same window.
+// machinery). In a test run with `buffs=1` the worldbuff strategy (simulated
+// flasks/food, DcStrategyGate) lands its auras during the same window.
 void IssueRebuffRound(Player* bot)
 {
     Group* group = bot->GetGroup();

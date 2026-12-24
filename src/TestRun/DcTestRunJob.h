@@ -167,6 +167,8 @@ public:
     void EnableTrace() { _traceRequested = true; }
     // What the run's bots know of the encounters instead of the book; set before they enter.
     void SetKnows(bool all) { _knows = all; }
+    // The run's bots have simulated flask and food effects (DcStrategyGate); set before they enter.
+    void SetBuffs() { _buffs = true; }
     // `.dc test start ... section=K` (pve-development WPE12): the run clears
     // section K alone (`dc sections` lists them) and ends when it is cleared.
     // It starts at K, with the sections before it left as a clear leaves them
@@ -405,6 +407,7 @@ private:
     void FinishTrace();
     bool _traceRequested = false;
     std::optional<bool> _knows;
+    bool _buffs = false;
     std::unique_ptr<DcLabRecorder> _trace;
 
     // --- run identity (set in Create) --------------------------------------

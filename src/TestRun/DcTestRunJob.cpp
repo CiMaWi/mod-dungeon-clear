@@ -508,6 +508,8 @@ std::unique_ptr<DcTestRunJob> DcTestRunJob::CreateWithComp(Player* gm, DcTestDun
             if (err)
                 *err = std::string("no available ") + slot.role +
                        " class in the addclass pool — pre-seed with `.playerbots addclass`";
+            // No job will end these logins: the characters claimed before this slot leave here
+            job->LogoutBots(gm);
             return nullptr;
         }
         slot.guid = guid;
@@ -1165,16 +1167,21 @@ void DcTestRunJob::TickGrouping()
                 if (bot->GetGroup())
                     bot->RemoveFromGroup();
 
-        // A test's `knows=`: posted here, ticks before the teleport, so each bot holds the constraint when it
-        // copies what it knows on entering the map.
-        if (_knows)
+        // A test's `knows=` and `buffs=`: posted here, ticks before the teleport, so each bot holds the constraint
+        // when it enters the map, where both are read.
+        if (_knows || _buffs)
             for (Slot const& slot : _slots)
                 if (Player* bot = ObjectAccessor::FindPlayer(slot.guid))
                     if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot))
                     {
                         TravelOrder order;
-                        order.on = *_knows ? TestConstraints::KNOWSALL : TestConstraints::KNOWSNONE;
-                        order.off = *_knows ? TestConstraints::KNOWSNONE : TestConstraints::KNOWSALL;
+                        if (_knows)
+                        {
+                            order.on = *_knows ? TestConstraints::KNOWSALL : TestConstraints::KNOWSNONE;
+                            order.off = *_knows ? TestConstraints::KNOWSNONE : TestConstraints::KNOWSALL;
+                        }
+                        if (_buffs)
+                            order.on |= TestConstraints::SIMBUFFS;
                         order.postedMs = getMSTime();
                         TravelOrders::Post(botAI, std::move(order));
                     }

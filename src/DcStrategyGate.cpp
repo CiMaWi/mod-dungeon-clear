@@ -23,6 +23,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcFollowerLifecycle.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
+#include "Ai/World/Rpg/TestConstraints.h"
 
 namespace
 {
@@ -178,13 +179,19 @@ namespace DcStrategyGate
         if (!botAI->HasStrategy("food", BOT_STATE_NON_COMBAT))
             botAI->ChangeStrategy("+food", BOT_STATE_NON_COMBAT);
 
-        // RAID consumables (raid-support Plan C): playerbots' opt-in `worldbuff`
-        // strategy is the v1 consumable stand-in — a level-banded simulated
-        // flask/food aura matrix (conf-shipped, AddAura-applied). Bots never
-        // stock real flasks, so it is installed on raid entry. Never stripped:
-        // whether a bot carries it anywhere else is the player's choice.
-        if (map->IsRaid() && !botAI->HasStrategy("worldbuff", BOT_STATE_NON_COMBAT))
-            botAI->ChangeStrategy("+worldbuff", BOT_STATE_NON_COMBAT);
+        // `worldbuff` simulates flask and food effects (a conf matrix of auras,
+        // applied by AddAura). Only a test run that asks (`buffs=1`, the
+        // constraint simbuffs) has it; any other bot uses what it owns. A raid
+        // entry used to install it and a saved strategy list may still hold it,
+        // so a raid entry without the constraint takes it off.
+        bool const has = botAI->HasStrategy("worldbuff", BOT_STATE_NON_COMBAT);
+        if (TestConstraints::BuffsSimulated(botAI->testConstraints))
+        {
+            if (!has)
+                botAI->ChangeStrategy("+worldbuff", BOT_STATE_NON_COMBAT);
+        }
+        else if (has && map->IsRaid())
+            botAI->ChangeStrategy("-worldbuff", BOT_STATE_NON_COMBAT);
     }
 
     void ReconcileAllBots()

@@ -117,10 +117,11 @@ namespace DcStrategyGate
     void Reconcile(Player* bot);
 
     // One-shot consumable defaults applied when a bot enters (or logs in on) a
-    // dungeon/raid map: `food` everywhere, `worldbuff` in raids. Install-only and
-    // deliberately NOT part of Reconcile() — the sweep would otherwise undo any
-    // manual `nc -food` / `nc -worldbuff` within one interval. Call only from the
-    // login / map-changed hooks.
+    // dungeon/raid map: `food` for everyone, `worldbuff` only for the bots of a
+    // test run with `buffs=1` (a raid entry takes it off any other bot).
+    // Deliberately NOT part of Reconcile() — the sweep would otherwise undo any
+    // manual `nc -food` / `nc -worldbuff` within one interval. Call only from
+    // the login / map-changed hooks.
     void ApplyEntryDefaults(Player* bot);
 
     // Re-assert the invariant for every online bot. Cheap per bot; call on a
