@@ -528,11 +528,7 @@ bool DcDungeonQueueFillJob::RedrawSlot(std::size_t i)
         slot.sanitized = false;
         slot.queueSent = false;
         slot.queued = false;
-        slot.attuned = false;
-        slot.requeues = 0;
         slot.redrawn = true;
-        // A swap after the queueing stage finds every slot rolled: go back to this one.
-        _provisionIdx = std::min(_provisionIdx, i);
         sRandomPlayerbotMgr.AddPlayerBot(slot.guid, 0);
         RememberRoster();
         return true;
@@ -739,12 +735,6 @@ void DcDungeonQueueFillJob::TickProvisioning()
     }
 
     Slot& slot = _slots[_provisionIdx];
-    if (slot.provisioned)
-    {
-        ++_provisionIdx;
-        return;
-    }
-
     Player* const bot = ObjectAccessor::FindPlayer(slot.guid);
     PlayerbotAI* const botAI = bot ? GET_PLAYERBOT_AI(bot) : nullptr;
     if (!bot || !bot->IsInWorld() || !botAI)
@@ -809,10 +799,6 @@ void DcDungeonQueueFillJob::TickSanitizing()
     bool allReady = true;
     for (Slot& slot : _slots)
     {
-        // Another slot's swap sent the fill back here. This one stands in the queue as meant.
-        if (slot.queued)
-            continue;
-
         Player* const bot = ObjectAccessor::FindPlayer(slot.guid);
         if (!bot || !bot->IsInWorld() || !GET_PLAYERBOT_AI(bot))
         {
