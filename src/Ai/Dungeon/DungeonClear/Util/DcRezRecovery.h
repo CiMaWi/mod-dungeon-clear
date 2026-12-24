@@ -71,10 +71,6 @@ namespace DcRezRecovery
     // everywhere, plus the parallel pairs on a raid map.
     ObjectGuid PairedTargetFor(Plan const& plan, Player* bot);
 
-    // A person of a dungeon purpose is raised once per death (groups-3 GC17): an offer that reached it is remembered
-    // from the first snapshot that sees it, and nobody takes it up in its place. Its next death forgets it. Any thread.
-    void ForgetOffer(ObjectGuid person);
-
     // Evaluate recovery for `bot`'s run. Callable by ANY member every tick
     // (leader and followers compute the same deterministic answer); maintains
     // the pending clock + announce dedup on the run owner's DcRunState as a

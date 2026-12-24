@@ -67,7 +67,8 @@ namespace DcRezDecision
         // nobody can carry on: the run only ticks on its leader. See LeaderCorpse.
         bool isLeader = false;
         // A dead person that has had its raise for this death (groups-3 GC17): it takes the offer, or runs back
-        // itself. Never offered twice, so a person that declined is left in peace.
+        // itself. Never offered twice, so a person that declined is left in peace. mod-playerbots remembers it for this
+        // recovery and the stock raise alike (GroupPurposeMgr::HadItsRaise).
         bool offered = false;
     };
 

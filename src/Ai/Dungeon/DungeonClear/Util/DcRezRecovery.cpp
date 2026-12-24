@@ -13,7 +13,6 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcCombatFlag.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcGrantRow.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStatusPublisher.h"
@@ -28,7 +27,6 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 #include "CellImpl.h"
@@ -50,23 +48,6 @@
 namespace
 {
     using DcRezDecision::Member;
-
-    // The persons that had the raise of their present death (DcRezRecovery::ForgetOffer). Asked only for a dead person.
-    std::mutex offeredLock;
-    std::unordered_set<ObjectGuid> offeredPersons;
-
-    // Whether the dead member is a person of its group's dungeon purpose that has had its raise. An offer stands until
-    // the person answers it, far longer than a bot's tick, so the snapshot after the cast sees it.
-    bool HadItsRaise(Player const* dead, bool personsDungeon)
-    {
-        Player* const member = const_cast<Player*>(dead);
-        if (!personsDungeon || (GET_PLAYERBOT_AI(member) && !DcPlayerbotCompat::IsSelfBot(member)))
-            return false;
-        std::lock_guard<std::mutex> guard(offeredLock);
-        if (dead->isResurrectRequested())
-            offeredPersons.insert(dead->GetGUID());
-        return offeredPersons.count(dead->GetGUID()) != 0;
-    }
 
     // Does a dead same-map group member hold a resurrect offer from `p`? A
     // completed resurrect raises no one: it leaves an offer, which the rez rung
@@ -176,13 +157,11 @@ namespace
                        std::vector<Player*>& players)
     {
         Group* group = bot->GetGroup();
-        bool const personsDungeon =
-            group && GroupPurposeMgr::Instance().RunFactsOf(group->GetGUID().GetCounter()).withPerson;
         auto add = [&](Player* member)
         {
             Member m;
             m.isDead = member->isDead();
-            m.offered = m.isDead && HadItsRaise(member, personsDungeon);
+            m.offered = m.isDead && GroupPurposeMgr::Instance().HadItsRaise(member);
             m.canRezClass = IsRezClass(member);
             m.isHealerRole = PlayerbotAI::IsHeal(member);
             m.isTankRole = PlayerbotAI::IsTank(member);
@@ -662,12 +641,6 @@ namespace DcRezRecovery
         std::lock_guard<std::mutex> guard(lock);
         cache[key] = std::move(scan);
         return ready;
-    }
-
-    void ForgetOffer(ObjectGuid person)
-    {
-        std::lock_guard<std::mutex> guard(offeredLock);
-        offeredPersons.erase(person);
     }
 
     Plan Evaluate(Player* bot)
