@@ -56,7 +56,7 @@ void CasePerson()
     Check(StepOf({true, false, true, false, false, false}) == Step::None, "a run started without the person's word");
     Check(StepOf({true, false, true, true, false, false}) == Step::Start, "the person's word starts nothing");
     Check(StepOf({true, false, true, true, true, false}) == Step::None, "a run started while the person holds it");
-    Check(StepOf({true, false, true, true, false, true}) == Step::None, "the driver leads though the person goes first");
+    Check(StepOf({true, false, true, true, false, true}) == Step::None, "the driver leads though the person is first");
     Check(StepOf({false, false, true, true, false, false}) == Step::None, "a run started before all were in");
     Check(StepOf({false, true, true, false, true, false}) == Step::Hold, "a hold does not rest the run");
     Check(StepOf({false, true, true, false, false, false}) == Step::Go, "a run without a hold rests");
