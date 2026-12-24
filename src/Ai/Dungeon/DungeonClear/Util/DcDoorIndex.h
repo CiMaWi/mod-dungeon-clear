@@ -30,9 +30,8 @@ public:
     // Spawn GUIDs of the door-type GameObjects on `map`. Rebuilt when the cached
     // snapshot is older than kRebuildMs OR the GO store size changed since it was
     // built (grids streaming in/out add/remove doors); otherwise the cache is
-    // returned. The returned reference is valid until the next Get() rebuild for
-    // the same map on the calling (map) thread.
-    static std::vector<ObjectGuid> const& Get(Map* map);
+    // returned. A copy: another map's thread may drop the cached lists meanwhile.
+    static std::vector<ObjectGuid> Get(Map* map);
 
     // Pure rebuild decision, factored out for unit testing. Rebuild when never
     // built (builtMs == 0), when the store size differs from the snapshot, or
