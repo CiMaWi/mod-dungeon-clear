@@ -19,6 +19,7 @@
 #include "Playerbots.h"
 #include "Position.h"
 #include "ReachTargetActions.h"
+#include "CombatTarget.h"
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
 #include "Ai/Dungeon/DungeonClear/DcPullContext.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
@@ -706,7 +707,9 @@ float DungeonClearCombatMultiplier::GetValue(Action* action)
 
     Unit* tgt = AI_VALUE(Unit*, DcKey::Stock::CurrentTarget);
     if (tgt && tgt->IsAlive() && tgt->GetMapId() == bot->GetMapId() &&
-        bot->IsValidAttackTarget(tgt) && !bot->IsWithinLOSInMap(tgt))
+        bot->IsValidAttackTarget(tgt) && !bot->IsWithinLOSInMap(tgt) &&
+        // One left far behind is no target round a corner: it drops (dungeons-4 WJ5b)
+        CombatTarget::InvalidCause(botAI, tgt).clause != CombatTarget::Clause::Range)
         return 0.0f;
 
     return 1.0f;
