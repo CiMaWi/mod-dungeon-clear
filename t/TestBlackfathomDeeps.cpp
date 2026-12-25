@@ -346,12 +346,12 @@ TEST(DcPooledSpawn, ResolveLiveSpawnPicksTheOneWithALiveCreatureElseTheFirst)
 {
     std::vector<DcSpawnPoint> spawns = {{-622.4f, -10.4f, -22.8f}, {-455.9f, -40.0f, -32.5f},
                                         {-474.2f, -86.9f, -39.9f}};
-    auto near = [](float x, float y, float) { return std::fabs(x + 455.9f) < 1.0f && std::fabs(y + 40.0f) < 1.0f; };
-    EXPECT_EQ(ResolveLiveSpawn(spawns, near), 1u);
+    auto isNear = [](float x, float y, float) { return std::fabs(x + 455.9f) < 1.0f && std::fabs(y + 40.0f) < 1.0f; };
+    EXPECT_EQ(ResolveLiveSpawn(spawns, isNear), 1u);
     auto none = [](float, float, float) { return false; };
     EXPECT_EQ(ResolveLiveSpawn(spawns, none), 0u);
     std::vector<DcSpawnPoint> single;
-    EXPECT_EQ(ResolveLiveSpawn(single, near), 0u);
+    EXPECT_EQ(ResolveLiveSpawn(single, isNear), 0u);
 }
 
 // --- the authored events ------------------------------------------------------

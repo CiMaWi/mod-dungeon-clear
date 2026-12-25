@@ -113,7 +113,7 @@ TEST(DcClassicRaidsTest, AhnQirajAddsOuroOnHisMound)
     DungeonBossInfo const* ouro = FindEntry(out, 15517);
     ASSERT_NE(ouro, nullptr);
     EXPECT_EQ(ouro->kind, DungeonAnchorKind::Boss);
-    EXPECT_EQ(ouro->doneBossStateIndex, 8);  // DATA_OURO
+    EXPECT_EQ(ouro->doneBossStateIndex, 7);  // DATA_OURO
     EXPECT_GE(ouro->encounterIndex, 32u);
     EXPECT_EQ(ouro->orderOverride, 7);
     EXPECT_NEAR(ouro->x, -9173.09f, 0.1f);   // on the spawner

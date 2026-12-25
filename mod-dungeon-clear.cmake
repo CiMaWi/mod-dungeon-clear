@@ -66,6 +66,12 @@ endif()
 set_property(GLOBAL PROPERTY DC_CORE_COMPAT_DEFS "${DC_CORE_COMPAT_DEFS}")
 
 if (BUILD_TESTING)
+    # GoogleTest must use the shared runtime like the rest of the build. Set here, not in the deferred function: the
+    # core adds GoogleTest after it reads the modules and before the function runs.
+    if (MSVC)
+        set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+    endif()
+
     function(define_dungeon_clear_tests)
         set(MOD_PATH "${CMAKE_SOURCE_DIR}/modules/mod-dungeon-clear")
         get_property(DC_CORE_COMPAT_DEFS GLOBAL PROPERTY DC_CORE_COMPAT_DEFS)
@@ -198,7 +204,10 @@ if (BUILD_TESTING)
         endif()
 
         # Link the necessary targets
+        # acore-core-interface carries the compiler flags (/utf-8, /Zc:preprocessor, NOMINMAX); game and modules link it
+        # privately
         target_link_libraries(dungeon_clear_tests
+            acore-core-interface
             game
             gtest_main
             gmock_main
