@@ -28,6 +28,7 @@
 #include "Player.h"
 #include "StringFormat.h"
 #include "Util/DcPlayerbotsConfig.h"
+#include "WorldSessionMgr.h"
 #include "World.h"
 
 #include "AiFactory.h"
@@ -456,8 +457,17 @@ std::unique_ptr<DcTestRunJob> DcTestRunJob::CreateWithComp(Player* gm, DcTestDun
         usedClasses.insert(slot.classId);
     }
 
+    // The headless driver's session is not among the world's (LogoutBots says why), and playerbots abandons a login
+    // whose master has none. Its party logs in masterless as a roster's does; Grouping installs the master.
+    uint32 const gmAccount = gm->GetSession()->GetAccountId();
+    bool const headlessGm = !sWorldSessionMgr->FindSession(gmAccount);
     for (Slot const& slot : job->_slots)
     {
+        if (headlessGm)
+        {
+            sRandomPlayerbotMgr.AddPlayerBot(slot.guid, 0);
+            continue;
+        }
         // Harness adds are exempt from Playerbots.MaxAddedBots. That cap is
         // playerbots' per-account limit on hand-added bots, and every run's
         // party is added under the one issuing GM (usually the test driver),
@@ -469,7 +479,7 @@ std::unique_ptr<DcTestRunJob> DcTestRunJob::CreateWithComp(Player* gm, DcTestDun
         // backs off) and the machine.
         int32 const addedCap = DC_PB_CONFIG(MaxAddedBots, maxAddedBots);
         DC_PB_CONFIG(MaxAddedBots, maxAddedBots) = std::numeric_limits<int32>::max();
-        mgr->AddPlayerBot(slot.guid, gm->GetSession()->GetAccountId());
+        mgr->AddPlayerBot(slot.guid, gmAccount);
         DC_PB_CONFIG(MaxAddedBots, maxAddedBots) = addedCap;
     }
 
@@ -1217,6 +1227,8 @@ void DcTestRunJob::UnbindFromMap() const
     {
         if (!slot.guid)
             continue;
+        // A bot that never got in world has no bind table yet, and the core reads the table without asking.
+        sInstanceSaveMgr->PlayerCreateBoundInstancesMaps(slot.guid);
         sInstanceSaveMgr->PlayerUnbindInstance(slot.guid, _mapId, DUNGEON_DIFFICULTY_NORMAL,
                                                /*deleteFromDB*/ true);
         sInstanceSaveMgr->PlayerUnbindInstance(slot.guid, _mapId, DUNGEON_DIFFICULTY_HEROIC,
