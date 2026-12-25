@@ -5,6 +5,7 @@
 
 #include "DungeonClearMath.h"
 
+#include "DcClock.h"
 #include "DungeonClearTuning.h"  // DC_PI
 
 #include <cmath>
@@ -160,7 +161,7 @@ bool DungeonClearMath::ShouldAbortPullForCc(bool impaired, std::uint32_t ccSince
     // Guard the unsigned subtraction: start is normally <= now (latched this tick
     // or earlier), but the now==0 corner can leave start (1) ahead of now. Clamp to
     // 0 elapsed there. graceMs == 0 => aborts immediately on the first tick.
-    std::uint32_t const elapsed = now >= start ? now - start : 0u;
+    std::uint32_t const elapsed = DcStampReached(start, now) ? now - start : 0u;
     return elapsed >= graceMs;
 }
 
@@ -197,7 +198,7 @@ bool DungeonClearMath::ShouldTripCampSafety(bool inCombat, float healthPct,
     // latches. Same contract as ShouldAbortPullForCc.
     std::uint32_t const start = since != 0 ? since : (now != 0 ? now : 1u);
     sinceOut = start;
-    std::uint32_t const elapsed = now >= start ? now - start : 0u;
+    std::uint32_t const elapsed = DcStampReached(start, now) ? now - start : 0u;
     return elapsed >= graceMs;
 }
 
@@ -284,7 +285,7 @@ bool DungeonClearMath::ShouldDropPullVerdict(bool targetPresent, std::uint32_t l
     // Guard the unsigned subtraction: start is normally <= now (latched this tick
     // or earlier), but the now==0 corner can leave start (1) ahead of now. Clamp to
     // 0 elapsed there. graceMs == 0 => drops immediately on the first tick.
-    std::uint32_t const elapsed = now >= start ? now - start : 0u;
+    std::uint32_t const elapsed = DcStampReached(start, now) ? now - start : 0u;
     return elapsed >= graceMs;
 }
 
@@ -325,7 +326,7 @@ bool DungeonClearMath::ShouldWaitForPatrol(std::uint32_t fullCount,
     // now). Wait while inside the budget; once it elapses, proceed with the heavy
     // verdict — the latch stays armed so the wait does not re-fire. waitMs == 0
     // proceeds immediately.
-    std::uint32_t const elapsed = now >= start ? now - start : 0u;
+    std::uint32_t const elapsed = DcStampReached(start, now) ? now - start : 0u;
     return elapsed < waitMs;
 }
 
@@ -353,7 +354,7 @@ bool DungeonClearMath::ShouldMusterForScriptedStage(bool stagePending, bool topp
     waitSinceOut = start;
     // Guard the unsigned subtraction (the now==0 corner can leave start ahead of
     // now).
-    std::uint32_t const elapsed = now >= start ? now - start : 0u;
+    std::uint32_t const elapsed = DcStampReached(start, now) ? now - start : 0u;
     // Substance floor: an armed muster holds through min(minMs, waitMs) even if
     // the percentages close first. The floors going green one tick after arming
     // means an AoE heal crossed a line, not that anyone drank — and the raised
@@ -456,8 +457,8 @@ bool DungeonClearMath::ShouldHoldThreatLead(bool exempt, bool beingAttacked, std
         return false;
     // Guard the unsigned subtractions against a stamp a tick ahead of `now`.
     if (firstHitMs != 0)
-        return now < firstHitMs || now - firstHitMs < leadMs;
-    return now < combatSinceMs || now - combatSinceMs < leadMs + noHitCapMs;
+        return !DcStampReached(firstHitMs, now) || now - firstHitMs < leadMs;
+    return !DcStampReached(combatSinceMs, now) || now - combatSinceMs < leadMs + noHitCapMs;
 }
 
 bool DungeonClearMath::ShouldReleaseFollower(bool isHealer, bool alreadyInCombat,
@@ -491,7 +492,7 @@ bool DungeonClearMath::ShouldReleaseFollower(bool isHealer, bool alreadyInCombat
         return true;
     // DPS hold until the lead window since combat start has elapsed. Guard the
     // unsigned subtraction against a combatSince stamped a tick ahead of `now`.
-    std::uint32_t const elapsed = now > combatSinceMs ? now - combatSinceMs : 0u;
+    std::uint32_t const elapsed = DcStampReached(combatSinceMs, now) ? now - combatSinceMs : 0u;
     return elapsed >= leadMs;
 }
 

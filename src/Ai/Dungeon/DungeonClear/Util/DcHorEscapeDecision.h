@@ -8,6 +8,7 @@
 
 #include <cstdint>
 
+#include "DcClock.h"
 #include "Define.h"
 
 // PURE kernel for the Halls of Reflection (map 668) escape — the whole of the
@@ -394,7 +395,7 @@ namespace DcHorEscape
         // Bounded by grabThreatMs from the stop change so a witch doctor that
         // never melees anyone cannot hold the party at a dead wall.
         uint32 const sinceStopChangeMs =
-            in.nowMs >= v.targetStopSinceMs ? in.nowMs - v.targetStopSinceMs : 0;
+            DcStampReached(v.targetStopSinceMs, in.nowMs) ? in.nowMs - v.targetStopSinceMs : 0;
         bool const batchLoose = in.addsAlive > in.addsTargetingMe;
         bool const grabbing =
             !atStand && batchLoose && in.grabThreatMs && sinceStopChangeMs < in.grabThreatMs;
@@ -434,7 +435,7 @@ namespace DcHorEscape
         }
 
         uint32 const idleForMs =
-            v.idleSinceMs && in.nowMs >= v.idleSinceMs ? in.nowMs - v.idleSinceMs : 0;
+            v.idleSinceMs && DcStampReached(v.idleSinceMs, in.nowMs) ? in.nowMs - v.idleSinceMs : 0;
         bool const engaging = atStand && nothingOnMe && in.engageIdleMs &&
                               idleForMs >= in.engageIdleMs &&
                               in.looseAddDist > in.engageMelee &&
@@ -482,7 +483,7 @@ namespace DcHorEscape
                 v.stopHoldSinceMs = in.nowMs;
 
             uint32 const heldMs =
-                in.nowMs >= v.stopHoldSinceMs ? in.nowMs - v.stopHoldSinceMs : 0;
+                DcStampReached(v.stopHoldSinceMs, in.nowMs) ? in.nowMs - v.stopHoldSinceMs : 0;
             if (in.stallMs && heldMs >= in.stallMs && !v.stallReported)
             {
                 v.reportStall = true;

@@ -5,6 +5,7 @@
 
 #include "DcPartyState.h"
 
+#include "DcClock.h"
 #include "GroupPurposeMgr.h"
 #include "DcTickMemo.h"
 #include "DungeonClearMath.h"
@@ -489,7 +490,8 @@ bool DcPartyState::IsScriptedStageMustering(Player* bot, AiObjectContext* contex
     // the steady state after the budget is spent, not an event — deriving the old
     // hold from the old stamp is what keeps this to two lines per muster instead of
     // one per tick.
-    bool const wasHolding = prev != 0 && now >= prev && (now - prev) < DC_SCRIPTED_PULL_MUSTER_MS;
+    bool const wasHolding = prev != 0 && DcStampReached(prev, now) &&
+                            (now - prev) < DC_SCRIPTED_PULL_MUSTER_MS;
     if (!wasHolding && hold)
     {
         // Under Smart Rest nobody eats outside a latched rest, so the muster's
@@ -520,7 +522,7 @@ bool DcPartyState::IsScriptedMusterHolding(Player* bot, AiObjectContext* context
     uint32 const now = getMSTime();
     // A stale stamp past the budget is the "armed forever so it never re-fires"
     // steady state, not a hold.
-    return now >= pull.scriptedMusterSince &&
+    return DcStampReached(pull.scriptedMusterSince, now) &&
            now - pull.scriptedMusterSince < DC_SCRIPTED_PULL_MUSTER_MS;
 }
 

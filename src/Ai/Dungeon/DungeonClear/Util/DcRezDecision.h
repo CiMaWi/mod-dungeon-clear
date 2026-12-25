@@ -10,6 +10,8 @@
 #include <utility>
 #include <vector>
 
+#include "DcClock.h"
+
 // Pure decision kernel for post-combat party resurrection. Historically the
 // FIRST death of any party member ended the run: the party-died trigger fired
 // the disable-on-death bailout the moment combat dropped. That throws away runs
@@ -351,7 +353,7 @@ namespace DcRezDecision
             bool const blockOutlivedTheWait =
                 !LeaderCorpse(members) &&
                 (in.blockedHoldMaxMs == 0 ||
-                 (in.blockedSinceMs != 0 && in.nowMs >= in.blockedSinceMs &&
+                 (in.blockedSinceMs != 0 && DcStampReached(in.blockedSinceMs, in.nowMs) &&
                   (in.nowMs - in.blockedSinceMs) >= in.blockedHoldMaxMs));
             r.targetIdx = PickTarget(members);
             r.outcome = blockOutlivedTheWait ? Outcome::None : Outcome::Hold;
@@ -422,11 +424,12 @@ namespace DcRezDecision
             // clears degrades to the old behaviour instead of hanging the run.
             bool const holdCapped =
                 in.noRezzerHoldMaxMs != 0 && in.noRezzerSinceMs != 0 &&
-                in.nowMs >= in.noRezzerSinceMs &&
+                DcStampReached(in.noRezzerSinceMs, in.nowMs) &&
                 (in.nowMs - in.noRezzerSinceMs) >= in.noRezzerHoldMaxMs;
             bool const quietHeld =
                 in.noRezzerQuietGraceMs == 0 ||
-                (in.noRezzerQuietSinceMs != 0 && in.nowMs >= in.noRezzerQuietSinceMs &&
+                (in.noRezzerQuietSinceMs != 0 &&
+                 DcStampReached(in.noRezzerQuietSinceMs, in.nowMs) &&
                  (in.nowMs - in.noRezzerQuietSinceMs) >= in.noRezzerQuietGraceMs);
             if (!holdCapped &&
                 (in.partyEngaged || in.anySurvivorCombatFlagged || !quietHeld))

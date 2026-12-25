@@ -5,6 +5,8 @@
 
 #include "DungeonClearActions.h"
 
+#include "Ai/Dungeon/DungeonClear/Util/DcClock.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -1640,7 +1642,7 @@ bool DungeonClearPullAction::Execute(Event /*event*/)
 
                 tagStop = DungeonClearMath::PullTagStopDistance(
                     aggroRange, meleeReach,
-                    now > closingSince ? now - closingSince : 0,
+                    DcStampReached(closingSince, now) ? now - closingSince : 0,
                     DC_PULL_TAG_CREEP_GRACE_MS, DC_PULL_TAG_CREEP_YARDS_PER_SEC,
                     creepFloor, forceTag);
             }
@@ -2767,11 +2769,11 @@ bool DungeonClearPullManeuverAction::Execute(Event /*event*/)
     uint32 const since = pull.phaseSince;
     // `since` is stamped by DcSetPullPhase via its OWN getMSTime() call, which can
     // read a millisecond LATER than the `now` captured at the top of Execute. So on
-    // the very tick we transition into Returning (above), now < since and a raw
+    // the very tick we transition into Returning (above), now is before since and a raw
     // `now - since` underflows to ~4.29e9 — instantly tripping the leg-timeout and
     // dumping the tank into "fight in place", which is why the pull-back to camp
     // worked or failed at random (a millisecond-boundary race). Clamp the elapsed.
-    uint32 const legElapsed = now > since ? now - since : 0u;
+    uint32 const legElapsed = DcStampReached(since, now) ? now - since : 0u;
     float const dist = bot->GetExactDist(&camp);
 
     if (dist <= DC_PULL_CAMP_ARRIVE)
@@ -2969,7 +2971,7 @@ bool DungeonClearPullManeuverAction::Execute(Event /*event*/)
             // Report the MEASURED hold, not the threshold — when this fires late
             // (a mob that toggled a few times before settling) the difference is
             // the whole diagnostic.
-            uint32 const plantedFor = now > pull.packPlantedSince
+            uint32 const plantedFor = DcStampReached(pull.packPlantedSince, now)
                 ? now - pull.packPlantedSince : 0u;
 
             DcSetPullPhase(context, DcPullPhase::Engage);
