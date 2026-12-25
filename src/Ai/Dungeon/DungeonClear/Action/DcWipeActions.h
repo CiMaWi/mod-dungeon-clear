@@ -25,11 +25,12 @@ class PlayerbotAI;
 // to the place. A second wipe at the same place ends the run `wiped_out`; the members still run back, rise and leave
 // as after a finished run (WD3a). A raid's wipe stays the entrance regroup's (DcRezRecovery). In a dungeon party with a
 // person (groups-3 GC17) the bots run back the same way, the hold counts only them and ends on the person's answer,
-// and no wipe ends the run.
+// and no wipe ends the run. A ghost of a party of bots whose run is over, or that has no party any more, takes the
+// spirit healer instead of walking in (dungeons-4 WJ1a).
 //
 // Threading: each member's way back is on its own run state (DcRunState::wipe): a ghost ticks on the continent's
 // map thread while the owner is elsewhere. The first body that sees the wipe marks it for every member on its own
-// map (same thread), before any of them released.
+// map (same thread), before any of them released. What the others must know of it goes through Util/DcAwayTable.h.
 namespace DcWipe
 {
     // A dead body (not a ghost) on a dungeon map, called by the auto release override before it lets the body
@@ -56,9 +57,9 @@ namespace DcWipe
 // The ghost's way back after a wipe. Overrides mod-playerbots' "find corpse" (the same last-registration seam as
 // "auto release"): a ghost in recovery off the run's map takes its trip (walks, lifts, area triggers) to the zone line
 // on its map that leads into the run's map nearest its corpse (a map with several entrances: the one into the corpse's
-// part), and reports it as a player's client does. Past the recovery's deadline, with no such zone line on its map or
-// with no way there, it gives up (its own run ends wiped out) and takes the stock way (the spirit healer). Every other
-// ghost or body gets the stock action.
+// part), and reports it as a player's client does. Past the recovery's deadline, its run over, with no such zone line
+// on its map or with no way there, it gives up (its own run ends wiped out) and takes the stock way (the spirit
+// healer). Every other ghost or body gets the stock action.
 class DungeonClearFindCorpseAction : public FindCorpseAction
 {
 public:
@@ -97,7 +98,8 @@ public:
 // then the run's cursors reset and it writes `retry`; members still missing at the recovery's deadline end the run
 // `wiped_out` and the ones inside leave. After its own way back (dungeons WD19, DcWipeRules::OnRisen) a member writes
 // `back` and goes on with the run; the owner also resets the run's cursors, or, finding nobody alive inside, decides
-// the wipe that happened while it was away. A member alive inside whose owner is away leaves past the bound.
+// the wipe that happened while it was away. A member alive inside whose owner is away leaves
+// once the owner gave up or the run is over (DcWipeRules::OwnerGone), at the latest past the bound.
 class DungeonClearWipeRecoveryAction : public Action
 {
 public:

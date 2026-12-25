@@ -6,6 +6,7 @@
 #include "DungeonClearActions.h"
 #include "Ai/Dungeon/DungeonClear/Action/DcWipeActions.h"
 #include "Ai/Dungeon/DungeonClear/Data/HealLeashRegistry.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcAwayTable.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcHazard.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "TestRun/DcTestRunManager.h"
@@ -449,6 +450,10 @@ namespace DcActionShared
         bool const wasEnabled = DcRun::Of(ctx).enabled;
         uint32 const startMs = DcRun::Of(ctx).startMs;
         uint32 const runMap = DcRun::Of(ctx).runMap;
+        // The members away hear that the run is over (dungeons-4 WJ1a); one that moves to another tank goes on.
+        if (bot && wasEnabled && end != DcRunRowRules::End::None)
+            if (Group const* const group = bot->GetGroup())
+                DcAwayTable::RunOver(DcRun::Of(ctx).runInstance, group->GetGUID().GetCounter());
         DcRunRowRules::Fight fight = DcRun::Of(ctx).fight;
         // One reset clears the whole run-level state — enabled flag, the pause
         // cluster (paused / reason / auto-paused door), the selected-boss override,

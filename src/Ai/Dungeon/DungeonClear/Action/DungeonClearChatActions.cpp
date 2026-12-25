@@ -4,6 +4,7 @@
  */
 
 #include "DungeonClearChatActions.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcAwayTable.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 
 #include <algorithm>
@@ -404,6 +405,9 @@ bool DcOnAction::Execute(Event event)
     if (!wasEnabled)
     {
         DcRun::Of(context).runMap = bot->GetMapId();
+        DcRun::Of(context).runInstance = bot->GetInstanceId();
+        if (Group const* const group = bot->GetGroup())
+            DcAwayTable::RunBegins(bot->GetInstanceId(), group->GetGUID().GetCounter());
         DcRun::Of(context).startMs = movedStartMs ? movedStartMs : std::max<uint32>(getMSTime(), 1u);
         // A run resumed across a server stop has its start row already; the resume sets its start stamp (WD9d)
         if (!movedStartMs && event.GetSource() != DcActionShared::kResumeStartSource)

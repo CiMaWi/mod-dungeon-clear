@@ -121,6 +121,7 @@ struct DcRunState
     // runs after the map changed. A run that moves to another tank carries both (DcOnAction).
     uint32      startMs = 0;
     uint32      runMap  = 0;
+    uint32      runInstance = 0;  // its instance: the end may come after the owner left it (DcAwayTable::RunOver)
 
     // Short human phrase describing WHY the run is paused, for the status panel to
     // tell a manual `dc pause` apart from a door auto-pause. Set at each pause site
