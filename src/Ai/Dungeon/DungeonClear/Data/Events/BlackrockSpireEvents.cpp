@@ -178,7 +178,8 @@ namespace
     //   * a lit rune with a living pack mob near it (a 15%-HP fleer that came
     //     home after its room completed, a Summoner add) -> Restart: the event
     //     rewinds onto the room steps, which clear it (step 0 is a MoveTo on the
-    //     whole hall, Done wherever the tank is)
+    //     whole hall, Done wherever the tank is); after kSweepRewinds rounds that
+    //     free no further rune -> Blocked, the step's failure
     //   * lit runes with nobody at them, or every rune out and the door still
     //     shut, for HALL_REARM_AFTER_MS -> CHECK is not running (the trigger was
     //     never tripped) or its snapshot holds a mob that is not coming back:
@@ -217,6 +218,18 @@ namespace
             case DcUbrs::HallStep::Restart:
                 if (run.Throttled(DcThrottle::UbrsHallRestart, HALL_RESTART_FLOOR_MS))
                     break;
+                // The room steps leave out a mob without a route, so a round can change nothing (dungeons WJ10).
+                if (DungeonEventProgress& prog =
+                        context->GetValue<DungeonEventProgress&>(DcKey::EventProgress)->Get();
+                    !DcEventStallRules::TakeSweepRewind(prog.lostRewinds, prog.sweepFewest,
+                                                        static_cast<uint8>(litWithPack)))
+                {
+                    LOG_INFO("playerbots.dungeonclear",
+                             "[DC:{}] Dragonspire Hall — {} lit rune(s) still have a pack mob at them (rooms {}) "
+                             "after {} rounds: the step fails", bot->GetName(), litWithPack, stillLit,
+                             prog.lostRewinds);
+                    return ObjectiveArriveResult::Blocked;
+                }
                 LOG_INFO("playerbots.dungeonclear",
                          "[DC:{}] Dragonspire Hall — {} lit rune(s) still have a pack mob at them "
                          "(rooms {}): back over the rune rooms", bot->GetName(), litWithPack, stillLit);

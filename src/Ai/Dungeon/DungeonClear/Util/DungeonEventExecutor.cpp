@@ -609,7 +609,15 @@ StepResult DungeonEventExecutor::RunStep(Player* bot, AiObjectContext* context,
     if (!bot)
         return StepResult::Blocked;
 
-    // A party-wide step is driven by the action; a verified crossing hands its failure over here.
+    // A wait of the drive path that is over (dungeons WJ10): the step failed, for the reason it names.
+    if (prog.handedReason != DcEventStallRules::Reason::None)
+    {
+        prog.stepReason = prog.handedReason;
+        prog.handedReason = DcEventStallRules::Reason::None;
+        return StepResult::Failed;
+    }
+
+    // A party-wide step is driven by the action; its failure is handed over here.
     if (step.partyWide &&
         DcPartyWideChain::TakeStall(context->GetValue<DcChainState&>(DcKey::ChainState)->Get(), nowMs))
         return StepResult::Blocked;
@@ -1503,6 +1511,16 @@ bool DungeonEventExecutor::WaitStepDone(EventStep const& step, uint32 elapsedMs,
            (step.instanceDataId >= 0 && instanceData >= step.instanceDataMin);
 }
 
+void DungeonEventExecutor::HandFailure(DungeonEventProgress& prog, DcEventStallRules::Reason reason, uint32 nowMs)
+{
+    prog.handedReason = reason;
+    // The path held the tick until now, so the gap since the last Drive is no lapse: without this Drive would rewind
+    // the event and charge the failure to its first step.
+    prog.lastDriveMs = nowMs;
+    prog.stepStartMs = nowMs;
+    prog.progressMs = nowMs;
+}
+
 EventDriveOutcome DungeonEventExecutor::Advance(DungeonEvent const& ev, DungeonEventProgress& prog,
                                                 StepResult result, uint32 nowMs,
                                                 uint32 defaultTimeoutMs)
@@ -1515,8 +1533,8 @@ EventDriveOutcome DungeonEventExecutor::Advance(DungeonEvent const& ev, DungeonE
 
     // The EscortCreature step has NO flat timeout: a 30s default would mis-fire
     // during the Disciple's 32.5s banish channel and the long ritual hold. Its
-    // own dead-air watchdog (DriveEscortCreature) owns liveness instead, so the
-    // step is never escalated to Failed here regardless of elapsed time.
+    // own watchdog (DriveEscortCreature) owns liveness instead and hands its
+    // failure over, so the step is never escalated to Failed here by elapsed time.
     bool const watchdogOwned = step.kind == EventStepKind::EscortCreature;
 
     // Forward-progress backstop, checked BEFORE the result dispatch because the
@@ -1554,6 +1572,7 @@ EventDriveOutcome DungeonEventExecutor::Advance(DungeonEvent const& ev, DungeonE
         ++prog.stepIndex;
         prog.attempts = 0;
         prog.stepStartMs = nowMs;
+        prog.ClearWaits();
         // Only a NEW high-water step index counts as forward progress. Re-running
         // step 0 after a rewind reports Done too, and must not refresh the clock.
         if (prog.stepIndex > prog.maxStepIndex)
@@ -1579,7 +1598,7 @@ EventDriveOutcome DungeonEventExecutor::Advance(DungeonEvent const& ev, DungeonE
             prog.attempts = 0;
             prog.stepStartMs = nowMs;
             prog.progressMs = nowMs;
-            prog.escortProgressMs = 0;
+            prog.ClearWaits();
             prog.escortCombatWedgeMs = 0;
             return EventDriveOutcome::Running;
         case DcEventStallRules::Next::Skip:
@@ -1600,27 +1619,8 @@ EventDriveOutcome DungeonEventExecutor::Drive(Player* bot, AiObjectContext* cont
         return EventDriveOutcome::Skipped;
 
     uint32 const now = getMSTime();
-    uint32 const instanceId = bot ? bot->GetInstanceId() : 0;
+    Activate(bot, ev, prog, now);
 
-    // A different instance means this is a brand-new run of the dungeon (the player
-    // re-entered a fresh instance), even if the SAME event id is driven again. The
-    // eventId-mismatch and >1s-gap branches below both fail to catch this for a
-    // PERSISTENT event (the id is unchanged and the gap reset is skipped for
-    // persistent events), so without this a COMPLETED progress from the prior
-    // instance would carry over and make Drive report the event done on the first
-    // tick — latching its objective and skipping it (ZulFarrak's temple read as
-    // already cleared after a re-enter). Tie the reset to the instance id, NOT to
-    // dc on/off, so toggling dungeon-clear mid-run preserves real progress. Note:
-    // instanceId 0 means "not in an instance" — don't churn the reset on it.
-    if (instanceId != 0 && prog.instanceId != 0 && prog.instanceId != instanceId)
-        prog.Reset();
-    prog.instanceId = instanceId;
-
-    // (Re)initialise on a new event — self-heals a stale value from a prior run.
-    // BeginEvent owns WHICH clocks are re-based; see it for why the escort ones
-    // are among them.
-    if (prog.eventId != ev.id)
-        prog.BeginEvent(ev.id, now);
     // A gap since the last drive means this is a FRESH activation — a new run /
     // re-enter, or the event lapsed (condition went false) and re-fired — NOT a
     // tick-to-tick continuation. Restart from step 0 so the whole chain (e.g.
@@ -1634,7 +1634,7 @@ EventDriveOutcome DungeonEventExecutor::Drive(Player* bot, AiObjectContext* cont
     // there for why 1s silently livelocked every passive multi-step event on a
     // loaded server. Both clocks are re-based on a real lapse; only the rewind
     // itself is skipped for a persistent event.
-    else if (getMSTimeDiff(prog.lastDriveMs, now) > EventStaleGapMs())
+    if (getMSTimeDiff(prog.lastDriveMs, now) > EventStaleGapMs())
     {
         // A real lapse: for this whole gap nothing was driving the event, so none
         // of that dead time may be charged to the step timeout or the
@@ -1790,6 +1790,38 @@ EventDriveOutcome DungeonEventExecutor::Drive(Player* bot, AiObjectContext* cont
                  DcEventStallRules::CauseWord(prog.failCause),
                  outcome == EventDriveOutcome::Failed ? "the run ends failed" : "the clear moves on without it");
     return outcome;
+}
+
+void DungeonEventExecutor::Activate(Player* bot, DungeonEvent const& ev, DungeonEventProgress& prog, uint32 nowMs)
+{
+    uint32 const instanceId = bot ? bot->GetInstanceId() : 0;
+
+    // A different instance means this is a brand-new run of the dungeon (the player
+    // re-entered a fresh instance), even if the SAME event id is driven again. The
+    // eventId-mismatch and >1s-gap branches below both fail to catch this for a
+    // PERSISTENT event (the id is unchanged and the gap reset is skipped for
+    // persistent events), so without this a COMPLETED progress from the prior
+    // instance would carry over and make Drive report the event done on the first
+    // tick — latching its objective and skipping it (ZulFarrak's temple read as
+    // already cleared after a re-enter). Tie the reset to the instance id, NOT to
+    // dc on/off, so toggling dungeon-clear mid-run preserves real progress. Note:
+    // instanceId 0 means "not in an instance" — don't churn the reset on it.
+    if (instanceId != 0 && prog.instanceId != 0 && prog.instanceId != instanceId)
+        prog.Reset();
+    prog.instanceId = instanceId;
+
+    // (Re)initialise on a new event — self-heals a stale value from a prior run.
+    // BeginEvent owns WHICH clocks are re-based; see it for why the escort ones
+    // are among them.
+    if (prog.eventId != ev.id)
+        prog.BeginEvent(ev.id, nowMs);
+}
+
+uint32 DungeonEventExecutor::StepTimeoutMs(Player* bot, EventStep const& step)
+{
+    if (step.timeoutMs)
+        return step.timeoutMs;
+    return bot ? DcSettings::GetUInt(bot, "EventStepTimeout") * 1000u : 30000u;
 }
 
 DungeonEvent const* DungeonEventExecutor::FindDueConditionalEvent(Player* bot,

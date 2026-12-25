@@ -1831,19 +1831,21 @@ TEST(DungeonEventConditional, ZulFarrakZumrahWakeEventShape)
 // two escort clocks used not to be among them. They are only ever stamped by
 // escort PROGRESS, never by entering an escort, so a run whose second escort leg
 // began eleven minutes after its first inherited an eleven-minute-old
-// escortProgressMs — already far past DC_ESCORT_DEAD_AIR_MS before the new leg had
+// escort clock — already far past its 15s before the new leg had
 // looked at anything. The leg is entitled to its full grace; that is the whole
 // point of a dead-air window rather than a flat timeout.
 TEST(DungeonEventProgressTest, BeginEventRebasesTheEscortClocks)
 {
     DungeonEventProgress p = Prog(/*eventId*/ 1, /*stepIndex*/ 3, /*stepStartMs*/ 1000);
     // Leg one ran long and left both escort clocks stamped.
-    p.escortProgressMs = 1234;
+    p.escort.lost = {true, 1234, 14000};
+    p.killWait = {true, 1234, 14000};
     p.escortCombatWedgeMs = 5678;
 
     p.BeginEvent(/*newEventId*/ 2, /*now*/ 700000);
 
-    EXPECT_EQ(p.escortProgressMs, 0u)
+    EXPECT_EQ(p.killWait.waitedMs, 0u);
+    EXPECT_EQ(p.escort.lost.waitedMs, 0u)
         << "the new event inherited the previous escort leg's dead-air clock — its"
            " first tick that cannot see the escortee will stall immediately instead"
            " of after the 15s window";

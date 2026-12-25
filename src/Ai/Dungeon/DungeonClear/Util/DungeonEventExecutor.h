@@ -86,12 +86,19 @@ struct DungeonEventProgress
     uint32 maxStepIndex{0};  // highest stepIndex reached this activation
     uint32 progressMs{0};    // ms-time maxStepIndex last increased (or activation)
 
-    // EscortCreature watchdog: ms-time the escort last made genuine progress
-    // (escortee moved, combat occurred, a reachable threat existed, or the final
-    // boss is pending within grace). The escort step has no flat timeout (the
-    // 32.5s banish channel + the long ritual would mis-fire one); this is its
-    // dead-air liveness clock instead. 0 => unset (stamped on the first tick).
-    uint32 escortProgressMs{0};
+    // EscortCreature watchdog (DcEventStallRules::OnEscort): the leader lost the
+    // escortee, or the escortee stands and nobody fights. The escort step has no
+    // flat timeout (the 32.5s banish channel + the long ritual would mis-fire
+    // one); these are its liveness clocks instead.
+    DcEventStallRules::EscortClock escort;
+
+    // A kill step whose creature lives and has no route yields the tick before
+    // Drive runs (dungeons WJ10); this is the time it waited so.
+    DcEventStallRules::WaitClock killWait;
+
+    // The failure a drive path hands to the executor for a wait that Drive does
+    // not see (HandFailure); RunStep takes it. None: nothing handed.
+    DcEventStallRules::Reason handedReason{DcEventStallRules::Reason::None};
 
     // EscortCreature combat-wedge clock: ms-time the escortee was first seen IN
     // COMBAT with no attacker and no valid attack target (Old Hillsbrad: Thrall's
@@ -115,6 +122,8 @@ struct DungeonEventProgress
     // Rewinds a hook took for a lost resource in this activation (DcEventStallRules::TakeLostRewind), kept across
     // them, cleared with the retry.
     uint8 lostRewinds{0};
+    // The fewest places a sweeping hook saw held at one of its rewinds (DcEventStallRules::TakeSweepRewind); 0 = none.
+    uint8 sweepFewest{0};
 
     // The reason the active step names this tick (dungeons WE14, DcEventStallRules::Reason): set by a Custom step
     // from its hook (ObjectiveHookRegistry::NoteReason), None for the other kinds; its detail is the hook's number (a
@@ -139,8 +148,8 @@ struct DungeonEventProgress
     //
     // THE ESCORT CLOCKS BELONG HERE and leaving them out cost a live run to read.
     // DriveEscortCreature's dead-air watchdog is meant to give a new escort leg 15
-    // seconds before it declares the escortee unreachable, but escortProgressMs is
-    // only ever stamped by escort PROGRESS — never by entering an escort. Carried
+    // seconds before it declares the escortee unreachable, but its clock is
+    // only ever reset by escort PROGRESS — never by entering an escort. Carried
     // across events it is a clock from the PREVIOUS leg: on tr-20260910-073715-4
     // the Culling of Stratholme Town Hall leg inherited the city-gate leg's stamp
     // from eleven minutes earlier, so the first tick that could not see Arthas was
@@ -155,14 +164,23 @@ struct DungeonEventProgress
         stepStartMs = now;
         maxStepIndex = 0;
         progressMs = now;
-        escortProgressMs = 0;
+        ClearWaits();
         escortCombatWedgeMs = 0;
         retry = {};
         lostRewinds = 0;
+        sweepFewest = 0;
         stepReason = DcEventStallRules::Reason::None;
         stepReasonDetail = 0;
         failReason = DcEventStallRules::Reason::None;
         failCause = DcEventStallRules::Cause::Timeout;
+    }
+
+    // The clocks of the waits outside Drive start anew: a new activation, a retry, the next step.
+    void ClearWaits()
+    {
+        escort = {};
+        killWait = {};
+        handedReason = DcEventStallRules::Reason::None;
     }
 
     void Reset()
@@ -175,11 +193,12 @@ struct DungeonEventProgress
         instanceId = 0;
         maxStepIndex = 0;
         progressMs = 0;
-        escortProgressMs = 0;
+        ClearWaits();
         escortCombatWedgeMs = 0;
         relocationCombatHoldMs = 0;
         retry = {};
         lostRewinds = 0;
+        sweepFewest = 0;
         stepReason = DcEventStallRules::Reason::None;
         stepReasonDetail = 0;
         failReason = DcEventStallRules::Reason::None;
@@ -202,6 +221,17 @@ public:
     // directly. `defaultTimeoutMs` is used when the step's own timeoutMs is 0.
     static EventDriveOutcome Advance(DungeonEvent const& ev, DungeonEventProgress& prog,
                                      StepResult result, uint32 nowMs, uint32 defaultTimeoutMs);
+
+    // PURE: a drive path's wait that Drive never saw is over (dungeons WJ10). The caller then lets Drive run in the
+    // same tick: RunStep reports the step Failed with `reason`, and Advance retries or ends it like any other failure.
+    static void HandFailure(DungeonEventProgress& prog, DcEventStallRules::Reason reason, uint32 nowMs);
+
+    // Point `prog` at `ev` in the bot's instance, with fresh clocks when either is new. Drive does it by itself; a
+    // drive path that waits before Drive calls it first, so its wait is never charged to another event.
+    static void Activate(Player* bot, DungeonEvent const& ev, DungeonEventProgress& prog, uint32 nowMs);
+
+    // The active step's timeout, or the EventStepTimeout setting.
+    static uint32 StepTimeoutMs(Player* bot, EventStep const& step);
 
     // Longest gap between drives that still counts as continuous activity.
     static uint32 EventStaleGapMs();

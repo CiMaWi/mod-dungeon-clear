@@ -296,8 +296,8 @@ namespace
             e.driverSees = true;
             e.driverSeesGuid = seen->GetGUID().GetRawValue();
         }
-        e.deadAirSeen = prog->escortProgressMs != 0;
-        e.deadAirMs = SinceMs(prog->escortProgressMs);
+        e.deadAirSeen = prog->escort.lost.started;
+        e.deadAirMs = prog->escort.lost.waitedMs;
         e.instanceDataId = step.instanceDataId;
         e.instanceDataMin = step.instanceDataMin;
         if (step.instanceDataId >= 0)

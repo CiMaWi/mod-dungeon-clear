@@ -6,10 +6,13 @@
 // Standalone check of the rule for a failing event step (src/Ai/Dungeon/DungeonClear/Util/DcEventStallRules.h,
 // dungeons WD18): the first failure retries the same step, the second skips an optional event and fails a required
 // one, progress past the retried step releases the retry, a rewind's replay of earlier steps keeps it, and no step
-// gets a third attempt. Run by the hub's `node tools/selftests.js --repo <mod-dungeon-clear>` (tests/selftests.json).
+// gets a third attempt. Also the waits held outside the executor (dungeons WJ10): over generated orders of sights,
+// losses and fights each ends within its bound, and an escort that walks, fights or pauses never does. Run by the hub's
+// `node tools/selftests.js --repo <mod-dungeon-clear>` (tests/selftests.json).
 #include <cstdint>
 #include <cstring>
 #include <iostream>
+#include <random>
 #include <string>
 
 #include "Ai/Dungeon/DungeonClear/Util/DcEventStallRules.h"
@@ -182,6 +185,211 @@ int main()
         Check(!AwaitCastEffect(true, kCastSettleMs), "the settle passed: the cast missed, grant and cast again");
         Check(kCastSettleMs >= 2500 && kCastSettleMs <= 10000,
               "the settle covers a 2 s cast and a 0.5 s scripted delay, and leaves the 30 s step room to retry");
+    }
+
+    // A wait outside the executor hands over a failure when its clock is over; the retry starts a new clock. So a wait
+    // that nothing ends has two bounds, and its time in fights and gaps is not charged.
+    constexpr uint32_t gap = 6000;
+    std::mt19937 rng(20261226);
+    auto const pick = [&rng](uint32_t lo, uint32_t hi)
+    { return lo + static_cast<uint32_t>(rng() % (hi - lo + 1)); };
+
+    // A kill step whose creature has no route, with fights and gaps in any order between the ticks.
+    {
+        bool bounded = true;
+        bool exact = true;
+        for (int order = 0; order < 500; ++order)
+        {
+            uint32_t const timeout = pick(5, 120) * 1000;
+            DcEventStallRules::WaitClock clock;
+            Retry retry;
+            uint32_t now = pick(0, 1) ? 0xFFFFF000u : pick(1, 100000);  // also across the clock's wrap
+            uint32_t waited = 0;  // the time this attempt really waited
+            int attempts = 0;
+            bool ended = false;
+            bool first = true;
+            for (int tick = 0; tick < 200000 && !ended; ++tick)
+            {
+                uint32_t const kind = pick(0, 9);
+                uint32_t const step = kind == 0 ? pick(gap + 1, 90000) : pick(100, 3000);
+                bool const fighting = kind == 1;
+                now += step;
+                if (!first && !fighting && step <= gap)
+                    waited += step;
+                first = false;
+                bool const over = DcEventStallRules::KillWaitOver(clock, now, gap, timeout, fighting);
+                if (over != (waited >= timeout))
+                    exact = false;
+                if (!over)
+                    continue;
+                ++attempts;
+                ended = DcEventStallRules::OnFailed(retry, 2, true) == Next::Fail;
+                clock = {};
+                waited = 0;
+                first = true;
+            }
+            bounded = bounded && ended && attempts == 2;
+        }
+        Check(bounded, "a kill step without a route: one retry, then the end, in every order");
+        Check(exact, "its clock charges the waiting alone: no fight and no gap");
+        DcEventStallRules::WaitClock off;
+        bool over = false;
+        for (uint32_t now = 0; now < 3600000; now += 1000)
+            over = over || DcEventStallRules::KillWaitOver(off, now, gap, 0, false);
+        Check(!over, "a timeout of 0 is no bound, as in the executor");
+    }
+
+    // The escort.
+    {
+        using DcEventStallRules::EscortClock;
+        using DcEventStallRules::EscortSight;
+        using DcEventStallRules::Reason;
+
+        auto const sightAt = [](float x, bool keepingUp, bool fighting, float distance)
+        {
+            EscortSight s;
+            s.seen = true;
+            s.x = x;
+            s.keepingUp = keepingUp;
+            s.fighting = fighting;
+            s.distance = distance;
+            return s;
+        };
+
+        // Healthy orders: walks, fights, and pauses of up to 32.5 s, the leader beside the creature, behind it and
+        // catching up, or out of sight for less than the bound.
+        bool healthy = true;
+        for (int order = 0; order < 300; ++order)
+        {
+            EscortClock clock;
+            uint32_t now = pick(1, 100000);
+            float x = 0.0f;
+            for (int leg = 0; leg < 60; ++leg)
+            {
+                uint32_t const kind = pick(0, 4);
+                uint32_t const length = kind == 1 ? 32500 : kind == 3 ? 14000 : pick(1, 120) * 1000;
+                float distance = 80.0f;
+                for (uint32_t t = 0; t < length;)
+                {
+                    uint32_t const step = pick(100, 1500);
+                    t += step;
+                    now += step;
+                    EscortSight s;
+                    if (kind == 0)  // it walks, 2.5 yd/s
+                        s = sightAt(x += 0.0025f * static_cast<float>(step), true, false, 5.0f);
+                    else if (kind == 1)  // the scripted pause
+                        s = sightAt(x, true, false, 5.0f);
+                    else if (kind == 2)  // a fight, the creature near or lost
+                        s = sightAt(x, pick(0, 1) != 0, true, 40.0f);
+                    else if (kind == 4 && distance > 5.0f)  // the leader catches up, 1 yd/s net
+                    {
+                        distance -= 0.001f * static_cast<float>(step);
+                        s = sightAt(x += 0.0025f * static_cast<float>(step), false, false, distance);
+                    }
+                    else if (kind == 4)
+                        s = sightAt(x += 0.0025f * static_cast<float>(step), true, false, 5.0f);
+                    // kind 3: not seen, for less than the bound; the default sight
+                    if (t > length && kind == 3)
+                        s = sightAt(x, true, false, 5.0f);
+                    if (DcEventStallRules::OnEscort(clock, s, now, gap) != Reason::None)
+                        healthy = false;
+                }
+                now += 1000;
+                x += 2.0f;
+                if (DcEventStallRules::OnEscort(clock, sightAt(x, true, false, 5.0f), now, gap) != Reason::None)
+                    healthy = false;
+            }
+        }
+        Check(healthy, "an escort that walks, fights, pauses 32.5 s or is caught up with is never ended");
+
+        // A creature that is gone, or runs from the leader: no_target after 15 s, twice, then the end.
+        for (bool const seen : {false, true})
+        {
+            EscortClock clock;
+            Retry retry;
+            uint32_t now = 1000;
+            uint32_t const start = now;
+            int ends = 0;
+            float away = 30.0f;
+            for (; ends < 2 && now < 600000; now += 250)
+            {
+                away += 0.5f;
+                EscortSight const s = seen ? sightAt(away, false, false, away) : EscortSight{};
+                Reason const r = DcEventStallRules::OnEscort(clock, s, now, gap);
+                if (r == Reason::None)
+                    continue;
+                ++ends;
+                Check(r == Reason::NoTarget, "a lost escort fails with no_target");
+                Check(DcEventStallRules::OnFailed(retry, 1, true) == (ends == 1 ? Next::Retry : Next::Fail),
+                      "a lost escort: one retry, then the end");
+                clock = {};
+            }
+            Check(ends == 2 && now - start <= 2 * DcEventStallRules::kEscortLostMs + 1000,
+                  "a lost escort ends within two bounds");
+        }
+
+        // The night's case: the leader beside a creature that stands. no_progress after 5 min, twice, then the end.
+        {
+            EscortClock clock;
+            uint32_t now = 1000;
+            Reason r = Reason::None;
+            for (; r == Reason::None && now < 3600000; now += 250)
+                r = DcEventStallRules::OnEscort(clock, sightAt(7.0f, true, false, 5.0f), now, gap);
+            Check(r == Reason::NoProgress && now - 1250 == DcEventStallRules::kEscortStillMs,
+                  "an escort that stands for 5 min without a fight fails with no_progress");
+        }
+
+        // Any order at all: while nobody fights, the creature stays in its place and the leader gets no nearer, the
+        // escort ends within the longer bound of waited time.
+        bool ends = true;
+        for (int order = 0; order < 300; ++order)
+        {
+            EscortClock clock;
+            uint32_t now = pick(1, 100000);
+            uint32_t waited = 0;
+            Reason r = Reason::None;
+            for (int tick = 0; tick < 100000 && r == Reason::None; ++tick)
+            {
+                bool const lapse = pick(0, 19) == 0;
+                uint32_t const step = lapse ? pick(gap + 1, 600000) : pick(100, 3000);
+                now += step;
+                waited += lapse ? 0 : step;
+                // The first tick sees the creature: its place is known from the start.
+                EscortSight const s = tick > 0 && pick(0, 3) == 0
+                                          ? EscortSight{}
+                                          : sightAt(3.0f, pick(0, 1) != 0, false, 20.0f);
+                r = DcEventStallRules::OnEscort(clock, s, now, gap);
+            }
+            ends = ends && r != Reason::None && waited <= DcEventStallRules::kEscortStillMs + 6000;
+        }
+        Check(ends, "an escort without progress ends within its bound in every order");
+    }
+
+    // The sweep: rounds over places that are held. Every order of holds ends, and fewer held places give new rounds.
+    {
+        using DcEventStallRules::TakeSweepRewind;
+        uint8_t rounds = 0;
+        uint8_t fewest = 0;
+        int same = 0;
+        while (TakeSweepRewind(rounds, fewest, 3))
+            ++same;
+        Check(same == DcEventStallRules::kSweepRewinds, "the same places held: five rounds, then the failure");
+        Check(TakeSweepRewind(rounds, fewest, 2) && rounds == 1, "fewer places held: counted anew");
+        Check(TakeSweepRewind(rounds, fewest, 3) && rounds == 2, "more held again: not counted anew");
+        bool bounded = true;
+        for (int order = 0; order < 2000; ++order)
+        {
+            uint8_t taken = 0;
+            uint8_t least = 0;
+            Retry retry;
+            int turns = 0;
+            for (; turns < 1000; ++turns)
+                if (!TakeSweepRewind(taken, least, static_cast<uint8_t>(pick(1, 7))) &&
+                    DcEventStallRules::OnFailed(retry, 8, true) == Next::Fail)
+                    break;
+            bounded = bounded && turns <= 7 * DcEventStallRules::kSweepRewinds + 1;
+        }
+        Check(bounded, "seven places: at most 35 rounds and one retry in every order");
     }
 
     std::cout << "dc-event-stall-rules: " << passed << " passed, " << failed << " failed\n";

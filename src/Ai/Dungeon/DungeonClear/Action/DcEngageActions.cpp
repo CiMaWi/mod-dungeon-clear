@@ -59,6 +59,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
 #include "Ai/Dungeon/DungeonClear/Trigger/DungeonClearTriggers.h"
 #include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcCombatFlag.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcDoorPolicy.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
@@ -1424,12 +1425,6 @@ namespace
     // The escort owns the tick by FOLLOWING; these size that follow.
     constexpr float DC_ESCORT_FOLLOW_ARRIVE = 3.0f;   // hold once within this of the slot
     constexpr float DC_ESCORT_KEEPUP_SLACK = 10.0f;   // "keeping up" = within standoff+this
-    // Dead-air window: stall only after this long FAILING to keep up with the
-    // escortee (NOT a flat step timeout — a legitimate long pause keeps the tank
-    // parked right next to the escortee, which reads as "keeping up" and never
-    // trips this). Generous so a brief stutter never mis-fires.
-    constexpr uint32 DC_ESCORT_DEAD_AIR_MS = 15000;
-
     // How long the escortee must be combat-wedged (in combat, yet zero attackers
     // and zero valid attack targets on its threat list) before the driver force-
     // clears its combat. Long enough that a real fight's transition gaps (wave
@@ -1537,23 +1532,59 @@ namespace
                                                     escortee->GetPositionZ(), r, step.zBand);
     }
 
-    // Distance-to-escortee progress watchdog. While the tank is keeping up (close
-    // to the escortee) the clock resets and any stall clears; only sustained
-    // failure to keep up (the escortee ran off and the tank can't follow) trips a
-    // visible stall the player can `dc skip`. Auto-clears the moment it catches up.
-    void EscortWatchdog(PlayerbotAI* botAI, AiObjectContext* ctx,
-                        DungeonEventProgress& prog, uint32 now, bool keepingUp,
-                        std::string const& whom)
+    // The escort's liveness (DcEventStallRules::OnEscort), read once per tick: is
+    // the tank with the escortee, and does the escortee move or anybody fight?
+    // True while the escort goes on and owns the tick. In a party of bots a wait
+    // that is over is handed to the executor and this returns false, so the caller
+    // falls through to Drive, which retries the step once and then ends the event
+    // (dungeons WJ10). A party with a person gets the message instead, which
+    // clears the moment the tank catches up.
+    bool EscortGoesOn(Player* bot, PlayerbotAI* botAI, AiObjectContext* ctx,
+                      DungeonEventProgress& prog, uint32 now, Creature* escortee, bool keepingUp)
     {
-        if (keepingUp || prog.escortProgressMs == 0)
+        DcEventStallRules::EscortSight sight;
+        sight.keepingUp = keepingUp;
+        sight.fighting = DcCombatFlag::AnyPartyEngagement(bot) || (escortee && !escortee->getAttackers().empty());
+        if (escortee)
         {
-            prog.escortProgressMs = now;
-            ClearStall(ctx);
-            return;
+            sight.seen = true;
+            sight.x = escortee->GetPositionX();
+            sight.y = escortee->GetPositionY();
+            sight.z = escortee->GetPositionZ();
+            sight.distance = bot->GetExactDist(escortee);
         }
-        if (static_cast<uint32>(now - prog.escortProgressMs) >= DC_ESCORT_DEAD_AIR_MS)
-            StallDungeonClear(botAI, "Escort stalled: I can't keep up with " + whom +
+        DcEventStallRules::Reason const reason =
+            DcEventStallRules::OnEscort(prog.escort, sight, now, DungeonEventExecutor::EventStaleGapMs());
+        if (keepingUp)
+            ClearStall(ctx);
+        if (reason == DcEventStallRules::Reason::None)
+            return true;
+        if (IsAllBotParty(bot))
+        {
+            ApplyEscortPartyRunSpeed(bot, 1.0f);  // the event may end here
+            DungeonEventExecutor::HandFailure(prog, reason, now);
+            return false;
+        }
+        if (reason == DcEventStallRules::Reason::NoTarget)
+            StallDungeonClear(botAI, "Escort stalled: I can't keep up with " +
+                                         (escortee ? escortee->GetName() : std::string("the escort")) +
                                          ". Clear my path and I'll continue, or `dc skip`.");
+        return true;
+    }
+
+    // A kill step's creature lives and no route reaches it: the tick goes to the
+    // lower rungs. True when that wait is over in a party of bots; the failure is
+    // then handed to the executor and the caller lets Drive run (dungeons WJ10).
+    bool KillWaitHandedOver(Player* bot, EventStep const& step, DungeonEventProgress& prog)
+    {
+        uint32 const now = getMSTime();
+        if (!DcEventStallRules::KillWaitOver(prog.killWait, now, DungeonEventExecutor::EventStaleGapMs(),
+                                             DungeonEventExecutor::StepTimeoutMs(bot, step),
+                                             DcCombatFlag::AnyPartyEngagement(bot)) ||
+            !IsAllBotParty(bot))
+            return false;
+        DungeonEventExecutor::HandFailure(prog, DcEventStallRules::Reason::NoTarget, now);
+        return true;
     }
 }
 
@@ -1582,8 +1613,7 @@ bool DungeonClearEngageActionBase::DriveEscortCreature(EventStep const& step,
         ApplyEscortPartyRunSpeed(bot, 1.0f);
         DcMovement::StopBot(bot, DcMovement::Stop::Hold);
         SetPhase(context, "escort");
-        EscortWatchdog(botAI, context, prog, now, /*keepingUp*/ false, "the escort");
-        return true;
+        return EscortGoesOn(bot, botAI, context, prog, now, nullptr, /*keepingUp*/ false);
     }
 
     // Keep the party at the escortee's pace so a mounted ride never outruns it (and
@@ -1641,9 +1671,7 @@ bool DungeonClearEngageActionBase::DriveEscortCreature(EventStep const& step,
             if (escortee->AI())
                 escortee->AI()->EnterEvadeMode();
             prog.escortCombatWedgeMs = 0;
-            prog.escortProgressMs = now;  // unsticking IS progress
-            ClearStall(context);
-            return true;
+            return EscortGoesOn(bot, botAI, context, prog, now, escortee, /*keepingUp*/ true);
         }
     }
     else
@@ -1663,24 +1691,19 @@ bool DungeonClearEngageActionBase::DriveEscortCreature(EventStep const& step,
                      escortee->GetPositionZ(), /*idle*/ false, /*react*/ false,
                      /*normal_only*/ false, /*exact_waypoint*/ false,
                      MovementPriority::MOVEMENT_NORMAL);
-            EscortWatchdog(botAI, context, prog, now, /*keepingUp*/ true, escortee->GetName());
-            return true;
+            return EscortGoesOn(bot, botAI, context, prog, now, escortee, /*keepingUp*/ true);
         }
         DcMovement::StopBot(bot, DcMovement::Stop::Soft);
         // Same rule as the resume branch below: a refused select is not progress,
         // and hiding it behind a reset clock costs a whole run to diagnose.
         if (!DungeonEventExecutor::SelectGossip(bot, escortee, step.gossipOption))
         {
-            EscortWatchdog(botAI, context, prog, now, /*keepingUp*/ false,
-                           escortee->GetName());
-            return true;
+            return EscortGoesOn(bot, botAI, context, prog, now, escortee, /*keepingUp*/ false);
         }
         LOG_INFO("playerbots.dungeonclear",
                  "[dungeon-clear] {} started the escort of {} (gossip option {})",
                  bot->GetName(), escortee->GetName(), step.gossipOption);
-        prog.escortProgressMs = now;  // starting the escort IS progress
-        ClearStall(context);
-        return true;
+        return EscortGoesOn(bot, botAI, context, prog, now, escortee, /*keepingUp*/ true);
     }
 
     // RESUME a paused, gossip-offering escortee. Old Hillsbrad's Thrall is not the
@@ -1704,8 +1727,7 @@ bool DungeonClearEngageActionBase::DriveEscortCreature(EventStep const& step,
                      escortee->GetPositionZ(), /*idle*/ false, /*react*/ false,
                      /*normal_only*/ false, /*exact_waypoint*/ false,
                      MovementPriority::MOVEMENT_NORMAL);
-            EscortWatchdog(botAI, context, prog, now, /*keepingUp*/ true, escortee->GetName());
-            return true;
+            return EscortGoesOn(bot, botAI, context, prog, now, escortee, /*keepingUp*/ true);
         }
         DcMovement::StopBot(bot, DcMovement::Stop::Soft);
         // ONLY A GOSSIP THAT ACTUALLY LANDED COUNTS AS PROGRESS. Stamping the
@@ -1716,9 +1738,7 @@ bool DungeonClearEngageActionBase::DriveEscortCreature(EventStep const& step,
         // Stone). A refused select now ages the same clock a lost escortee does.
         if (!DungeonEventExecutor::SelectGossip(bot, escortee, step.gossipOption))
         {
-            EscortWatchdog(botAI, context, prog, now, /*keepingUp*/ false,
-                           escortee->GetName());
-            return true;
+            return EscortGoesOn(bot, botAI, context, prog, now, escortee, /*keepingUp*/ false);
         }
         // AND "LANDED" MEANS THE FLAG IS GONE, not that the packet went out.
         // SelectGossip reports that it sent a select, which is a weaker claim: a
@@ -1742,17 +1762,13 @@ bool DungeonClearEngageActionBase::DriveEscortCreature(EventStep const& step,
                          "resumes him; not counting it as progress",
                          bot->GetName(), escortee->GetName(), step.gossipOption);
             }
-            EscortWatchdog(botAI, context, prog, now, /*keepingUp*/ false,
-                           escortee->GetName());
-            return true;
+            return EscortGoesOn(bot, botAI, context, prog, now, escortee, /*keepingUp*/ false);
         }
         LOG_INFO("playerbots.dungeonclear",
                  "[dungeon-clear] {} resumed the escort of {} at a checkpoint "
                  "(gossip option {})",
                  bot->GetName(), escortee->GetName(), step.gossipOption);
-        prog.escortProgressMs = now;  // resuming IS progress
-        ClearStall(context);
-        return true;
+        return EscortGoesOn(bot, botAI, context, prog, now, escortee, /*keepingUp*/ true);
     }
 
     // Threat engage: a mob attacking the escortee, else a tight scan around him.
@@ -1764,8 +1780,10 @@ bool DungeonClearEngageActionBase::DriveEscortCreature(EventStep const& step,
     {
         DcMovement::ResolveEscortConflict(bot);
         SetPhase(context, "escort");
-        prog.escortProgressMs = now;  // engaging a threat IS progress
-        ClearStall(context);
+        // On the way to a threat the tank keeps up; the fight itself is what the
+        // still clock asks for, so a threat never reached does not hold it.
+        if (!EscortGoesOn(bot, botAI, context, prog, now, escortee, /*keepingUp*/ true))
+            return false;
         EngageDirect(threat);
         return true;
     }
@@ -1791,8 +1809,7 @@ bool DungeonClearEngageActionBase::DriveEscortCreature(EventStep const& step,
         DcMovement::StopBot(bot, DcMovement::Stop::Soft);
 
     bool const keepingUp = bot->GetExactDist(escortee) <= standoff + DC_ESCORT_KEEPUP_SLACK;
-    EscortWatchdog(botAI, context, prog, now, keepingUp, escortee->GetName());
-    return true;
+    return EscortGoesOn(bot, botAI, context, prog, now, escortee, keepingUp);
 }
 
 bool DungeonClearEngageActionBase::DriveChainStep(DungeonEvent const& ev, EventStep const& step,
@@ -1851,7 +1868,7 @@ bool DungeonClearEngageActionBase::DriveChainStep(DungeonEvent const& ev, EventS
                 st.stepIndex = prog.stepIndex;
                 return true;
             }
-            if (ev.VerifiedPartyJump())
+            if (ev.VerifiedPartyJump() || IsAllBotParty(bot))
             {
                 st.stalled = true;
                 return false;  // Drive -> RunStep reports it Blocked: one retry, then the event ends
@@ -2279,6 +2296,9 @@ bool DungeonClearEngageActionBase::DriveUseItemAt(EventStep const& step)
 
 namespace
 {
+    // The progress id of an objective with a bare on-arrival hook: no event has the top bit.
+    constexpr uint32 DC_BARE_HOOK_KEY = 0x80000000u;
+
     // An event's step failed after its retry (DungeonEventExecutor::Advance, dungeons WD18): one `stuck event` row at
     // the run's place, by the run's owner as the wipe rows are. A required event then ends the run failed and the
     // party walks out (WD.23); an optional one returns to the caller, which latches it and moves on.
@@ -2345,12 +2365,14 @@ bool DcObjectiveArriveAction::Execute(Event /*event*/)
     // anchor (down ZulFarrak's stairs to the temple bosses) — instead of merely
     // gating on its death while held. While a target lives, yield to lower
     // priority actions if we can't engage it. Calling Drive would charge that
-    // wait against both the step timeout and the no-progress watchdog.
+    // wait against both the step timeout and the no-progress watchdog; the wait
+    // has a clock of its own instead (KillWaitHandedOver).
     if (ev)
     {
         auto& prog =
             context->GetValue<DungeonEventProgress&>(DcKey::EventProgress)->Get();
-        uint32 const idx = (prog.eventId == ev->id) ? prog.stepIndex : 0;
+        DungeonEventExecutor::Activate(bot, *ev, prog, getMSTime());
+        uint32 const idx = prog.stepIndex;
         if (idx < ev->steps.size())
         {
             EventStep const& step = ev->steps[idx];
@@ -2418,9 +2440,10 @@ bool DcObjectiveArriveAction::Execute(Event /*event*/)
                     // leaves our own approach move intact (unlike StopBot(Hold)).
                     DcMovement::ResolveEscortConflict(bot);
                     SetPhase(context, "objective");
+                    prog.killWait = {};
                     return EngageDirect(target);
                 }
-                if (DungeonEventExecutor::FindKillTarget(bot, step))
+                if (DungeonEventExecutor::FindKillTarget(bot, step) && !KillWaitHandedOver(bot, step, prog))
                     return false;
             }
             // ClearRadius: a point-anchored room pre-clear. Engage the nearest
@@ -2586,6 +2609,23 @@ bool DcObjectiveArriveAction::Execute(Event /*event*/)
         return true;
     }
 
+    // A bare hook's Blocked in a party of bots (dungeons WJ10): the executor's rule, with the progress keyed by the
+    // objective in place of an event, one retry and then the end.
+    if (outcome == EventDriveOutcome::Stalled && IsAllBotParty(bot))
+    {
+        auto& prog = context->GetValue<DungeonEventProgress&>(DcKey::EventProgress)->Get();
+        uint32 const key = DC_BARE_HOOK_KEY | next->entry;
+        if (prog.eventId != key)
+            prog.BeginEvent(key, getMSTime());
+        if (DcEventStallRules::OnFailed(prog.retry, 0, /*required*/ true) == DcEventStallRules::Next::Retry)
+        {
+            SetPhase(context, "objective");
+            return true;
+        }
+        outcome = EventDriveOutcome::Failed;
+        failReason = DcEventStallRules::Reason::Blocked;
+    }
+
     if (outcome == EventDriveOutcome::Stalled)
     {
         // The event needs the human (something the bot can't drive). Stall so
@@ -2728,7 +2768,8 @@ bool DcRunEventAction::Execute(Event /*event*/)
     // (DcObjectiveArriveAction): only fall through to Drive once no live
     // KillCreature target remains, even if none is reachable.
     {
-        uint32 const idx = (prog.eventId == ev->id) ? prog.stepIndex : 0;
+        DungeonEventExecutor::Activate(bot, *ev, prog, getMSTime());
+        uint32 const idx = prog.stepIndex;
         if (idx < ev->steps.size())
         {
             EventStep const& step = ev->steps[idx];
@@ -2752,9 +2793,10 @@ bool DcRunEventAction::Execute(Event /*event*/)
                 {
                     DcMovement::ResolveEscortConflict(bot);
                     SetPhase(context, "event");
+                    prog.killWait = {};
                     return EngageDirect(target);
                 }
-                if (DungeonEventExecutor::FindKillTarget(bot, step))
+                if (DungeonEventExecutor::FindKillTarget(bot, step) && !KillWaitHandedOver(bot, step, prog))
                     return false;
             }
         }
