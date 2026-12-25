@@ -59,10 +59,6 @@ namespace DcWipeRules
     // Whether a member inside stops waiting for the run's owner and leaves. A person's party never does by itself
     inline bool AwayWaitEnds(Party party, bool awayLive) { return party != Party::Person && !awayLive; }
 
-    // Whether an owner back from its own way goes on resting: beside a person the hold of a wipe ends on the person's
-    // answer alone, also when its owner died once more while it waited
-    inline bool KeepsHold(Party party, bool holdActive) { return party == Party::Person && holdActive; }
-
     // How long a wiped party has to be back inside, alive, counted from the wipe: the ghost's walk from the
     // graveyard to the entrance plus the wait for the slowest member. Past it the ghost takes the spirit healer and
     // the run ends. A safety bound, never a pace. DungeonClear.WipeRecoverSeconds sets it (DcWipe::RecoveryMs).
@@ -283,6 +279,42 @@ namespace DcWipeRules
         return away.sinceMs != 0 && away.instanceId == instanceId && !Overdue(away.sinceMs, nowMs, recoveryMs);
     }
 
+    // The stamp a marker past its bound goes on with (0: the wait is over, the member leaves). An owner on the map
+    // with its run on, alive or a body, has not given up; else a living member there that waits for a later death of
+    // the owner knows better. Stamps are taken over, never made, so the wait for an owner elsewhere stays bounded.
+    inline uint32_t AwayGoesOn(bool ownerOnMap, std::vector<DcAwayOwner const*> const& living, uint32_t instanceId,
+                               uint32_t nowMs, uint32_t recoveryMs = kRecoveryMs)
+    {
+        if (ownerOnMap)
+            return nowMs;
+        DcAwayOwner const* latest = nullptr;
+        for (DcAwayOwner const* const other : living)
+            if (AwayOwnerLive(*other, instanceId, nowMs, recoveryMs) &&
+                (!latest || nowMs - other->sinceMs < nowMs - latest->sinceMs))
+                latest = other;
+        return latest ? latest->sinceMs : 0;
+    }
+
+    // A member risen inside without the run's owner waits for it (dungeons WJ1c), from the latest stamp it can tell:
+    // its own way back's start, what its map knows (`known`: AwayGoesOn, 0: nothing) or the marker it has. An older one
+    // would run out over an owner that died after the member and is still on its way. `diedMeanwhile`:
+    // PartyDiedMeanwhile of the others as it rises. It decides alone: a mark from an owner's earlier absence says
+    // nothing about this one.
+    inline void WaitForOwner(DcAwayOwner& away, uint32_t instanceId, uint32_t known, uint32_t wayMs, uint32_t nowMs,
+                             bool diedMeanwhile)
+    {
+        uint32_t const since = known && nowMs - known < nowMs - wayMs ? known : wayMs;
+        if (!away.sinceMs || away.instanceId != instanceId)
+            away = DcAwayOwner{instanceId, since, false};
+        else if (nowMs - since < nowMs - away.sinceMs)
+            away.sinceMs = since;
+        away.wiped = diedMeanwhile;
+    }
+
+    // Whether a member risen in another copy of the dungeon than its run's walks out of it by itself. Its party is not
+    // there, and it may have none any more; a player's party keeps its bots.
+    inline bool LeavesOtherCopy(Party party, bool grouped) { return party == Party::Bots || !grouped; }
+
     inline uint32_t BitCount(uint32_t mask)
     {
         uint32_t n = 0;
@@ -369,5 +401,16 @@ struct DcWipeHold
     uint32_t allBackSinceMs = 0;  // getMSTime() when all members first stood alive inside (0: not yet)
     bool endsRun = false;         // the wipe ended the run: the party leaves together after it (DcWalkOutRules)
 };
+
+namespace DcWipeRules
+{
+    // The owner back from its own way: whether a hold it died in goes on. The run then rests on, and the wait for all
+    // counts anew; the wipe's stamp, its place and its end stay.
+    inline bool HoldGoesOn(DcWipeHold& hold)
+    {
+        hold.allBackSinceMs = 0;
+        return hold.active;
+    }
+}
 
 #endif
