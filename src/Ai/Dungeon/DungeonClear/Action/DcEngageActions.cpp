@@ -33,6 +33,8 @@
 #include "LootMgr.h"
 #include "Map.h"
 #include "MotionMaster.h"
+#include "MoveSpline.h"
+#include "MoveSplineInit.h"
 #include "MoveSplineInitArgs.h"
 #include "ObjectAccessor.h"
 #include "PathGenerator.h"
@@ -3206,6 +3208,14 @@ void DcActionShared::BeginWayOut(PlayerbotAI* ownerAI, DcWalkOutRules::Leg leg, 
     leg.sinceMs = std::max<uint32>(getMSTime(), 1u);
     leg.budgetMs = DcWalkOutRules::LegBudgetMs(leg.routeYd);
     DcRun::Of(ownerAI).wayOut = leg;
+    // The door is the run's target from here: the built route and the cached next boss are dropped, so no tick
+    // glides the old route or builds one for a boss (a wiped or short-handed run still holds one).
+    AiObjectContext* const context = ownerAI->GetAiObjectContext();
+    context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get().Reset();
+    context->GetValue<ChunkedPathfinder::Result&>(DcKey::LongPath)->Reset();
+    context->GetValue<DungeonFollowerState&>(DcKey::FollowerState)->Get() = DungeonFollowerState{};
+    context->GetValue<uint32>(DcKey::CurrentHop)->Set(0u);
+    context->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Reset();
     LOG_INFO("playerbots.dungeonclear",
              "[DC:{}] {}: the party leaves together by exit trigger {} ({:.0f}yd, bound {}s) -> the run goes on to "
              "the door",
@@ -3509,11 +3519,22 @@ bool DungeonClearLeaveInstanceAction::Walk(DcRunState& rs, DcExitWalk& exit, uin
                      bot->GetName(), bot->GetExactDist(at->x, at->y, at->z), exit.triggerId);
             exit.path = ChunkedPathfinder::Result{};
         }
-        DcMoveTo(exit.map, at->x, at->y, bot->GetPositionZ(), false, false, false, /*exact_waypoint*/ true);
+        // A straight spline on the member's own floor, as the ghost's trip has it: a pathed step, exact or not,
+        // orders nothing where the mesh does not lead there.
+        if (!DcMovement::DcMovementAllowed(botAI))
+            return false;
+        if (bot->movespline->Finalized())
+        {
+            DcMovement::ResolveEscortConflict(bot);
+            bot->GetMotionMaster()->Clear();
+            Movement::MoveSplineInit init(bot);
+            init.MoveTo(at->x, at->y, bot->GetPositionZ(), /*generatePath*/ false);
+            init.Launch();
+        }
         return true;
     }
-    DcMoveTo(exit.map, at->x, at->y, at->z);
-    return true;
+    // A refused order is not reported as walked.
+    return DcMoveTo(exit.map, at->x, at->y, at->z) || bot->isMoving();
 }
 
 bool DungeonClearLeaveInstanceAction::GiveUp(DcRunState& rs, char const* why)
