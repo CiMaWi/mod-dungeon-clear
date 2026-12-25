@@ -31,6 +31,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcSectionPoints.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSectionStartRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
+#include "AiObjectContext.h"
 #include "Creature.h"
 #include "DungeonCatalog.h"
 #include "EventLog.h"
@@ -43,6 +44,7 @@
 #include "MotionMaster.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
+#include "Pet.h"
 #include "Player.h"
 #include "PlayerbotAI.h"
 #include "Playerbots.h"
@@ -302,11 +304,34 @@ namespace
                  p.plan.conditionalDone.size(), p.plan.drives.size(), p.stepsDriven, start.text);
     }
 
+    // A bot's fight ends with its move: a live target left in the combat engine after a same-map teleport keeps the
+    // party waiting on a hunt that the section has no use for. Same pattern as the purge (DcCombatPurge): the attack,
+    // the selection and the bot's value together, and the pet with its owner. A person's target is never ours to clear.
+    void DropFight(Player* member)
+    {
+        PlayerbotAI* const memberAI = GET_PLAYERBOT_AI(member);
+        if (!memberAI)
+            return;
+        member->CombatStopWithPets(true);
+        member->AttackStop();
+        member->SetTarget();
+        if (AiObjectContext* const ctx = memberAI->GetAiObjectContext())
+            ctx->GetValue<Unit*>(DcKey::Stock::CurrentTarget)->Set(nullptr);
+        if (Pet* const pet = member->GetPet())
+        {
+            pet->AttackStop();
+            pet->SetTarget();
+        }
+    }
+
     void TeleportParty(Player* bot, Map* map, float x, float y, float z)
     {
         for (Player* const member : MembersIn(bot))
             if (member->GetMap() == map && member->IsAlive())
+            {
+                DropFight(member);
                 member->TeleportTo(map->GetId(), x, y, z, member->GetOrientation());
+            }
     }
 
     // The place the run starts an anchored event: its anchor's; none for a conditional event.
