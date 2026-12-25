@@ -4,6 +4,8 @@
  */
 
 #include "DungeonClearActions.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcFloorPlace.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcFloorRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeftBehind.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 
@@ -1256,7 +1258,7 @@ void DungeonClearAdvanceAction::FillPathObs(AdvanceState& st, DungeonClearApproa
     }
 }
 
-// Unreachable effect. Attempts an off-mesh nudge and a swim, then stalls for the
+// Unreachable effect. Attempts the step back to the floor and a swim, then stalls for the
 // stalled-fallback / `dc skip`. Its internal branching mirrors DecideApproach's
 // unreachable ladder, so the effect and the captured verdict agree.
 DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::DoLongPathUnreachable(AdvanceState& st)
@@ -1266,28 +1268,29 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::DoLongPathUnreachable
     DcApproachState& appr = *st.appr;
     ChunkedPathfinder::Result const& path = *st.path;
 
-    // Bot wedged off the navmesh — try a small offset to land on a
-    // walkable poly. Common cause: stuck-teleport recovery landed
-    // on a ledge that pad's mmap tile-boundary; another cause is
-    // bot getting knocked back onto unwalkable geometry.
+    // The route's answer says its start is off the floor. Floor under him now: the answer is old (it is kept for a
+    // while), so ask again. None: back to his own last place on it, unless he swims.
     if (DC_ALLOW_RECOVERY_MOVES && path.startFarFromPoly)
     {
-        if (TryFarFromPolyRecovery(bot))
+        G3D::Vector3 onFloor;
+        switch (DcFloorRules::ChooseStepBack(DcFloorPlace::FloorPlace(bot, onFloor), DcFloorPlace::OffFloor(bot)))
         {
-            // Don't say anything in party chat — this should be
-            // invisible recovery. Force a rebuild so the next tick
-            // picks up the new (hopefully on-mesh) position.
-            SetPhase(context, "recovering");
-            appr.longPathExpiresMs = 0;
-            return Step::ReturnTrue;
-        }
-        if (DcStrandedRecovery::ReturnToFloor(bot, appr))
-        {
-            SetPhase(context, "recovering");
-            ClearStall(context);
-            appr.longPathExpiresMs = 0;
-            appr.rejoinRefusals = 0;
-            return Step::ReturnTrue;
+            case DcFloorRules::StepBack::AskAgain:
+                SetPhase(context, "recovering");
+                appr.longPathExpiresMs = 0;
+                return Step::ReturnTrue;
+            case DcFloorRules::StepBack::GoBack:
+                if (DcStrandedRecovery::ReturnToFloor(bot, appr))
+                {
+                    SetPhase(context, "recovering");
+                    ClearStall(context);
+                    appr.longPathExpiresMs = 0;
+                    appr.rejoinRefusals = 0;
+                    return Step::ReturnTrue;
+                }
+                break;
+            case DcFloorRules::StepBack::None:
+                break;
         }
     }
 

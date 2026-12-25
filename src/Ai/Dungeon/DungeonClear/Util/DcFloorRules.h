@@ -19,6 +19,21 @@ namespace DcFloorRules
         float const dz = point[2] - onPoly[2];
         return dx * dx + dy * dy + dz * dz > bound * bound;
     }
+
+    // What a driver does whose route starts off the floor, by the route's answer (pathing-3 PD1).
+    enum class StepBack
+    {
+        None,      // nothing to do here: he swims, or stalls
+        AskAgain,  // floor is under him: the answer is old
+        GoBack     // back to his own last place on the floor
+    };
+
+    inline StepBack ChooseStepBack(bool floorUnder, bool mayGoBack)
+    {
+        if (floorUnder)
+            return StepBack::AskAgain;
+        return mayGoBack ? StepBack::GoBack : StepBack::None;
+    }
 }
 
 #endif  // _PLAYERBOT_DCFLOORRULES_H

@@ -190,7 +190,7 @@ namespace DcStrandedRecovery
         appr.hasFloorPlace = true;
     }
 
-    // A driver off the floor whom no nudge moved (pathing-instances PI2): back to his own last place on it, by the
+    // A driver off the floor (pathing-instances PI2): back to his own last place on it, by the
     // stranded grant. False: not off the floor, or no place of this instance to go to.
     bool ReturnToFloor(Player* bot, DcApproachState& appr)
     {
@@ -208,7 +208,7 @@ namespace DcStrandedRecovery
         float z = appr.floorPlace.GetPositionZ();
         bot->UpdateAllowedPositionZ(x, y, z);
         LOG_INFO("playerbots.dungeonclear",
-                 "[DC:{}] off the floor at ({:.1f},{:.1f},{:.1f}) and no nudge moves -> back to ({:.1f},{:.1f},{:.1f})",
+                 "[DC:{}] off the floor at ({:.1f},{:.1f},{:.1f}) -> back to ({:.1f},{:.1f},{:.1f})",
                  bot->GetName(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), x, y, z);
         bot->GetMotionMaster()->Clear();
         RecordGrant(bot, DcRunRowRules::Grant::TpStranded, static_cast<uint32>(bot->GetExactDist(x, y, z)));
