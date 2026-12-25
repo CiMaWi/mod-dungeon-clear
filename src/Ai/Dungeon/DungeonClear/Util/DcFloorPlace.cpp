@@ -6,10 +6,18 @@
 #include "DcFloorPlace.h"
 
 #include "Ai/Dungeon/DungeonClear/Util/DcFloorRules.h"
-#include "DetourNavMeshQuery.h"
+#include "MMapMgr.h"          // CORNER_FLOOR_INCLUDE, CORNER_FLOOR_EXCLUDE
 #include "Map.h"
 #include "PathGenerator.h"    // NAV_* flags, VERTEX_SIZE, INVALID_POLYREF, CORNER_PATH_PLACE_YARDS
 #include "Player.h"
+
+dtQueryFilter DcFloorPlace::BotFloor()
+{
+    dtQueryFilter filter;
+    filter.setIncludeFlags(MMAP::CORNER_FLOOR_INCLUDE);
+    filter.setExcludeFlags(MMAP::CORNER_FLOOR_EXCLUDE);
+    return filter;
+}
 
 bool DcFloorPlace::FloorPlace(Player* bot, G3D::Vector3& onFloor)
 {
@@ -19,9 +27,8 @@ bool DcFloorPlace::FloorPlace(Player* bot, G3D::Vector3& onFloor)
     if (!query)
         return false;
 
-    dtQueryFilter filter;
-    filter.setIncludeFlags(static_cast<uint16>(NAV_GROUND | NAV_WATER | NAV_MAGMA));
-    filter.setExcludeFlags(0);
+    // As it stands, with no event's floor closed: a driver under an event's object does stand on the floor
+    dtQueryFilter const filter = BotFloor();
 
     // Detour coordinate order is {y, z, x}.
     float const point[VERTEX_SIZE] = { bot->GetPositionY(), bot->GetPositionZ(), bot->GetPositionX() };

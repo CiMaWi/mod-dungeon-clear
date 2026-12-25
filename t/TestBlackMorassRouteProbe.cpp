@@ -10,7 +10,7 @@
 //
 // The sweep's MoveTo steps travel by core MovePoint, not DC's long-range
 // router, so this replays CORE's query for a headless bot
-// (PathGenerator::CreateFilter: GROUND|WATER minus MAGMA|SLIME|GROUND_STEEP,
+// (PathGenerator::CreateFilter: the bots' floor, MMAP::CORNER_FLOOR_INCLUDE,
 // water cost 20; MMapMgr's 1024-node query pool; MAX_PATH_LENGTH 148) plus a
 // port of PathGenerator::FindSmoothPath, and drives it the way the event does
 // live: StopBot(Hold) halts the tank every tick and HopTo re-plans from where
@@ -29,6 +29,7 @@
 #include "DetourNavMesh.h"
 #include "DetourNavMeshQuery.h"
 #include "DetourStatus.h"
+#include "MMapMgr.h"
 #include "MapDefines.h"
 
 #include <cmath>
@@ -159,8 +160,8 @@ namespace
         dtNavMeshQuery q;
         q.init(mesh, 1024);
         dtQueryFilter f;
-        f.setIncludeFlags(NAV_GROUND | NAV_WATER);
-        f.setExcludeFlags(NAV_MAGMA | NAV_SLIME | NAV_GROUND_STEEP);
+        f.setIncludeFlags(MMAP::CORNER_FLOOR_INCLUDE);
+        f.setExcludeFlags(MMAP::CORNER_FLOOR_EXCLUDE);
         f.setAreaCost(NAV_WATER, 20.0f);
         float const ext[3] = { 3.0f, 5.0f, 3.0f };
         float const ep[3] = { b[1], b[2], b[0] };
