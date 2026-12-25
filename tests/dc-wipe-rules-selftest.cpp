@@ -1234,6 +1234,17 @@ int main()
         Check(DcWipeRules::AwayGoesOn(false, {&elsewhere, &none}, 7u, late) == 0u &&
                   !DcWipeRules::AwayGoesOn(false, {&older}, 7u, wipe + 1000u + DcWipeRules::kRecoveryMs),
               "nobody knows better: the wait is over");
+        // A member risen without the owner: the latest stamp of its own way, its map's and its marker
+        DcAwayOwner riser;
+        DcWipeRules::WaitForOwner(riser, 7u, 0u, wipe + 500u, late, true);
+        Check(riser.instanceId == 7u && riser.sinceMs == wipe + 500u && riser.wiped,
+              "nothing known: it waits from its own way back's start");
+        DcWipeRules::WaitForOwner(riser, 7u, wipe + 2000u, wipe + 1000u, late, false);
+        Check(riser.sinceMs == wipe + 2000u && !riser.wiped, "the map knows of a later death: its stamp, marked anew");
+        DcWipeRules::WaitForOwner(riser, 7u, wipe + 100u, wipe + 1000u, late, false);
+        Check(riser.sinceMs == wipe + 2000u, "its own marker is the latest: it stays");
+        DcWipeRules::WaitForOwner(riser, 8u, 0u, wipe + 1000u, late, false);
+        Check(riser.instanceId == 8u && riser.sinceMs == wipe + 1000u, "another instance's marker does not count");
         DcWipeHold rests;
         Check(!DcWipeRules::HoldGoesOn(rests), "no hold: the owner back from its own way goes on");
         rests.active = rests.endsRun = true;
@@ -1321,7 +1332,7 @@ int main()
         Check(sweep.decidedWrong == 0,
               "generated: one wipe decision per party death, else none: " + std::to_string(sweep.decidedWrong) + first);
         Check(sweep.stock == 0, "generated: no body of a live run goes stock: " + std::to_string(sweep.stock) + first);
-        Check(sweep.untold < 30, "generated: hardly a body is past its bound untold: " + std::to_string(sweep.untold));
+        Check(sweep.untold < 8, "generated: hardly a body is past its bound untold: " + std::to_string(sweep.untold));
         Check(sweep.blind == 0,
               "generated: every member inside knows of its owner: " + std::to_string(sweep.blind) + first);
         Check(sweep.lost == 0, "generated: nobody leaves beside its owner: " + std::to_string(sweep.lost) + first);
