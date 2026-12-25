@@ -24,7 +24,8 @@ namespace DcAwayTable
     void Settle(uint32 instanceId, uint32 group, uint32 member, DcWipeRules::Away state);
 
     void RunBegins(uint32 instanceId, uint32 group);
-    void RunOver(uint32 instanceId, uint32 group);
+    // `ownerLeftMs`: getMSTime() when the run ended because its owner left the instance, else 0
+    void RunOver(uint32 instanceId, uint32 group, uint32 ownerLeftMs);
 
     // A copy. Take `now` after it: a row may have been written since an earlier look at the clock
     DcWipeRules::AwayRecord Of(uint32 instanceId, uint32 group);

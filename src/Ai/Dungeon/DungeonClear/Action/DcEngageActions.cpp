@@ -3209,7 +3209,10 @@ void DcActionShared::BeginWayOut(PlayerbotAI* ownerAI, DcWalkOutRules::Leg leg, 
     LOG_INFO("playerbots.dungeonclear",
              "[DC:{}] {}: the party leaves together by exit trigger {} ({:.0f}yd, bound {}s) -> the run goes on to "
              "the door",
-             ownerAI->GetBot()->GetName(), end == DcWalkOutRules::LegEnd::WipedOut ? "wiped out" : "all cleared",
+             ownerAI->GetBot()->GetName(),
+             end == DcWalkOutRules::LegEnd::WipedOut      ? "wiped out"
+             : end == DcWalkOutRules::LegEnd::ShortHanded ? "short of members"
+                                                          : "all cleared",
              leg.door, leg.routeYd, leg.budgetMs / IN_MILLISECONDS);
 }
 
@@ -3246,6 +3249,9 @@ bool DungeonClearDisableOnClearedAction::Execute(Event /*event*/)
                             "The party wiped and left the instance together \xe2\x80\x94 dungeon clear ended. Type 'dc "
                             "on' when ready to try again.",
                             DcRunRowRules::End::WipedOut);
+    else if (wayOut.end == DcWalkOutRules::LegEnd::ShortHanded)
+        DisableDungeonClear(ownerAI, DcActionShared::kReasonShortHanded, DcRunRowRules::End::Failed,
+                            DcRunRowRules::kCauseShortHanded);
     else
         DisableDungeonClear(ownerAI, DcActionShared::kReasonAllCleared, DcRunRowRules::End::Done);
     // The run's end hands every member bot its way out (dungeons WD3a), after the

@@ -440,6 +440,11 @@ float DungeonClearMultiplier::GetValue(Action* action)
     if ((isWander || isProactiveEngage) && DcOwnFight::Refuses(botAI))
         return 0.0f;
 
+    // The leader begins no fight while a member is on its way back (dungeons-4 WJ1b); rest, loot and a fight that comes
+    // go on.
+    if (DcWipe::WaitHolds(botAI, name))
+        return 0.0f;
+
     // FOLLOWER in advanced-pull camp-hold. Followers never set `enabled`, so this
     // sits above the enabled gate below. In pull mode the party holds and
     // leapfrogs camp-to-camp (DungeonClearHoldAtCampAction); when it is parked the

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <string_view>
 #include <vector>
 
 // The game-free half of a wipe in a 5-man run (dungeons WD3b, PLAN §3.7): the whole party is dead, its members
@@ -264,6 +265,7 @@ namespace DcWipeRules
     {
         uint32_t group = 0;  // the party's group (GUID counter)
         bool over = false;   // the run ended
+        uint32_t ownerLeftMs = 0;  // getMSTime() the run ended because its owner left the instance (0: another end)
         std::vector<AwayRow> rows;
     };
 
@@ -300,8 +302,21 @@ namespace DcWipeRules
         if (record.over)
             std::erase_if(record.rows, [](AwayRow const& row) { return row.state != Away::OnItsWay; });
         record.over = false;
+        record.ownerLeftMs = 0;
         for (AwayRow& row : record.rows)
             row.owner = false;
+    }
+
+    // How long the members inside read that their owner left. They ask every second out of a fight; past it a party
+    // that comes to the same instance once more is not sent out by an old mark
+    inline constexpr uint32_t kOwnerLeftMs = 120000;
+
+    // Whether a member inside leaves because its run's owner left the instance, alive or for the spirit healer, and
+    // so ended the run (dungeons-4 WJ1b)
+    inline bool OwnerLeft(Party party, AwayRecord const& record, uint32_t nowMs)
+    {
+        return party == Party::Bots && record.over && record.ownerLeftMs &&
+               static_cast<int32_t>(nowMs - record.ownerLeftMs) < static_cast<int32_t>(kOwnerLeftMs);
     }
 
     // The run's owner is not coming: nobody waits for it any more. Beside a person it walks in again (GiveUp::Hold)
@@ -349,7 +364,7 @@ namespace DcWipeRules
 
     // Wait for whoever is on its way. When nobody is: go on, but short of a member that is not coming only with enough
     // inside. A party without a row was never short of anybody, whatever its size. A body inside counts as inside: the
-    // party raises it, or it releases and gets its row. A person's party never leaves by itself
+    // party raises it, or it releases and gets its row. Only a party of bots leaves by itself
     inline Answer PartyAnswer(Party party, AwayRecord const& record, std::vector<Standing> const& inside,
                               uint32_t nowMs, uint32_t recoveryMs = kRecoveryMs)
     {
@@ -364,11 +379,24 @@ namespace DcWipeRules
                 return Answer::Wait;
             gone = gone || here == inside.end();
         }
-        if (!gone || party == Party::Person)
+        if (!gone || party != Party::Bots)
             return Answer::GoOn;
         bool const tank = std::any_of(inside.begin(), inside.end(), [](Standing const& x) { return x.tank; });
         bool const healer = std::any_of(inside.begin(), inside.end(), [](Standing const& x) { return x.healer; });
         return tank && healer && inside.size() >= kEnoughInside ? Answer::GoOn : Answer::Leave;
+    }
+
+    // The leader's rungs that begin a fight or walk on to one (DungeonClearStrategy): what Answer::Wait holds. Asked
+    // for every action of every bot, so the shared prefix goes first
+    inline bool GoesToFight(std::string_view action)
+    {
+        constexpr std::string_view kPrefix = "dungeon clear ";
+        if (!action.starts_with(kPrefix))
+            return false;
+        action.remove_prefix(kPrefix.size());
+        return action == "pull" || action == "advance" || action == "engage trash" || action == "engage boss" ||
+               action == "room clear" || action == "run event" || action == "objective arrive" ||
+               action == "clear stalled";
     }
 }
 

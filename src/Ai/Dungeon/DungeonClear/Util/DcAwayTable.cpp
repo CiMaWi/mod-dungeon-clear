@@ -100,12 +100,14 @@ void DcAwayTable::RunBegins(uint32 instanceId, uint32 group)
         DcWipeRules::RunBegins(*record);
 }
 
-void DcAwayTable::RunOver(uint32 instanceId, uint32 group)
+void DcAwayTable::RunOver(uint32 instanceId, uint32 group, uint32 ownerLeftMs)
 {
     if (!instanceId || !group)
         return;
     std::lock_guard<std::mutex> const guard(g_mutex);
-    Make(instanceId, group).over = true;
+    DcWipeRules::AwayRecord& record = Make(instanceId, group);
+    record.over = true;
+    record.ownerLeftMs = ownerLeftMs;
 }
 
 DcWipeRules::AwayRecord DcAwayTable::Of(uint32 instanceId, uint32 group)

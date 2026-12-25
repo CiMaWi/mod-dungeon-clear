@@ -36,8 +36,10 @@ int main()
     {
         Reads in;
         Check(GateOf(in) == Gate::Free, "nothing holds");
+        in.away = true;
+        Check(GateOf(in) == Gate::Away && std::string(GateWord(Gate::Away)) == "member_away", "a member away");
         in.partyReady = false;
-        Check(GateOf(in) == Gate::Rest, "rest");
+        Check(GateOf(in) == Gate::Rest, "rest goes on while a member is away");
         in.loot = true;
         Check(GateOf(in) == Gate::Loot, "loot before rest");
         in.handIn = true;

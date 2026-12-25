@@ -1241,6 +1241,27 @@ void AwayRules()
     Settle(record, 5u, Away::GaveUp);
     RunBegins(record);
     Check(record.rows.size() == 1, "a run that moves to another tank keeps the rows");
+    Check(PartyAnswer(P::Bots, record, {tank}, t) == A::Leave && PartyAnswer(P::Other, record, {tank}, t) == A::GoOn,
+          "a player that joined: the party leaves no more by itself");
+    // The owner left the instance (dungeons-4 WJ1b)
+    Check(!OwnerLeft(P::Bots, record, t), "a run that goes on: nobody follows out");
+    record.over = true;
+    Check(!OwnerLeft(P::Bots, record, t), "another end: nobody follows out");
+    record.ownerLeftMs = t;
+    Check(OwnerLeft(P::Bots, record, t) && OwnerLeft(P::Bots, record, t - 1u) &&
+              OwnerLeft(P::Bots, record, t + kOwnerLeftMs - 1u) && !OwnerLeft(P::Bots, record, t + kOwnerLeftMs),
+          "the owner left: the others follow, an old mark sends nobody out");
+    Check(!OwnerLeft(P::Person, record, t) && !OwnerLeft(P::Other, record, t), "never beside a player");
+    RunBegins(record);
+    Check(!OwnerLeft(P::Bots, record, t), "a new run in the instance");
+    // What a wait holds: the rungs to a fight, never the ones to rest, loot, raise or fight back
+    for (char const* held : {"pull", "advance", "engage trash", "engage boss", "room clear", "run event",
+                             "objective arrive", "clear stalled"})
+        Check(GoesToFight(std::string("dungeon clear ") + held) && !GoesToFight(held), held);
+    for (char const* free : {"dungeon clear pull maneuver", "dungeon clear run event combat", "dungeon clear rez party",
+                             "dungeon clear wipe recovery", "dungeon clear hand in", "dungeon clear leader assist",
+                             "dungeon clear", "eat", "loot", ""})
+        Check(!GoesToFight(free), free);
 }
 
 int main()

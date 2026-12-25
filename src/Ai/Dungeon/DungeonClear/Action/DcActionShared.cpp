@@ -18,6 +18,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -453,7 +454,11 @@ namespace DcActionShared
         // The members away hear that the run is over (dungeons-4 WJ1a); one that moves to another tank goes on.
         if (bot && wasEnabled && end != DcRunRowRules::End::None)
             if (Group const* const group = bot->GetGroup())
-                DcAwayTable::RunOver(DcRun::Of(ctx).runInstance, group->GetGUID().GetCounter());
+            {
+                bool const ownerLeft = cause && std::string_view(cause) == DcRunRowRules::kCauseLeftMap;
+                DcAwayTable::RunOver(DcRun::Of(ctx).runInstance, group->GetGUID().GetCounter(),
+                                     ownerLeft ? std::max<uint32>(getMSTime(), 1u) : 0u);
+            }
         DcRunRowRules::Fight fight = DcRun::Of(ctx).fight;
         // One reset clears the whole run-level state — enabled flag, the pause
         // cluster (paused / reason / auto-paused door), the selected-boss override,

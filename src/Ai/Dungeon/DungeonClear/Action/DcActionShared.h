@@ -135,6 +135,9 @@ namespace DcActionShared
     // all-cleared action and the `.dc test` harness classifier can never
     // drift apart on the wording.
     inline constexpr char kReasonAllCleared[] = "All bosses cleared!";
+    // A member is not coming back and too few are left to go on (dungeons-4 WJ1b)
+    inline constexpr char kReasonShortHanded[] =
+        "A member is not coming back and too few are left \xe2\x80\x94 dungeon clear ended.";
 
     // The source of the event a start from outside the party hands `dc on` (StartPartyRun: the console's `.dc start
     // <bot>`, dungeons WD1b): it has no owner, and

@@ -11,14 +11,18 @@
 
 #include "Ai/Dungeon/DungeonClear/Action/DcActionShared.h"
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
+#include "Ai/Dungeon/DungeonClear/DcPullContext.h"
+#include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcAwayTable.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcExitWalk.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRunStop.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSmartRest.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
@@ -257,6 +261,47 @@ namespace
                  owner->GetName(), missed.size());
     }
 
+    // How often a bot asks for its members away: the leader soon after a row is written, the others for a rare end
+    constexpr uint32 kAwayAskMs = 250;
+    constexpr uint32 kOwnerLeftAskMs = 1000;
+
+    // The members on the leader's map, bodies too (the same map object: the same thread)
+    std::vector<DcWipeRules::Standing> PartyInside(Player* leader)
+    {
+        std::vector<DcWipeRules::Standing> inside;
+        Group* const group = leader->GetGroup();
+        for (GroupReference* ref = group ? group->GetFirstMember() : nullptr; ref; ref = ref->next())
+        {
+            Player* const member = ref->GetSource();
+            if (!member || !member->IsInWorld() || member->GetMap() != leader->GetMap())
+                continue;
+            inside.push_back({member->GetGUID().GetCounter(), member->IsAlive(), PlayerbotAI::IsTank(member),
+                              PlayerbotAI::IsHeal(member)});
+        }
+        return inside;
+    }
+
+    // A pull or an event of the leader is in progress: it is brought to its end, not left half done
+    bool FightBegun(Player* leader, PlayerbotAI* leaderAI)
+    {
+        DcPullContext const& pull = leaderAI->GetAiObjectContext()->GetValue<DcPullContext&>(DcKey::PullContext)->Get();
+        return pull.phase != DcPullPhase::Idle || pull.scriptedStage >= 0 ||
+               DcRunStop::SequenceOf(leader, leaderAI, false).starts_with("event");
+    }
+
+    char const* AnswerWord(DcWipeRules::Answer answer)
+    {
+        switch (answer)
+        {
+            case DcWipeRules::Answer::Wait:
+                return "waits for a member on its way back, no new fight";
+            case DcWipeRules::Answer::Leave:
+                return "a member is not coming back and too few are inside: the party leaves";
+            default:
+                return "goes on";
+        }
+    }
+
     // Every online member the hold counts (DcWipeRules::HoldCounts) stands alive in the owner's instance (the same map
     // object). A member on another map is only compared, never read further.
     bool AllBackInside(Player* owner, DcWipeRules::Party party, PurposeSight const& sight)
@@ -288,6 +333,48 @@ bool DcWipe::RunsBack(Player* bot)
 bool DcWipe::WithPerson(Player* bot) { return bot && PurposeSight(bot).WithPerson(); }
 
 uint32 DcWipe::RecoveryMs(Player* bot) { return DcSettings::GetUInt(bot, "WipeRecoverSeconds") * IN_MILLISECONDS; }
+
+bool DcWipe::AskAway(PlayerbotAI* botAI)
+{
+    Player* const bot = botAI->GetBot();
+    DcRunState& run = DcRun::Of(botAI);
+    uint32 const asked = getMSTime();
+    if (run.awayAskedMs && getMSTimeDiff(run.awayAskedMs, asked) < (run.enabled ? kAwayAskMs : kOwnerLeftAskMs))
+        return run.ownerLeft || run.awayAnswer == DcWipeRules::Answer::Leave;
+    run.awayAskedMs = std::max<uint32>(asked, 1u);
+    run.ownerLeft = false;
+
+    using DcWipeRules::Answer;
+    Map* const map = bot->GetMap();
+    Answer answer = Answer::GoOn;
+    // A paused run rests anyway; one on its way out waits for nobody
+    bool const drives = run.enabled && !run.paused && run.wayOut.stage == DcWalkOutRules::Stage::NotStarted;
+    if ((drives || (!run.enabled && !run.exit)) && map && map->IsDungeon() && !map->IsRaid() &&
+        map->GetId() != DcOculus::MAP_ID)
+    {
+        DcWipeRules::AwayRecord const record = DcAwayTable::Of(map->GetInstanceId(), GroupKey(bot));
+        uint32 const now = getMSTime();  // after the copy (DcAwayTable::Of)
+        if (run.enabled && !record.rows.empty())
+            answer = DcWipeRules::PartyAnswer(PurposeSight(bot).PartyOf(AllBots(bot)), record, PartyInside(bot), now,
+                                              RecoveryMs(bot));
+        else if (!run.enabled && record.ownerLeftMs)
+            run.ownerLeft = DcWipeRules::OwnerLeft(PurposeSight(bot).PartyOf(AllBots(bot)), record, now);
+    }
+    if (answer != run.awayAnswer)
+        LOG_INFO("playerbots.dungeonclear", "[DC:{}] members away: {}", bot->GetName(), AnswerWord(answer));
+    run.awayAnswer = answer;
+    if (answer != Answer::Wait)
+        run.awayStopped = false;
+    return run.ownerLeft || answer == Answer::Leave || (answer == Answer::Wait && !run.awayStopped);
+}
+
+bool DcWipe::WaitHolds(PlayerbotAI* botAI, std::string const& action)
+{
+    if (!DcWipeRules::GoesToFight(action))
+        return false;
+    DcRunState const& run = DcRun::Of(botAI);
+    return run.enabled && run.awayAnswer == DcWipeRules::Answer::Wait && !FightBegun(botAI->GetBot(), botAI);
+}
 
 void DcWipe::NoteBody(Player* bot, bool heldForRaiser)
 {
@@ -622,7 +709,22 @@ bool DungeonClearWipeRecoveryTrigger::IsActive()
     if (!bot || !bot->IsAlive())
         return false;
     DcRunState const& run = DcRun::Of(context);
-    return run.wipe.active || (run.enabled && run.wipeHold.active) || run.away.sinceMs != 0;
+    bool const asks = DcWipe::AskAway(botAI);
+    return asks || run.wipe.active || (run.enabled && run.wipeHold.active) || run.away.sinceMs != 0;
+}
+
+void DungeonClearWipeRecoveryAction::LeaveShortHanded()
+{
+    DcRun::Of(context).awayAnswer = DcWipeRules::Answer::GoOn;
+    DcRezRecovery::ResetRunCursors(botAI);
+    if (DcWalkOutRules::Leg leg; DcActionShared::ChoosePartyDoor(bot, leg))
+    {
+        DcActionShared::BeginWayOut(botAI, leg, DcWalkOutRules::LegEnd::ShortHanded);
+        return;
+    }
+    DcActionShared::DisableDungeonClear(botAI, DcActionShared::kReasonShortHanded, DcRunRowRules::End::Failed,
+                                        DcRunRowRules::kCauseShortHanded);
+    DcActionShared::BeginLeaving(bot, 0, false);  // the door was asked for just now
 }
 
 void DungeonClearWipeRecoveryAction::Risen(DcWipeRecovery const& way, Map* map, uint32 now)
@@ -797,6 +899,31 @@ bool DungeonClearWipeRecoveryAction::Execute(Event /*event*/)
                     GiveExit(run, map, now);  // the party is gone too: nobody else to hand a way out
                 return true;
             }
+        }
+    }
+
+    // The run's owner left the instance and the run ended with it (dungeons-4 WJ1b): the others follow
+    if (run.ownerLeft && !run.enabled && !run.exit)
+    {
+        run.ownerLeft = false;
+        LOG_INFO("playerbots.dungeonclear", "[DC:{}] the run's owner left the instance: the members leave too",
+                 bot->GetName());
+        DcActionShared::BeginLeaving(bot);
+        return true;
+    }
+    if (run.enabled && !run.paused && !run.wipeHold.active)
+    {
+        if (run.awayAnswer == DcWipeRules::Answer::Leave)
+        {
+            LeaveShortHanded();
+            return true;
+        }
+        // The wait begins: the walk to the next fight ends here, once, so the steps to loot and to a meal go on
+        if (run.awayAnswer == DcWipeRules::Answer::Wait && !run.awayStopped && !FightBegun(bot, botAI))
+        {
+            run.awayStopped = true;
+            DcMovement::StopBot(bot, DcMovement::Stop::Hold);
+            return true;
         }
     }
 

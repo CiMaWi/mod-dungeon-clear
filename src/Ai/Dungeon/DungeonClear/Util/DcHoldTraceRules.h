@@ -28,6 +28,7 @@ enum class Gate : uint8_t
     HandIn,    // a member hands in a quest
     Loot,      // somebody loots
     Rest,      // the party is not ready: health, mana or distance
+    Away,      // a member is on its way back into the instance (DcWipeRules::Answer::Wait)
 };
 
 inline char const* GateWord(Gate gate)
@@ -54,6 +55,8 @@ inline char const* GateWord(Gate gate)
             return "loot";
         case Gate::Rest:
             return "rest";
+        case Gate::Away:
+            return "member_away";
     }
     return "?";
 }
@@ -70,6 +73,7 @@ struct Reads
     bool handIn = false;
     bool loot = false;
     bool partyReady = true;
+    bool away = false;
 };
 
 inline Gate GateOf(Reads const& in)
@@ -92,6 +96,8 @@ inline Gate GateOf(Reads const& in)
         return Gate::Loot;
     if (!in.partyReady)
         return Gate::Rest;
+    if (in.away)
+        return Gate::Away;
     return Gate::Free;
 }
 

@@ -33,7 +33,8 @@ namespace DcRunRowRules
     // and detail at the space. Abandoned: the owner left the run's map alive (left_map), `dc off` (dc_off), `dc skip`
     // of the last boss (skipped), the `.dc test` harness's teardown (test_teardown), the `.dc lab` job (lab). Failed:
     // an event step that failed twice (stuck_event), a scripted event lost (event_failed), the leader could not return
-    // to the dungeon after dying while others were inside (no_way_back; with nobody inside it is a wipe, WF.13); the
+    // to the dungeon after dying while others were inside (no_way_back; with nobody inside it is a wipe, WF.13), a
+    // member is not coming back and too few are left to go on (short_handed, DcWipeRules::PartyAnswer); the
     // death funnel names its own (DeathCause). `unnamed` is no caller's: the
     // fallback DisableDungeonClear logs as an error.
     inline constexpr char kCauseLeftMap[] = "left_map";
@@ -44,6 +45,7 @@ namespace DcRunRowRules
     inline constexpr char kCauseStuckEvent[] = "stuck_event";
     inline constexpr char kCauseEventFailed[] = "event_failed";
     inline constexpr char kCauseNoWayBack[] = "no_way_back";
+    inline constexpr char kCauseShortHanded[] = "short_handed";
     inline constexpr char kCausePerson[] = "person";  // the party's person ended it, or was gone for too long
     inline constexpr char kCauseUnnamed[] = "unnamed";
 

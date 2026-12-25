@@ -123,6 +123,14 @@ struct DcRunState
     uint32      runMap  = 0;
     uint32      runInstance = 0;  // its instance: the end may come after the owner left it (DcAwayTable::RunOver)
 
+    // What the party inside does about its members away (DcWipe::AskAway), asked anew every kAwayAskMs. On the owner
+    // `awayAnswer`: Wait holds its rungs that go to a fight (the multiplier), Leave takes the party out; `awayStopped`:
+    // it stands still for this wait. On another member `ownerLeft`: the owner left and ended the run.
+    uint32 awayAskedMs = 0;
+    DcWipeRules::Answer awayAnswer = DcWipeRules::Answer::GoOn;
+    bool awayStopped = false;
+    bool ownerLeft = false;
+
     // Short human phrase describing WHY the run is paused, for the status panel to
     // tell a manual `dc pause` apart from a door auto-pause. Set at each pause site
     // the moment `paused` flips true; read only while paused. Empty falls back to a

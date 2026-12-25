@@ -6,6 +6,7 @@
 #ifndef _DUNGEONCLEAR_DCWIPEACTIONS_H
 #define _DUNGEONCLEAR_DCWIPEACTIONS_H
 
+#include <string>
 #include <vector>
 #include "Action.h"
 #include "ReviveFromCorpseAction.h"
@@ -50,6 +51,15 @@ namespace DcWipe
     // The bot's group has a dungeon purpose with a person (groups-3 GC17). One read of the published view.
     bool WithPerson(Player* bot);
 
+    // Asks for the bot what its party does about members away, into its DcRunState (awayAnswer, ownerLeft). A living
+    // bot in a 5-man dungeon, on its own tick; one locked lookup, at most every kAwayAskMs. True: the recovery action
+    // has something to do for it (leave, or stand still for a wait that begins).
+    bool AskAway(PlayerbotAI* botAI);
+
+    // The leader's wait for a member on its way back holds this action (dungeons-4 WJ1b): one that goes to a fight,
+    // with no pull or event of the leader in progress. Reads the leader's own state only.
+    bool WaitHolds(PlayerbotAI* botAI, std::string const& action);
+
     // DungeonClear.WipeRecoverSeconds in milliseconds: the bound of a way back and of the waits for it.
     uint32 RecoveryMs(Player* bot);
 }
@@ -84,7 +94,7 @@ private:
 };
 
 // A member risen after a wipe or its own way back, the run's owner holding for the retry, or a member that waits for
-// its owner's way back. One state read.
+// its owner's way back, else DcWipe::AskAway.
 class DungeonClearWipeRecoveryTrigger : public Trigger
 {
 public:
@@ -100,6 +110,8 @@ public:
 // `back` and goes on with the run; the owner also resets the run's cursors, or, finding nobody alive inside, decides
 // the wipe that happened while it was away. A member alive inside whose owner is away leaves
 // once the owner gave up or the run is over (DcWipeRules::OwnerGone), at the latest past the bound.
+// The owner whose member is not coming back, with too few left inside, takes the party out (DcWipeRules::PartyAnswer);
+// members whose owner left the instance and ended the run leave too.
 class DungeonClearWipeRecoveryAction : public Action
 {
 public:
@@ -110,6 +122,9 @@ public:
 private:
     // Risen inside the run's instance at the end of `way` (DcWipeRules::OnRisen): leave, hold, rejoin or the wipe.
     void Risen(DcWipeRecovery const& way, Map* map, uint32 now);
+    // The party goes to its door as the run's last leg, or without a door each member on its own way; the run ends
+    // `failed short_handed`.
+    void LeaveShortHanded();
 };
 
 #endif

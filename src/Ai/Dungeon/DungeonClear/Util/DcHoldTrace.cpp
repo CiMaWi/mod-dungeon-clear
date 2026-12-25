@@ -149,6 +149,7 @@ void DcHoldTrace::Note(Player* leader)
     in.partyReady =
         DcPartyState::IsPartyReady(leader, minHp, minMp, spread.maxSpread, spread.anchor, spread.maxTankGap) &&
         !(smartRest && DcSmartRest::IsLatched(leader));
+    in.away = DcRun::Of(ctx).awayAnswer == DcWipeRules::Answer::Wait;
     Gate const gate = DcHoldTraceRules::GateOf(in);
 
     uint64 digest = DcHoldTraceRules::Mix(DcHoldTraceRules::kDigestSeed, Held::Clear, 0);
