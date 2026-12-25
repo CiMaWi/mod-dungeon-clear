@@ -10,6 +10,8 @@
 #include "PlayerbotAI.h"
 #include "Playerbots.h"
 #include "Timer.h"
+#include "Ai/Awareness/Awareness.h"
+#include "Ai/Awareness/DeadRules.h"
 #include "Ai/Dungeon/DungeonClear/Action/DcWipeActions.h"
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
 #include "Ai/Dungeon/DungeonClear/DcRunState.h"
@@ -17,14 +19,15 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
 
 namespace
 {
-    // BODY_HOLD_SECONDS (awareness AW29, a tuning value): the longest a body waits for a resurrection, counted from
+    // kBodyHoldMs (awareness AW29, a tuning value): the longest a body waits for a resurrection, counted from
     // the first call that saw it dead. Longer than the module's recovery timeout in a 5-man (PostCombatRezTimeoutSecs,
     // 90 s out of combat), so that recovery ends first. A raid's budget (180 s, plus 30 s per further body up to
     // 360 s, combat not counted) can outlast the hold: a body not raised by then releases.
-    constexpr uint32 BODY_HOLD_SECONDS = 300;
+    using DcWipeRules::kBodyHoldMs;
     // The "often" trigger asks every few seconds while the bot is dead; a longer silence means it lived in between
     // (or was logged out), so the next call starts a new death's clock
     constexpr uint32 NEW_DEATH_GAP_MS = 60 * IN_MILLISECONDS;
@@ -107,7 +110,7 @@ bool DungeonClearStayDeadAction::isUseful()
             bodySinceMs = now;
         }
         lastCallMs = now;
-        held = getMSTimeDiff(bodySinceMs, now) < BODY_HOLD_SECONDS * IN_MILLISECONDS &&
+        held = getMSTimeDiff(bodySinceMs, now) < kBodyHoldMs &&
                (RaiserBeside(bot) || RegroupCanCome(bot));
     }
 
@@ -116,6 +119,17 @@ bool DungeonClearStayDeadAction::isUseful()
     // back on its own way; neither takes the spirit healer. The hold's answer goes in, so a held body is not marked.
     if (bot)
         DcWipe::NoteBody(bot, held);
+
+    // After a wipe the bodies lie for one that raises itself and then them. It gives that up by its own rule, which
+    // waits for its place to clear (awareness AW33b), and has its way back before it releases
+    if (bot && DcWipe::RiserHolds(bot))
+    {
+        if (!bot->GetUInt32Value(PLAYER_SELF_RES_SPELL) ||
+            Awareness::SelfRise(botAI) != AwarenessRules::SelfRiseAct::Release || !AutoReleaseSpiritAction::isUseful())
+            return false;
+        DcWipe::RiserReleases(bot);
+        return true;
+    }
     if (!holds)
         return AutoReleaseSpiritAction::isUseful();
 

@@ -570,10 +570,55 @@ struct DcWipeHold
     uint32_t sinceMs = 0;         // getMSTime() of the wipe (never 0)
     uint32_t allBackSinceMs = 0;  // getMSTime() when all members first stood alive inside (0: not yet)
     bool endsRun = false;         // the wipe ended the run: the party leaves together after it (DcWalkOutRules)
+    bool riser = false;           // the bodies lie for one that raises itself and then the others (OnRiserHold)
+    bool raised = false;          // the same: somebody else than the risers has stood alive inside since the wipe
+    std::vector<uint32_t> risers;  // the bodies that could raise themselves at the wipe (GUID counters)
 };
 
 namespace DcWipeRules
 {
+    // === After a full wipe the bodies wait for one that raises itself (dungeons-4 WJ20b) ===
+    // A bot's body with a self-resurrection and a resurrection of its own: the wipe is counted and the run rests as
+    // after any wipe, but nobody gets a way back. All bodies lie until it has risen and raised them; the regroup's
+    // hold then sees all back. When nobody is left to raise, or past kBodyHoldMs, those still dead run back with the
+    // wipe's stamp, so the recovery's bound stays the wipe's.
+
+    // The longest a body waits for a resurrection (awareness AW29), from its death; after a wipe, from the wipe
+    inline constexpr uint32_t kBodyHoldMs = 300u * 1000u;
+
+    // What the map shows of the hold
+    struct RiserFacts
+    {
+        bool aliveInside = false;  // a member stands alive in the instance
+        bool raiserAlive = false;  // one of them can raise
+        bool riserLies = false;    // a body can still raise itself and then the others
+        bool raised = false;       // DcWipeHold::raised
+    };
+
+    enum class RiserHold : uint8_t
+    {
+        Held,     // the bodies go on lying
+        RunBack,  // the hold is over: everybody still dead runs back
+        Wipe,     // the party stood again and died again: a wipe of its own (OnWipe)
+    };
+
+    // A riser that dies before it raised anybody saved nothing, but costs nothing either: no second wipe is counted
+    inline RiserHold OnRiserHold(RiserFacts const& facts, uint32_t wipeMs, uint32_t nowMs)
+    {
+        if (facts.raised && !facts.aliveInside)
+            return RiserHold::Wipe;
+        if (Overdue(wipeMs, nowMs, kBodyHoldMs))
+            return RiserHold::RunBack;
+        return facts.raiserAlive || facts.riserLies ? RiserHold::Held : RiserHold::RunBack;
+    }
+
+    // A member seen alive inside while the hold goes on
+    inline void NoteStanding(DcWipeHold& hold, uint32_t member)
+    {
+        if (std::find(hold.risers.begin(), hold.risers.end(), member) == hold.risers.end())
+            hold.raised = true;
+    }
+
     // The owner back from its own way: whether a hold it died in goes on. The run then rests on, and the wait for all
     // counts anew; the wipe's stamp, its place and its end stay.
     inline bool HoldGoesOn(DcWipeHold& hold)

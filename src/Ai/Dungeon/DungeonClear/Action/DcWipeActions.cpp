@@ -9,6 +9,8 @@
 #include <memory>
 #include <string>
 
+#include "Ai/Awareness/Awareness.h"
+#include "Ai/Awareness/DeadRules.h"
 #include "Ai/Dungeon/DungeonClear/Action/DcActionShared.h"
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
 #include "Ai/Dungeon/DungeonClear/DcPullContext.h"
@@ -188,9 +190,10 @@ namespace
     // the owner was away (DcWipeRules::AliveInside).
     bool MemberAliveInside(Player* bot, bool vouching) { return DcWipeRules::AliveInside(OthersInside(bot), vouching); }
 
-    // Every member bot on the bot's map gets its way back after the party's wipe (bodies: none released yet).
-    // `wiped`: the owner is away, so each also learns that the party died while it was away. The count marked.
-    uint32 MarkWays(Player* bot, Map* map, bool leaveAfter, uint32 now, bool wiped)
+    // Every bot of the party that lies dead on the bot's map gets its way back after the party's wipe at `sinceMs`
+    // (`only`: that one alone). `wiped`: the owner is away, so each also learns that the party died while it was away.
+    // The count marked.
+    uint32 MarkWays(Player* bot, Map* map, bool leaveAfter, uint32 sinceMs, bool wiped, Player const* only = nullptr)
     {
         std::vector<uint32> marked;
         uint32 owner = 0;
@@ -198,7 +201,7 @@ namespace
         {
             Player* const member = ref->GetSource();
             PlayerbotAI* const memberAI = member ? GET_PLAYERBOT_AI(member) : nullptr;
-            if (!memberAI || member->GetMap() != map)
+            if (!memberAI || member->GetMap() != map || member->IsAlive() || (only && member != only))
                 continue;
             DcRunState& state = DcRun::Of(memberAI);
             DcWipeRecovery& way = state.wipe;
@@ -207,14 +210,14 @@ namespace
             way.leaveAfter = leaveAfter;
             way.map = map->GetId();
             way.instanceId = map->GetInstanceId();
-            way.sinceMs = now;
+            way.sinceMs = sinceMs;
             if (wiped)
                 state.away.wiped = true;
             marked.push_back(member->GetGUID().GetCounter());
             if (state.enabled)
                 owner = marked.back();
         }
-        DcAwayTable::SetOut(map->GetInstanceId(), GroupKey(bot), marked, owner, now);
+        DcAwayTable::SetOut(map->GetInstanceId(), GroupKey(bot), marked, owner, sinceMs);
         return static_cast<uint32>(marked.size());
     }
 
@@ -259,6 +262,105 @@ namespace
             DcActionShared::WriteRunBossRow(owner, ownerAI, map, credit.completedMask, encounters, credit.bits);
         LOG_INFO("playerbots.dungeonclear", "[DC:{}] back inside: {} boss credit(s) of its absence written",
                  owner->GetName(), missed.size());
+    }
+
+    // === The bodies lie for one that raises itself (dungeons-4 WJ20b) ===
+
+    // The member, a bot, lies dead (no ghost) with a self-resurrection and can raise the others once risen
+    bool IsRiser(Player* member)
+    {
+        return GET_PLAYERBOT_AI(member) && !DcPlayerbotCompat::IsSelfBot(member) && member->isDead() &&
+               !member->HasPlayerFlag(PLAYER_FLAGS_GHOST) && member->GetUInt32Value(PLAYER_SELF_RES_SPELL) &&
+               DcRezRecovery::CanRaise(member);
+    }
+
+    // The risers among the bodies on the bot's map. None where bodies are not held for a resurrection at all
+    std::vector<uint32> RisersOf(Player* bot)
+    {
+        std::vector<uint32> risers;
+        if (!DcSettings::GetBool(bot, "PreventBotRelease") || !DcRezRecovery::Enabled(bot))
+            return risers;
+        for (GroupReference* ref = bot->GetGroup()->GetFirstMember(); ref; ref = ref->next())
+            if (Player* const member = ref->GetSource();
+                member && member->IsInWorld() && member->GetMap() == bot->GetMap() && IsRiser(member))
+                risers.push_back(member->GetGUID().GetCounter());
+        return risers;
+    }
+
+    // What the bot's map shows of its hold (`without`: a riser that is about to release), and into the hold who stands
+    DcWipeRules::RiserFacts LookAtHold(Player* bot, DcWipeHold& hold, Player const* without = nullptr)
+    {
+        DcWipeRules::RiserFacts facts;
+        for (GroupReference* ref = bot->GetGroup()->GetFirstMember(); ref; ref = ref->next())
+        {
+            Player* const member = ref->GetSource();
+            if (!member || !member->IsInWorld() || member->GetMap() != bot->GetMap())
+                continue;
+            if (member->IsAlive())
+            {
+                facts.aliveInside = true;
+                facts.raiserAlive = facts.raiserAlive || DcRezRecovery::CanRaise(member);
+                DcWipeRules::NoteStanding(hold, member->GetGUID().GetCounter());
+            }
+            else if (member != without)
+                facts.riserLies = facts.riserLies || IsRiser(member);
+        }
+        facts.raised = hold.raised;
+        return facts;
+    }
+
+    // The hold of the bot's party, on its run's owner on the same map (the same thread); null: none goes on
+    DcWipeHold* RiserHoldOf(Player* bot)
+    {
+        if (!bot->GetGroup())
+            return nullptr;
+        Player* const owner = DcLeaderSignal::FindRunOwner(bot);
+        PlayerbotAI* const ownerAI = owner ? GET_PLAYERBOT_AI(owner) : nullptr;
+        if (!ownerAI || owner->GetMap() != bot->GetMap())
+            return nullptr;
+        DcRunState& run = DcRun::Of(ownerAI);
+        return run.enabled && run.wipeHold.active && run.wipeHold.riser ? &run.wipeHold : nullptr;
+    }
+
+    // The wipe is written and the run rests: the bodies lie for the risers. A way back begun before is over, and so is
+    // the wait for an owner that lies here itself
+    void BeginRiserHold(Player* bot, Map* map, DcWipeHold& hold, std::vector<uint32> risers)
+    {
+        hold.riser = true;
+        hold.risers = std::move(risers);
+        for (GroupReference* ref = bot->GetGroup()->GetFirstMember(); ref; ref = ref->next())
+        {
+            Player* const member = ref->GetSource();
+            PlayerbotAI* const memberAI = member ? GET_PLAYERBOT_AI(member) : nullptr;
+            if (!memberAI || member->GetMap() != map)
+                continue;
+            DcRunState& state = DcRun::Of(memberAI);
+            state.away = DcAwayOwner{};
+            if (!state.wipe.active)
+                continue;
+            state.wipe = DcWipeRecovery{};
+            DcAwayTable::Settle(map->GetInstanceId(), GroupKey(bot), member->GetGUID().GetCounter(),
+                                DcWipeRules::Away::Back);
+        }
+    }
+
+    // Nobody is left to raise the dead, or the bound is over: those still dead run back, within the wipe's own bound.
+    // Whoever stands inside waits for the run's owner when it is one of them, as a member risen before it does
+    void EndRiserHold(Player* bot, Map* map, DcWipeHold& hold, uint32 now)
+    {
+        hold.riser = false;
+        Player* const owner = DcLeaderSignal::FindRunOwner(bot);
+        if (owner && owner->isDead())
+            for (GroupReference* ref = bot->GetGroup()->GetFirstMember(); ref; ref = ref->next())
+            {
+                Player* const member = ref->GetSource();
+                PlayerbotAI* const memberAI = member ? GET_PLAYERBOT_AI(member) : nullptr;
+                if (memberAI && member->IsAlive() && member->GetMap() == map)
+                    DcRun::Of(memberAI).away = DcAwayOwner{map->GetInstanceId(), hold.sinceMs, false};
+            }
+        uint32 const marked = MarkWays(bot, map, false, hold.sinceMs, false);
+        LOG_INFO("playerbots.dungeonclear", "[DC:{}] wiped: nobody inside raises the others after {}s, {} run back",
+                 bot->GetName(), (now - hold.sinceMs) / IN_MILLISECONDS, marked);
     }
 
     // How often a bot asks for its members away: the leader soon after a row is written, the others for a rare end
@@ -328,6 +430,26 @@ bool DcWipe::RunsBack(Player* bot)
     Map const* const map = bot ? bot->GetMap() : nullptr;
     return map && map->IsDungeon() && !map->IsRaid() && map->GetId() != DcOculus::MAP_ID &&
            DcWipeRules::BotsRunBack(PurposeSight(bot).PartyOf(AllBots(bot)));
+}
+
+bool DcWipe::RiserHolds(Player* bot)
+{
+    return bot->isDead() && !bot->HasPlayerFlag(PLAYER_FLAGS_GHOST) && !DcRun::Of(GET_PLAYERBOT_AI(bot)).wipe.active &&
+           RiserHoldOf(bot);
+}
+
+void DcWipe::RiserReleases(Player* bot)
+{
+    DcWipeHold* const hold = RiserHoldOf(bot);
+    if (!hold)
+        return;
+    uint32 const now = Now();
+    // The hold is the owner's: it goes with it
+    if (DcRun::Of(GET_PLAYERBOT_AI(bot)).enabled ||
+        DcWipeRules::OnRiserHold(LookAtHold(bot, *hold, bot), hold->sinceMs, now) != DcWipeRules::RiserHold::Held)
+        EndRiserHold(bot, bot->GetMap(), *hold, now);
+    else
+        MarkWays(bot, bot->GetMap(), false, hold->sinceMs, false, bot);
 }
 
 bool DcWipe::WithPerson(Player* bot) { return bot && PurposeSight(bot).WithPerson(); }
@@ -405,6 +527,17 @@ void DcWipe::NoteBody(Player* bot, bool heldForRaiser)
     Player* const owner = DcLeaderSignal::FindRunOwner(bot);
     PlayerbotAI* const ownerAI = owner ? GET_PLAYERBOT_AI(owner) : nullptr;
     bool const ownerHere = ownerAI && owner->GetMap() == map && DcRun::Of(ownerAI).enabled;
+    if (DcWipeHold* const hold = RiserHoldOf(bot))
+        switch (DcWipeRules::OnRiserHold(LookAtHold(bot, *hold), hold->sinceMs, now))
+        {
+            case DcWipeRules::RiserHold::Held:
+                return;
+            case DcWipeRules::RiserHold::RunBack:
+                EndRiserHold(bot, map, *hold, now);
+                return;
+            case DcWipeRules::RiserHold::Wipe:
+                break;
+        }
     // A body whose marker ran out asks the map as the living do (Execute): the owner may have died after it
     bool const ownerGone = self.away.sinceMs && OwnerGone(bot, map->GetInstanceId(), party);
     if (self.away.sinceMs && self.away.instanceId == map->GetInstanceId() &&
@@ -469,6 +602,13 @@ void DcWipe::NoteBody(Player* bot, bool heldForRaiser)
         return;
     }
     DcRunState& run = DcRun::Of(ownerAI);
+    // Nobody rises at the entrance and reads them there: the bosses that fell while the owner was away get their rows
+    std::vector<uint32> risers = RisersOf(bot);
+    if (!risers.empty())
+    {
+        WriteMissedBossRows(owner, ownerAI, map);
+        ClearAway(owner);
+    }
 
     // The place, the wipe row, the decision. A wipe while the party still holds for its retry counts at the same
     // place, so it ends the run.
@@ -492,6 +632,16 @@ void DcWipe::NoteBody(Player* bot, bool heldForRaiser)
         // holds until the owner's hold resumes it.
         BeginHold(run, point, now, atWipe == DcWalkOutRules::AtWipe::HoldThenLeave);
 
+    if (!end && !risers.empty())
+    {
+        LOG_INFO("playerbots.dungeonclear",
+                 "[DC:{}] party wiped at place {} (wipe {} there) -> {}; the bodies lie for {} that can raise itself",
+                 owner->GetName(), point, wipesThere,
+                 run.wipeHold.endsRun ? "the party regroups, then leaves together" : "retry", risers.size());
+        BeginRiserHold(bot, map, run.wipeHold, std::move(risers));
+        return;
+    }
+
     // Every member on this map (every body: the first one to tick marks before any released) gets its way back.
     uint32 const marked = MarkWays(bot, map, end, now, false);
     LOG_INFO("playerbots.dungeonclear", "[DC:{}] party wiped at place {} (wipe {} there) -> {}; {} member(s) run back",
@@ -499,6 +649,13 @@ void DcWipe::NoteBody(Player* bot, bool heldForRaiser)
              end ? "run ends wiped out, members leave after"
                  : (run.wipeHold.endsRun ? "the party regroups, then leaves together" : "retry"),
              marked);
+}
+
+bool DungeonClearSelfResurrectAction::Execute(Event event)
+{
+    if (isUseful() && Awareness::SelfRise(botAI) == AwarenessRules::SelfRiseAct::Rise)
+        DcWipe::NoteBody(bot, true);
+    return SelfResurrectAction::Execute(event);
 }
 
 bool DungeonClearFindCorpseAction::isUseful()
@@ -929,6 +1086,10 @@ bool DungeonClearWipeRecoveryAction::Execute(Event /*event*/)
 
     if (!run.enabled || !run.wipeHold.active)
         return false;
+
+    // The last one raised has no body beside it that would see it stand
+    if (run.wipeHold.riser && bot->GetGroup())
+        LookAtHold(bot, run.wipeHold);
 
     // The owner's hold: all back and the wait passed -> retry; members missing past the deadline -> the run ends.
     // Beside a person neither happens before its purpose has the person's answer.

@@ -7,6 +7,7 @@
 // dungeons WD3b): the first wipe at a place recovers, the second at the same place ends the run, a boss down makes a
 // new place, the retry wait, the recovery's deadline and the retry row's word. Run by the hub's
 // `node tools/selftests.js --repo <mod-dungeon-clear>` (tests/selftests.json).
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -55,6 +56,10 @@ bool Same(char const* a, char const* b) { return a && b && std::strcmp(a, b) == 
 // And of the record of the members away (dungeons-4 WJ1a), written as the wiring writes it, members logging out too:
 // - Never "go on" with a member on its way, never "wait" for one longer than the bound or for nobody; five alive inside
 //   always go on; "leave" only when one is not coming and the tank, the healer or two others are missing.
+// And of the bodies that lie for one that raises itself (dungeons-4 WJ20b), the healer and another raiser among them:
+// - They lie only while a raiser stands or a riser lies, never past the bound, and a full wipe is decided as any other,
+//   but one that only risers stood up from is none of its own.
+// - When every bound has passed nobody lies in a live run: all stand, or whoever is dead ran back, or the run is over.
 // - A tick after the owner gave up or the run is over nobody waits for it, and no ghost of the run is on its way or in.
 enum class Pos : uint8_t
 {
@@ -73,6 +78,8 @@ enum class Ev : uint8_t
     GiveUp,
     RiseElsewhere,  // in another copy of the dungeon
     LogOut,         // a ghost on its way: nothing settles its row
+    SelfRise,       // a body with a self-resurrection stands up
+    Raise,          // a living raiser raises the body
     None,
 };
 
@@ -85,6 +92,7 @@ struct Member
     bool held = false;  // a raiser may still come while it lies (the release hold)
     uint32_t diedMs = 0;
     int deaths = 0;
+    bool selfRes = false;   // a body that can raise itself
     uint32_t setOutMs = 0;  // the test's own account: on its way since (0: not away)
     bool gone = false;      // the same: not coming
 
@@ -100,7 +108,9 @@ struct Party
 
     std::array<Member, 5> m;
     std::size_t owner = 0;
-    int without = 0;  // leaves out one of WJ1c's four rules, or of WJ1a's (5, 6), as the wiring was before
+    // Leaves out one of WJ1c's four rules, one of WJ1a's (5, 6), a hold's end with its owner (7) or a riser's own look
+    // (8), as the wiring was before
+    int without = 0;
     uint32_t now = 1000u;
     bool enabled = true;
     DcWipeHold hold;
@@ -128,15 +138,81 @@ struct Party
     int waitsOn = 0;    // waits for an owner that is not coming
     int walksIn = 0;    // a ghost of an ended run on its way, or risen inside
     std::array<int, 3> answers{};
+    bool stood = false;       // the test's own account: more than risers stood in the hold
+    int holds = 0;            // wipes whose bodies lay for a riser
+    int savedInside = 0;      // of them, those nobody ran back from
+    int ranBack = 0;          // of them, those somebody did
+    int unheld = 0;           // a body lies in a hold that nobody can end
+    bool noBound = false;     // leaves out the hold's bound
 
-    int Wrong() const { return decidedWrong + stock + blind + lost + early + stranded + answered + waitsOn + walksIn; }
+    int Wrong() const
+    {
+        return decidedWrong + stock + blind + lost + early + stranded + answered + waitsOn + walksIn + unheld;
+    }
+
+    static bool CanRaise(std::size_t i) { return i == HEALER || i == HEALER + 1; }
+    bool IsRiser(std::size_t i) const { return m[i].pos == Pos::Body && m[i].selfRes && CanRaise(i); }
+    bool Lies(std::size_t i) const { return hold.riser && OwnerHere() && m[i].pos == Pos::Body && !m[i].way.active; }
+
+    // LookAtHold
+    DcWipeRules::RiserFacts LookAtHold(std::size_t without = 5)
+    {
+        DcWipeRules::RiserFacts facts;
+        for (std::size_t i = 0; i < m.size(); ++i)
+            if (m[i].pos == Pos::Alive)
+            {
+                facts.aliveInside = true;
+                facts.raiserAlive = facts.raiserAlive || CanRaise(i);
+                DcWipeRules::NoteStanding(hold, Id(i));
+            }
+            else if (i != without)
+                facts.riserLies = facts.riserLies || IsRiser(i);
+        facts.raised = hold.raised;
+        return facts;
+    }
+
+    DcWipeRules::RiserHold HoldAnswer(std::size_t without = 5)
+    {
+        DcWipeRules::RiserFacts const facts = LookAtHold(without);
+        return DcWipeRules::OnRiserHold(facts, noBound ? now : hold.sinceMs, now);
+    }
+
+    void EndRiserHold()
+    {
+        hold.riser = false;
+        ++ranBack;
+        if (m[owner].pos == Pos::Body && without != 7)
+            for (Member& x : m)
+                if (x.pos == Pos::Alive)
+                    x.away = DcAwayOwner{INSTANCE, hold.sinceMs, false};
+        MarkWays(false, false, hold.sinceMs);
+    }
+
+    void BeginRiserHold()
+    {
+        hold.riser = true;
+        stood = false;
+        ++holds;
+        for (std::size_t i = 0; i < m.size(); ++i)
+        {
+            if (IsRiser(i))
+                hold.risers.push_back(Id(i));
+            if (!m[i].OnMap())
+                continue;
+            m[i].away = DcAwayOwner{};
+            if (m[i].way.active)
+                Settle(i, DcWipeRules::Away::Back);
+            m[i].way = DcWipeRecovery{};
+        }
+    }
 
     static uint32_t Id(std::size_t i) { return static_cast<uint32_t>(i) + 100u; }
     bool OwnerGone() const { return without != 5 && DcWipeRules::OwnerGone(DcWipeRules::Party::Bots, record); }
-    void SetOut(std::size_t i, bool isOwner)
+    void SetOut(std::size_t i, bool isOwner) { SetOut(i, isOwner, now); }
+    void SetOut(std::size_t i, bool isOwner, uint32_t sinceMs)
     {
-        DcWipeRules::SetsOut(record, Id(i), isOwner, now);
-        m[i].setOutMs = now;
+        DcWipeRules::SetsOut(record, Id(i), isOwner, sinceMs);
+        m[i].setOutMs = sinceMs;
         m[i].gone = false;
     }
     void Settle(std::size_t i, DcWipeRules::Away state)
@@ -209,14 +285,15 @@ struct Party
         return way;
     }
 
-    void MarkWays(bool leaveAfter, bool wiped)
+    void MarkWays(bool leaveAfter, bool wiped) { MarkWays(leaveAfter, wiped, now); }
+    void MarkWays(bool leaveAfter, bool wiped, uint32_t sinceMs, std::size_t only = 5)
     {
         for (std::size_t i = 0; i < m.size(); ++i)
-            if (m[i].OnMap())
+            if (m[i].pos == Pos::Body && (only == 5 || only == i))
             {
-                m[i].way = Way(false, leaveAfter, now);
+                m[i].way = Way(false, leaveAfter, sinceMs);
                 m[i].away.wiped = m[i].away.wiped || wiped;
-                SetOut(i, enabled && i == owner);
+                SetOut(i, enabled && i == owner, sinceMs);
             }
     }
 
@@ -259,6 +336,17 @@ struct Party
             (self.way.active && !DcWipeRules::Overdue(self.way.sinceMs, now, DcWipeRules::kRecoveryMs)))
             return;
         bool const ownerHere = OwnerHere();
+        if (Lies(i))
+            switch (HoldAnswer())
+            {
+                case DcWipeRules::RiserHold::Held:
+                    return;
+                case DcWipeRules::RiserHold::RunBack:
+                    EndRiserHold();
+                    return;
+                case DcWipeRules::RiserHold::Wipe:
+                    break;
+            }
         if (self.away.sinceMs && !DcWipeRules::OwnerMayCome(self.away, OwnerGone(), INSTANCE, now))
             if (uint32_t const goesOn = WaitGoesOn(i))
                 self.away.sinceMs = goesOn;
@@ -284,7 +372,16 @@ struct Party
             MarkWays(false, awayLive);
             return;
         }
-        MarkWays(Decide(), false);
+        bool riser = false;
+        for (std::size_t j = 0; j < m.size(); ++j)
+            riser = riser || IsRiser(j);
+        if (riser)
+            ClearAway();
+        bool const end = Decide();
+        if (riser && !end)
+            BeginRiserHold();
+        else
+            MarkWays(end, false);
     }
 
     void WaitForOwner(std::size_t i, DcWipeRecovery const& way)
@@ -309,6 +406,7 @@ struct Party
             return;
         early += AliveInside() != 5 ? 1 : 0;
         retried = true;
+        savedInside += hold.riser ? 1 : 0;
         hold = DcWipeHold{};
     }
 
@@ -369,6 +467,8 @@ struct Party
 
     void HoldStep()
     {
+        if (hold.riser)
+            LookAtHold();
         bool const allBack = AliveInside() == 5;
         if (!allBack)
             hold.allBackSinceMs = 0;
@@ -458,6 +558,18 @@ struct Party
             {
                 if (self.pos != Pos::Body)
                     return;
+                if (Lies(i))
+                {
+                    // Only one that gives up its self-resurrection releases out of the hold (RiserReleases)
+                    if (!self.selfRes)
+                        return;
+                    if ((i == owner && without != 7) || HoldAnswer(i) != DcWipeRules::RiserHold::Held)
+                        EndRiserHold();
+                    else
+                        MarkWays(false, false, hold.sinceMs, i);
+                    self.pos = Pos::Ghost;
+                    return;
+                }
                 bool const ranOut =
                     self.away.sinceMs && !DcWipeRules::AwayOwnerLive(self.away, INSTANCE, now) && !AnyoneKnows();
                 NoteBody(i, false);  // the release hold is over
@@ -481,6 +593,20 @@ struct Party
                     // Its way out takes the owner from its run, and the run ends
                     enabled = ev == Ev::Rise;
                 }
+                return;
+            case Ev::SelfRise:
+            case Ev::Raise:
+                if (self.pos != Pos::Body)
+                    return;
+                // It notes the party's death before it stands: no other body may have ticked since
+                if (ev == Ev::SelfRise)
+                {
+                    expected += !AliveInside() && OwnerHere() && !hold.riser ? 1 : 0;
+                    if (without != 8)
+                        NoteBody(i, true);
+                }
+                self.pos = Pos::Alive;
+                self.selfRes = false;
                 return;
             case Ev::GiveUp:
                 if (self.pos == Pos::Ghost)
@@ -529,14 +655,18 @@ struct Party
         for (std::size_t i = 0; i < m.size(); ++i)
             if (m[i].pos == Pos::Body && now - m[i].diedMs >= RELEASE_MS)
                 Apply(i, Ev::Release);
+        for (std::size_t i = 0; i < m.size(); ++i)
+            stood = stood || Stands(i);
         int const before = AliveInside();
         for (auto const& [i, ev] : events)
             Apply(i, ev);
+        for (std::size_t i = 0; i < m.size(); ++i)
+            stood = stood || Stands(i);
         if (before && !AliveInside())
         {
             diedAll = true;
             if (OwnerHere())
-                ++expected;
+                expected += !hold.riser || stood ? 1 : 0;
             else if (enabled && m[owner].way.alone)
                 owes = true;
         }
@@ -545,8 +675,23 @@ struct Party
         Look();
     }
 
+    // Alive in the hold and none of its risers
+    bool Stands(std::size_t i) const
+    {
+        return hold.riser && m[i].pos == Pos::Alive &&
+               std::find(hold.risers.begin(), hold.risers.end(), Id(i)) == hold.risers.end();
+    }
+
     void Look()
     {
+        bool lies = false;
+        bool helps = false;
+        for (std::size_t i = 0; i < m.size(); ++i)
+        {
+            lies = lies || Lies(i);
+            helps = helps || (CanRaise(i) && m[i].pos == Pos::Alive) || IsRiser(i);
+        }
+        unheld += lies && (!helps || now - hold.sinceMs >= DcWipeRules::kBodyHoldMs) ? 1 : 0;
         decidedWrong += counted && wipes != expected ? 1 : 0;
         for (std::size_t i = 0; i < m.size(); ++i)
         {
@@ -594,7 +739,10 @@ struct Party
     void CountLeft()
     {
         for (Member const& x : m)
+        {
             stranded += !enabled && x.pos == Pos::Alive && !x.exit ? 1 : 0;
+            unheld += enabled && x.pos == Pos::Body ? 1 : 0;
+        }
     }
 };
 
@@ -641,11 +789,16 @@ struct Sweep
     int answered = 0;
     int waitsOn = 0;
     int walksIn = 0;
+    int holds = 0;
+    int savedInside = 0;
+    int ranBack = 0;
+    int unheld = 0;
     std::array<int, 3> answers{};
     std::string firstWrong;
 };
 
-Sweep Generated(int count, int without = 0)
+// risers: the raisers die with a self-resurrection in most deaths; noBound: without the hold's bound.
+Sweep Generated(int count, int without = 0, bool risers = false, bool noBound = false)
 {
     Sweep sweep;
     std::mt19937 rng(20261216u);
@@ -655,6 +808,7 @@ Sweep Generated(int count, int without = 0)
         Party party;
         party.owner = static_cast<std::size_t>(n) % 5u;
         party.without = without;
+        party.noBound = noBound;
         std::string trace = "owner " + std::to_string(party.owner) + ":";
         bool wrong = false;
         bool elsewhere = false;
@@ -668,7 +822,7 @@ Sweep Generated(int count, int without = 0)
                 return;
             trace += " +" + std::to_string(passMs / 1000u);
             for (auto const& [i, ev] : events)
-                trace += std::string(1, "drugxo-"[static_cast<std::size_t>(ev)]) + std::to_string(i);
+                trace += std::string(1, "drugxosa-"[static_cast<std::size_t>(ev)]) + std::to_string(i);
             wrong = party.Wrong() != 0;
         };
         int const steps = 10 + static_cast<int>(rng() % 30u);
@@ -678,10 +832,19 @@ Sweep Generated(int count, int without = 0)
             std::vector<std::pair<std::size_t, Ev>> events;
             std::size_t const i = rng() % 5u;
             Member& self = party.m[i];
-            if (self.pos == Pos::Alive && self.deaths < 4 && chance(dies))
+            if (self.pos == Pos::Alive && self.deaths < 4 && chance(risers && party.hold.riser ? 2u : dies))
             {
                 self.held = chance(30u);
+                self.selfRes = risers && Party::CanRaise(i) && chance(70u);
                 events.emplace_back(i, Ev::Die);
+            }
+            else if (risers && party.Lies(i) && chance(90u))
+            {
+                bool raiser = false;
+                for (std::size_t j = 0; j < party.m.size(); ++j)
+                    raiser = raiser || (Party::CanRaise(j) && party.m[j].pos == Pos::Alive);
+                if (self.selfRes || raiser)
+                    events.emplace_back(i, raiser ? Ev::Raise : Ev::SelfRise);
             }
             else if (self.pos == Pos::Body)
                 events.emplace_back(i, Ev::Release);
@@ -715,6 +878,10 @@ Sweep Generated(int count, int without = 0)
         sweep.answered += party.answered ? 1 : 0;
         sweep.waitsOn += party.waitsOn ? 1 : 0;
         sweep.walksIn += party.walksIn ? 1 : 0;
+        sweep.holds += party.holds;
+        sweep.savedInside += party.savedInside;
+        sweep.ranBack += party.ranBack;
+        sweep.unheld += party.unheld ? 1 : 0;
         for (std::size_t a = 0; a < sweep.answers.size(); ++a)
             sweep.answers[a] += party.answers[a];
         sweep.diedAll += party.diedAll ? 1 : 0;
@@ -1178,6 +1345,112 @@ void PersonRaise()
 }
 }  // namespace
 
+// The bodies that lie for one that raises itself (dungeons-4 WJ20b)
+void RiserRules()
+{
+    using DcWipeRules::OnRiserHold;
+    using DcWipeRules::RiserHold;
+    uint32_t const wipe = 5000u;
+    uint32_t const late = wipe + DcWipeRules::kBodyHoldMs;
+    Check(OnRiserHold({false, false, true, false}, wipe, wipe) == RiserHold::Held, "riser: the bodies lie for it");
+    Check(OnRiserHold({true, true, false, false}, wipe, wipe + 60000u) == RiserHold::Held, "riser: it raises them");
+    Check(OnRiserHold({true, true, false, true}, wipe, wipe + 60000u) == RiserHold::Held, "riser: one stands already");
+    Check(OnRiserHold({false, false, false, false}, wipe, wipe + 60000u) == RiserHold::RunBack,
+          "riser: it released, or died before it raised anybody");
+    Check(OnRiserHold({true, false, false, true}, wipe, wipe + 60000u) == RiserHold::RunBack,
+          "riser: dead again beside one that cannot raise");
+    Check(OnRiserHold({false, false, false, true}, wipe, wipe + 60000u) == RiserHold::Wipe &&
+              OnRiserHold({false, false, true, true}, late, late) == RiserHold::Wipe,
+          "riser: they stood and died again, a wipe of its own");
+    Check(OnRiserHold({true, true, true, true}, wipe, late) == RiserHold::RunBack &&
+              OnRiserHold({true, true, true, true}, wipe, late - 1u) == RiserHold::Held,
+          "riser: the bound ends the hold");
+    DcWipeHold hold;
+    hold.risers = {7u, 9u};
+    DcWipeRules::NoteStanding(hold, 9u);
+    Check(!hold.raised, "riser: the riser itself stands, nobody is raised");
+    DcWipeRules::NoteStanding(hold, 8u);
+    Check(hold.raised, "riser: another stands");
+
+    // Whom the risen one raises, and who helps: raisers first, then as ever
+    std::vector<DcRezDecision::Member> members(5);
+    for (DcRezDecision::Member& member : members)
+        member.isBot = member.isDead = true;
+    members[1].isTankRole = members[2].isHealerRole = members[2].canRezClass = members[4].canRezClass = true;
+    Check(DcRezDecision::PickTarget(members) == 2 && DcRezDecision::PickTarget(members, true) == 2,
+          "raise: the healer first either way");
+    members[2].isDead = false;
+    Check(DcRezDecision::PickTarget(members) == 1, "raise: then the tank");
+    Check(DcRezDecision::PickTarget(members, true) == 4, "raise after a wipe: then the other raiser");
+    DcRezDecision::Inputs in;
+    in.raisersFirst = true;
+    DcRezDecision::Result const first = DcRezDecision::Decide(in, members);
+    Check(first.targetIdx == 4 && first.pairs == std::vector<std::pair<int, int>>{{2, 4}}, "raise after a wipe: pair");
+    members[4].isDead = false;
+    DcRezDecision::Result const both = DcRezDecision::Decide(in, members);
+    Check(both.pairs == std::vector<std::pair<int, int>>{{2, 1}, {4, 0}}, "raise after a wipe: both raise");
+
+    // Four orders, the owner (1) the tank, the healer (3) with a self-resurrection
+    std::vector<Move> const wiped = {{0, Ev::Die}, {1, Ev::Die}, {2, Ev::Die}, {4, Ev::Die}, {3, Ev::Die}};
+    auto const play = [&wiped](std::vector<Move> const& then)
+    {
+        Party party;
+        party.owner = 1;
+        for (Member& x : party.m)
+            x.held = true;
+        party.m[3].selfRes = true;
+        std::vector<Move> moves = wiped;
+        moves.insert(moves.end(), then.begin(), then.end());
+        for (Move const& move : moves)
+            party.Step(move.passMs, {{move.who, move.ev}}, {0, 1, 2, 3, 4});
+        return party;
+    };
+    auto const running = [](Party const& party)
+    {
+        int ways = 0;
+        for (Member const& x : party.m)
+            ways += x.way.active ? 1 : 0;
+        return ways;
+    };
+    Party const saved = play({{3, Ev::SelfRise, 60000u},
+                              {4, Ev::Raise, 15000u},
+                              {1, Ev::Raise, 15000u},
+                              {0, Ev::Raise, 15000u},
+                              {2, Ev::Raise, 15000u},
+                              {0, Ev::None, 31000u}});
+    Check(!saved.Wrong() && saved.retried && saved.wipes == 1 && saved.savedInside == 1 && !saved.ranBack,
+          "riser: all back without a way back, the run goes on");
+    auto const atOnce = [&wiped](int without)
+    {
+        Party party;
+        party.owner = 1;
+        party.without = without;
+        party.m[3].selfRes = true;
+        for (Member& x : party.m)
+            x.held = true;
+        for (Move const& move : wiped)
+            if (move.who != 3)
+                party.Step(1000u, {{move.who, Ev::Die}}, {0, 1, 2, 3, 4});
+        party.Step(1000u, {{3, Ev::Die}, {3, Ev::SelfRise}}, {0, 1, 2, 3, 4});
+        return party;
+    };
+    Party const quick = atOnce(0);
+    Check(!quick.Wrong() && quick.wipes == 1 && quick.hold.riser && !running(quick),
+          "riser: it stands before another body has seen the wipe, which counts all the same");
+    Check(atOnce(8).decidedWrong > 0, "riser: without its own look that wipe is lost");
+    Party const never = play({{0, Ev::None, 299000u}, {0, Ev::None, 2000u}});
+    Check(!never.Wrong() && running(never) == 5 && never.wipes == 1, "riser: it never rises, all run back");
+    Party const released = play({{3, Ev::Release, 60000u}});
+    Check(!released.Wrong() && running(released) == 5 && released.m[3].pos == Pos::Ghost,
+          "riser: it releases, all run back");
+    Party const again = play({{3, Ev::SelfRise, 60000u}, {3, Ev::Die}});
+    Check(!again.Wrong() && running(again) == 5 && again.wipes == 1,
+          "riser: dead again before it raised anybody, all run back from the same wipe");
+    Party const second = play({{3, Ev::SelfRise, 60000u}, {1, Ev::Raise, 15000u}, {1, Ev::Die}, {3, Ev::Die}});
+    Check(!second.Wrong() && running(second) == 5 && second.wipes == 2 && second.hold.endsRun,
+          "riser: the party dies during the raise, a second wipe at the place");
+}
+
 // The record of the members away and the party's answer (dungeons-4 WJ1a), case by case
 void AwayRules()
 {
@@ -1269,6 +1542,7 @@ int main()
     PersonRules();
     PersonRaise();
     AwayRules();
+    RiserRules();
     using DcWipeRules::Hold;
     using DcWipeRules::Next;
 
@@ -1554,6 +1828,23 @@ int main()
               "generated: no ghost walks into an ended run: " + std::to_string(sweep.walksIn) + first);
         Check(Generated(5000, 5).waitsOn && Generated(5000, 6).walksIn,
               "the generator reaches a wait and a walk in without WJ1a's rules");
+        // Without a riser nothing differs: no hold, and the same orders as before it was there
+        Check(!sweep.holds && !sweep.unheld, "generated: no riser, no hold");
+        Sweep const risers = Generated(30000, 0, true);
+        std::cout << "risers: " << risers.holds << " holds, " << risers.savedInside << " saved inside, "
+                  << risers.ranBack << " ran back, " << risers.untold << " untold\n";
+        Check(risers.holds > 3000 && risers.savedInside > 200 && risers.ranBack > 2000,
+              "the generator covers holds that end either way");
+        Check(!risers.decidedWrong && !risers.stock && !risers.blind && !risers.lost && !risers.early &&
+                  !risers.stranded && !risers.answered && !risers.waitsOn && !risers.walksIn && !risers.unheld,
+              "generated risers: every order is right, wrong " + std::to_string(risers.decidedWrong) + "/" +
+                  std::to_string(risers.stock) + "/" + std::to_string(risers.blind) + "/" +
+                  std::to_string(risers.lost) + "/" + std::to_string(risers.early) + "/" +
+                  std::to_string(risers.stranded) + "/" + std::to_string(risers.answered) + "/" +
+                  std::to_string(risers.waitsOn) + "/" + std::to_string(risers.walksIn) + "/" +
+                  std::to_string(risers.unheld) + " (first: " + risers.firstWrong + ")");
+        Check(Generated(5000, 0, true, true).unheld > 0, "the generator reaches a hold without its bound");
+        Check(Generated(5000, 7, true).blind > 0, "the generator reaches an owner that leaves the others in its hold");
         // The generator finds each of the four without its rule
         Sweep const one = Generated(5000, 1);
         Sweep const two = Generated(5000, 2);

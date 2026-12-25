@@ -134,6 +134,9 @@ namespace DcRezDecision
         bool          rezBlocked = false;
         std::uint32_t blockedSinceMs = 0;    // getMSTime() the block was first seen
         std::uint32_t blockedHoldMaxMs = 0;  // hold this long for it to lift; 0 = don't
+        // The bodies of a wiped party lie for one that raised itself (dungeons-4 WJ20b): the bodies that can raise
+        // come first, since each of them helps with the rest
+        bool raisersFirst = false;
     };
 
     enum class Outcome
@@ -184,53 +187,45 @@ namespace DcRezDecision
     // Safe corpses (see Member::corpseUnsafe) first; when every corpse is unsafe
     // the same priority over all of them, so a branch that only NAMES a corpse
     // still has one to name.
-    inline int PickTarget(std::vector<Member> const& members)
+    // The order of the dead, the lowest first; raisersFirst: see Inputs
+    inline constexpr int kLastRaiseRank = 4;
+    inline int RaiseRank(Member const& m, bool raisersFirst)
+    {
+        if (raisersFirst && m.canRezClass)
+            return m.isHealerRole ? 0 : 1;
+        return m.isHealerRole ? 2 : m.isTankRole ? 3 : kLastRaiseRank;
+    }
+
+    inline int PickTarget(std::vector<Member> const& members, bool raisersFirst = false)
     {
         for (bool const skipUnsafe : { true, false })
         {
-            int firstDead = -1, deadTank = -1;
+            int best = -1;
             for (std::size_t i = 0; i < members.size(); ++i)
             {
                 if (!members[i].isDead || (skipUnsafe && (!Raisable(members[i]) || SkipAsUnsafe(members[i]))))
                     continue;
-                if (members[i].isHealerRole)
-                    return static_cast<int>(i);
-                if (deadTank < 0 && members[i].isTankRole)
-                    deadTank = static_cast<int>(i);
-                if (firstDead < 0)
-                    firstDead = static_cast<int>(i);
+                if (best < 0 || RaiseRank(members[i], raisersFirst) < RaiseRank(members[best], raisersFirst))
+                    best = static_cast<int>(i);
             }
-            if (firstDead >= 0)
-                return deadTank >= 0 ? deadTank : firstDead;
+            if (best >= 0)
+                return best;
         }
         return -1;
     }
 
     // Deterministic parallel pairing (see Result::pairs). Target order is the
-    // same priority PickTarget uses, extended to a full ordering: dead healers
-    // (group order), then dead tanks, then the remaining dead. Rezzer order:
+    // same priority PickTarget uses, extended to a full ordering (RaiseRank, then
+    // group order). Rezzer order:
     // living rez-class bots, healers first, then group order — so pairs[0]
     // reproduces the single election exactly.
-    inline std::vector<std::pair<int, int>> PickPairs(std::vector<Member> const& members)
+    inline std::vector<std::pair<int, int>> PickPairs(std::vector<Member> const& members, bool raisersFirst = false)
     {
         std::vector<int> targets;
-        auto const pushDead = [&](bool healerPass, bool tankPass)
-        {
+        for (int rank = 0; rank <= kLastRaiseRank; ++rank)
             for (std::size_t i = 0; i < members.size(); ++i)
-            {
-                Member const& m = members[i];
-                if (!Raisable(m) || SkipAsUnsafe(m))
-                    continue;
-                if (healerPass != m.isHealerRole)
-                    continue;
-                if (!healerPass && tankPass != m.isTankRole)
-                    continue;
-                targets.push_back(static_cast<int>(i));
-            }
-        };
-        pushDead(/*healers*/ true, false);
-        pushDead(false, /*tanks*/ true);
-        pushDead(false, /*rest*/ false);
+                if (Raisable(members[i]) && !SkipAsUnsafe(members[i]) && RaiseRank(members[i], raisersFirst) == rank)
+                    targets.push_back(static_cast<int>(i));
 
         std::vector<int> rezzers;
         for (int healerPass = 1; healerPass >= 0; --healerPass)
@@ -472,7 +467,7 @@ namespace DcRezDecision
             }
         }
 
-        r.targetIdx = PickTarget(members);
+        r.targetIdx = PickTarget(members, in.raisersFirst);
         r.rezzerIdx = botRezzer >= 0 ? botRezzer : humanAny;
 
         // Timeout: only while the glue's no-fight clock is running. A fight
@@ -489,7 +484,7 @@ namespace DcRezDecision
         r.outcome = Outcome::Hold;
         r.reason = botRezzer >= 0 ? Reason::Recovering : Reason::WaitingOnHuman;
         if (botRezzer >= 0)
-            r.pairs = PickPairs(members);
+            r.pairs = PickPairs(members, in.raisersFirst);
         return r;
     }
 

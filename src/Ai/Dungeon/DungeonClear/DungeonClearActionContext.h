@@ -100,6 +100,11 @@ public:
         // inside instead of taking the spirit healer (DcWipeActions.h). Inert
         // (defers to stock) for every ghost not in a wipe's recovery.
         creators["find corpse"] = &DungeonClearActionContext::find_corpse;
+
+        // Override mod-playerbots' "self resurrect": a body that rises before
+        // any other has seen the party's wipe notes it first
+        // (Action/DcWipeActions.h, dungeons-4 WJ20b). The same seam.
+        creators["self resurrect"] = &DungeonClearActionContext::self_resurrect;
     }
 
 private:
@@ -163,6 +168,7 @@ private:
 
     static Action* better_loot_roll(PlayerbotAI* ai) { return new DungeonClearBetterLootRollAction(ai); }
     static Action* auto_release(PlayerbotAI* ai) { return new DungeonClearStayDeadAction(ai); }
+    static Action* self_resurrect(PlayerbotAI* ai) { return new DungeonClearSelfResurrectAction(ai); }
     static Action* find_corpse(PlayerbotAI* ai) { return new DungeonClearFindCorpseAction(ai); }
 };
 
