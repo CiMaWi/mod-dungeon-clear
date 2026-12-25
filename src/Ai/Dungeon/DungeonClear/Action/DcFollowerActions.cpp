@@ -2407,10 +2407,22 @@ bool DungeonClearRezPartyAction::Execute(Event /*event*/)
         if (!bot->isMoving())
             DcMovement::ClearMovementWait(bot);
 
-        DcMoveTo(target->GetMapId(), target->GetPositionX(), target->GetPositionY(),
-                 target->GetPositionZ(), /*idle*/ false, /*react*/ false,
-                 /*normal_only*/ false, /*exact_waypoint*/ false,
-                 MovementPriority::MOVEMENT_COMBAT);
+        // The run's owner rests its own run during a riser's hold, and DcMoveTo refuses every move of a paused run:
+        // the raise is the one walk that goes on through this pause. The class's own raise walks only to a body in
+        // sight within twice the spell distance (dungeons-4 WJ20b).
+        if (plan.riserHold && !DcMovement::DcMovementAllowed(botAI))
+        {
+            DcMovement::ResolveEscortConflict(bot);
+            DcRawMoveTo(target->GetMapId(), target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(),
+                        /*idle*/ false, /*react*/ false, /*normal_only*/ false, /*exact_waypoint*/ false,
+                        MovementPriority::MOVEMENT_COMBAT, /*lessDelay*/ false, /*backwards*/ false,
+                        /*ignoreEnemyTargets*/ true);
+        }
+        else
+            DcMoveTo(target->GetMapId(), target->GetPositionX(), target->GetPositionY(),
+                     target->GetPositionZ(), /*idle*/ false, /*react*/ false,
+                     /*normal_only*/ false, /*exact_waypoint*/ false,
+                     MovementPriority::MOVEMENT_COMBAT);
 
         // OWN THE TICK whatever MoveTo returned — a duplicate-destination refusal
         // means the glide we want is already running, not that we have nothing to
