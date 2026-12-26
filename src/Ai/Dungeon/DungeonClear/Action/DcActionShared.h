@@ -20,6 +20,7 @@
 #include <unordered_set>
 
 #include "Define.h"
+#include "GroupPurposeRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWalkOutRules.h"
 
@@ -165,11 +166,12 @@ namespace DcActionShared
 
     // What StartPartyRun did: `started` when the run goes (started now or already running); `text` the console's
     // reply after the bot's name: `ok, leader=X map=M instance=I together=N/M`, `ok, already running, ...` or
-    // `refused: <why>`.
+    // `refused: <why>`, then with its word (dungeons-4 WJ23b).
     struct PartyStart
     {
         bool started = false;
         std::string text;
+        GroupPurposeRules::StartWord word = GroupPurposeRules::StartWord::None;
     };
 
     // World thread: starts the run of `bot`'s party (AcceptsParty) as a member's `dc on` would, from outside the

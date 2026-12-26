@@ -304,18 +304,61 @@ namespace DcActionShared
         return DcPartyRunRules::Accepts(byPurpose, IsAllBotParty(bot), byPurpose && IsPersonsDungeon(bot));
     }
 
+    namespace
+    {
+        using GroupPurposeRules::StartWord;
+
+        // Why AcceptsParty took no party: a member that is offline, else a person
+        StartWord NotAcceptedWord(Group* group)
+        {
+            for (Group::MemberSlot const& slot : group->GetMemberSlots())
+                if (!ObjectAccessor::FindConnectedPlayer(slot.guid))
+                    return StartWord::MemberOffline;
+            return StartWord::Player;
+        }
+
+        StartWord NoLeaderWord(Player* reference)
+        {
+            bool anyTank = false;
+            bool tankHere = false;
+            bool tankElsewhere = false;
+            bool unread = false;
+            for (Group::MemberSlot const& slot : reference->GetGroup()->GetMemberSlots())
+            {
+                Player* const member = ObjectAccessor::FindConnectedPlayer(slot.guid);
+                if (!member)
+                {
+                    unread = true;
+                    continue;
+                }
+                if (!PlayerbotAI::IsTank(member))
+                    continue;
+                anyTank = true;
+                if (!member->IsAlive())
+                    continue;
+                if (member->GetMap() == reference->GetMap())
+                    tankHere = true;
+                else
+                    tankElsewhere = true;
+            }
+            return GroupPurposeRules::NoLeaderWord(anyTank, tankHere, tankElsewhere, unread);
+        }
+    }
+
     PartyStart StartPartyRun(Player* bot, std::string const& wing, char const* source)
     {
         if (!bot || !bot->GetGroup())
-            return {false, "refused: not in a party"};
+            return {false, "refused: not in a party", StartWord::Other};
         if (!AcceptsParty(bot, source))
-            return {false, "refused: the party holds a player or an offline member"};
+            return {false, "refused: the party holds a player or an offline member",
+                    NotAcceptedWord(bot->GetGroup())};
         Player* const leader = DcLeaderSignal::FindLeaderTank(bot);
         PlayerbotAI* const leaderAI = leader ? GET_PLAYERBOT_AI(leader) : nullptr;
         if (!leaderAI)
-            return {false, "refused: no living tank bot of the party on its map"};
+            return {false, "refused: no living tank bot of the party on its map", NoLeaderWord(bot)};
         if (!leader->GetMap() || !leader->GetMap()->IsDungeon())
-            return {false, "refused: the leader " + leader->GetName() + " is not in a dungeon"};
+            return {false, "refused: the leader " + leader->GetName() + " is not in a dungeon",
+                    StartWord::LeaderOutside};
 
         // Members in the leader's instance: a member that entered on its own
         // gets an instance copy of its own and never joins the run.
@@ -338,7 +381,8 @@ namespace DcActionShared
         DcStrategyGate::Reconcile(leader);
         leaderAI->DoSpecificAction("dc on", Event(source, wing, nullptr), true);
         if (!DcRun::Of(leaderAI).enabled)
-            return {false, "refused: dc on did not start the run (" + DcRun::Of(leaderAI).refusal + ")," + where};
+            return {false, "refused: dc on did not start the run (" + DcRun::Of(leaderAI).refusal + ")," + where,
+                    StartWord::Other};
         return {true, "ok," + where};
     }
 

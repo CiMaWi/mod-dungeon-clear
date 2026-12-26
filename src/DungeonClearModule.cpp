@@ -603,7 +603,8 @@ namespace
     // purpose's catalogue target. The purpose's step is the cue and the latch: the playerbots pass sets ALL_IN_STEP,
     // a start (or a run already going) moves it to RUN_STEP, so a run is started at most once per purpose, also while
     // the members are still inside after its end. A refusal (no living tank, a member left) is tried again at the next
-    // pass and logged once per asker. A party with a person (groups-3 GC14) starts at that person's word or own step
+    // pass, logged whenever its word changes, and told to the purposes (dungeons-4 WJ23b), which end a party whose
+    // refusal lasts. A party with a person (groups-3 GC14) starts at that person's word or own step
     // (DungeonCompanyRules::MayStart), hears of a refusal once, and its running run rests while the person holds it or
     // goes first (GC15). Once the run is done or given up the pass ends what is left of it, and when the party leaves
     // it hands the bots inside their way out (GC18; DungeonCompanyRules::AtEnd says when).
@@ -690,7 +691,7 @@ namespace
             if (party.started && DcRunStop::SetHeld(purpose.asker, step == DcPartyRunRules::Step::Hold,
                                                     purpose.withPerson && !party.personFirst))
                 GroupPurposeMgr::Instance().SayNeedsYou(groupId);
-            if (step != DcPartyRunRules::Step::Start)
+            if (step != DcPartyRunRules::Step::Start || GroupPurposeMgr::Instance().EndHeld(purpose.asker))
                 continue;
 
             Player* member = nullptr;
@@ -703,7 +704,8 @@ namespace
             std::string const wing = entry ? entry->row.wing : std::string();
             DcActionShared::PartyStart const result =
                 member ? DcActionShared::StartPartyRun(member, wing, DcActionShared::kPurposeStartSource)
-                       : DcActionShared::PartyStart{false, "refused: no member in world"};
+                       : DcActionShared::PartyStart{false, "refused: no member in world",
+                                                    GroupPurposeRules::StartWord::NotInWorld};
             if (result.started)
             {
                 started.push_back(purpose.asker);
@@ -712,15 +714,13 @@ namespace
                 continue;
             }
             waiting.insert(purpose.asker);
-            if (refused.insert(purpose.asker).second)
-            {
+            if (GroupPurposeMgr::Instance().NoteStartRefused(purpose.asker, result.word))
                 LOG_WARN("playerbots.dungeonclear",
                          "Dungeon purpose of asker {} (group {}): the party is all in, the start {} (tried again "
                          "every second)",
                          purpose.asker, groupId, result.text);
-                if (purpose.withPerson)
-                    GroupPurposeMgr::Instance().SayNeedsYou(groupId);
-            }
+            if (refused.insert(purpose.asker).second && purpose.withPerson)
+                GroupPurposeMgr::Instance().SayNeedsYou(groupId);
         }
 
         for (auto it = refused.begin(); it != refused.end();)
@@ -843,7 +843,7 @@ public:
 private:
     uint32 _gateSweepAccumMs = 0;
     uint32 _autoStartAccumMs = 0;
-    std::unordered_set<uint32> _autoStartRefused;  // askers whose refused start was logged
+    std::unordered_set<uint32> _autoStartRefused;  // askers whose refused start was told to their person
     std::unordered_set<uint32> _autoStartHolds;    // askers whose run this pass holds
     std::unordered_map<uint32, std::unordered_set<uint32>> _leaving;  // by asker: the members with a way out
 };
