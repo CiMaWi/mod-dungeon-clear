@@ -215,8 +215,7 @@ TEST(KarazhanRouteProbe, PrintsTheMoroesCorridors)
     print("entrance -> Moroes", ENTRANCE, moroes);
 }
 
-// Disabled: red on this PC's data, WJ15 (plan dungeons-4) repairs it.
-TEST(KarazhanRouteProbe, DISABLED_MoroesRowSnapsRoutesStraightAndStaysOnTheStairs)
+TEST(KarazhanRouteProbe, MoroesRowSnapsRoutesStraightAndStaysOnTheStairs)
 {
     std::shared_ptr<dtNavMesh> mesh = LoadOrSkip();
     if (!mesh)
