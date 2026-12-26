@@ -11,6 +11,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "DcClock.h"
+
 // The game-free rules of a room-aggro boss's room pre-clear (dungeons WDL3): the leader clears the room pack by pack
 // and gives up after DungeonClear.RoomClearTimeout seconds of ready time without progress, pulling the boss with what
 // is left (DungeonClearRoomTrashValue); its lane refusals are measured again after a kill (DcTargeting).
@@ -112,8 +114,8 @@ inline bool RoomClearGiveUpDue(RoomClearClock& c, uint32_t remaining, bool inRoo
     if (!inRoom)
         return false;
 
-    // `now >= prevTick` guards the unsigned subtraction against a clock wrap.
-    uint32_t const elapsed = (prevTick && now >= prevTick) ? now - prevTick : 0;
+    // Guards the unsigned subtraction against a tick stamped ahead of `now`; holds across the clock's wrap.
+    uint32_t const elapsed = (prevTick && DcStampReached(prevTick, now)) ? now - prevTick : 0;
     if (!busy && elapsed <= DC_ROOM_CLEAR_MAX_OBSERVED_GAP_MS)
         c.idleMs += elapsed;
 
