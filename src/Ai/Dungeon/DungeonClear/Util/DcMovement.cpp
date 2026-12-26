@@ -14,6 +14,7 @@
 #include "MoveSpline.h"
 #include "Player.h"
 #include "PlayerbotAIConfig.h"
+#include "Steering.h"
 #include "Playerbots.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Util/DcPlayerbotsConfig.h"
@@ -115,7 +116,9 @@ namespace DcMovement
 
     void StopBot(Player* bot, Stop strength)
     {
-        if (!bot)
+        // No strength stops a bot that a spell's movement carries (the movement layer's rule, AT.8): a knockback cut
+        // in the air leaves the bot standing there. The first tick after it has landed stops it
+        if (!bot || Steering::Carried(bot))
             return;
         MotionMaster* mm = bot->GetMotionMaster();
 
