@@ -329,7 +329,8 @@ namespace DcCombatFlag
     {
         if (!bot || !context)
             return false;
-        DcApproachState& appr = context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get();
+        // By handle: only a bot's own triggers ask this and MayDriveEvent, on their own context
+        DcApproachState& appr = AI_VALUE(DcApproachState&, DcKey::ApproachState);
         // Under the flag of a creature nobody can reach no grace runs: it is no fight (dungeons WF1b).
         return DungeonClearMath::MayDriveWhileFlagged(
             bot->IsInCombat() && !DcNoFight::HeldOnly(bot), AnyPartyEngagement(bot), getMSTime(),
@@ -340,7 +341,7 @@ namespace DcCombatFlag
     {
         if (!bot || !context)
             return false;
-        DcApproachState& appr = context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get();
+        DcApproachState& appr = AI_VALUE(DcApproachState&, DcKey::ApproachState);
         return DungeonClearMath::EventDueGateOpen(
             drivesInCombat, bot->IsInCombat(), AnyPartyEngagement(bot), getMSTime(),
             DC_FLAGGED_NO_ENGAGE_GRACE_MS, appr.flaggedNoEngageSinceMs);

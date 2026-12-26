@@ -96,7 +96,8 @@ std::optional<DungeonBossInfo> NextDungeonBossValue::Calculate()
     if (DcWalkOutRules::Leg& leg = DcRun::Of(context).wayOut; leg.stage == DcWalkOutRules::Stage::Walking)
     {
         bool const latched =
-            AI_VALUE(std::unordered_set<uint32>&, DcKey::ClearedAnchors).count(DcWalkOutRules::kAnchorEntry) > 0;
+            context->GetValue<std::unordered_set<uint32>&>(DcKey::ClearedAnchors)
+                ->Get().count(DcWalkOutRules::kAnchorEntry) > 0;
         uint32 const elapsedMs = getMSTimeDiff(leg.sinceMs, getMSTime());
         switch (DcWalkOutRules::OnNextTarget(leg.stage, latched, elapsedMs, leg.budgetMs))
         {
@@ -134,16 +135,16 @@ std::optional<DungeonBossInfo> NextDungeonBossValue::Calculate()
         return std::nullopt;
 
     std::vector<DungeonBossInfo> const& bosses =
-        AI_VALUE(std::vector<DungeonBossInfo>, DcKey::DungeonBosses);
+        context->GetValue<std::vector<DungeonBossInfo>>(DcKey::DungeonBosses)->Get();
 
     std::unordered_set<uint32> const& skipped =
-        AI_VALUE(std::unordered_set<uint32>&, DcKey::Skipped);
+        context->GetValue<std::unordered_set<uint32>&>(DcKey::Skipped)->Get();
 
     // Travel objectives (BossRosterRegistry) have no kill-bit; once reached they
     // are latched here by DcObjectiveArriveAction so they drop out of the
     // candidate list exactly like a killed boss.
     std::unordered_set<uint32> const& cleared =
-        AI_VALUE(std::unordered_set<uint32>&, DcKey::ClearedAnchors);
+        context->GetValue<std::unordered_set<uint32>&>(DcKey::ClearedAnchors)->Get();
 
     // The completed-encounter mask is the authoritative kill signal. It is
     // set by Map::UpdateEncounterState from the same KillRewarder path that
@@ -295,7 +296,7 @@ std::optional<DungeonBossInfo> NextDungeonBossValue::Calculate()
         cands.push_back(info);
     }
 
-    uint32 const stickyEntry = AI_VALUE(uint32, DcKey::StickyBoss);
+    uint32 const stickyEntry = context->GetValue<uint32>(DcKey::StickyBoss)->Get();
 
     // Resolve the committed boss's ORDER KEY from the full boss list (it stays
     // here even after the boss dies and drops out of the candidate list), so
