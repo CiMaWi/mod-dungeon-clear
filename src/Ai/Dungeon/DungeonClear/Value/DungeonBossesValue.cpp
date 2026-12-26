@@ -23,7 +23,6 @@
 #include "Ai/Dungeon/DungeonClear/Data/DcFactionObjectiveRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonWingRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Overrides/BossRosterRegistry.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcFloorPlace.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
 #include "Ai/Dungeon/DungeonClear/Util/NavmeshSnap.h"
@@ -60,20 +59,13 @@ namespace
     }
 
     // Whether a snap on this map depends on the mesh and the point alone, so that its answer may be kept and a kept
-    // one used. Three things must hold:
-    // - the map has a mesh;
-    // - the mesh is whole: it has its tables, is shared by the map's instances and never changes again
-    //   (MapCollisionData);
-    // - no running game event closes floor of it, for NavmeshSnap::Snap searches the floor that is open now.
+    // one used: the map has a mesh, and the mesh is whole (it has its tables, is shared by the map's instances and never
+    // changes again: MapCollisionData). What a running game event sets up is in the mesh from the server's start.
     bool SnapsAreFixed(Map const* map)
     {
         // const_cast as in NavmeshSnap::Snap: the query is made at its first use.
         MMapData& mmap = const_cast<Map*>(map)->GetMapCollisionData().GetMMapData();
-        MMAP::MeshTables const* const tables = mmap.GetMeshTables();
-        if (!tables || !mmap.GetNavMesh() || !mmap.GetNavMeshQuery())
-            return false;
-        return !tables->events.PolygonCount() ||
-               !Acore::EventFloor::Filter(DcFloorPlace::BotFloor(), &tables->events).Closing();
+        return mmap.GetMeshTables() && mmap.GetNavMesh() && mmap.GetNavMeshQuery();
     }
 
     // The answers kept for the whole server, a miss (ok == false) too: (map id, the point's bits) -> answer. The points
@@ -83,6 +75,7 @@ namespace
     std::map<SnapKey, NavmeshSnap::Result> g_snaps;
     std::shared_mutex g_snapsMutex;
 
+    // Only for a map whose snaps are fixed (SnapsAreFixed).
     NavmeshSnap::Result KeptSnap(Map const* map, float x, float y, float z)
     {
         SnapKey const key{map->GetId(), std::bit_cast<uint32>(x), std::bit_cast<uint32>(y), std::bit_cast<uint32>(z)};
@@ -93,12 +86,8 @@ namespace
         }
 
         NavmeshSnap::Result const found = SearchSnap(map, x, y, z);
-        // Asked again: an event that began before the search took its floor makes this answer the event's.
-        if (SnapsAreFixed(map))
-        {
-            std::unique_lock<std::shared_mutex> lock(g_snapsMutex);
-            g_snaps.emplace(key, found);
-        }
+        std::unique_lock<std::shared_mutex> lock(g_snapsMutex);
+        g_snaps.emplace(key, found);
         return found;
     }
 
