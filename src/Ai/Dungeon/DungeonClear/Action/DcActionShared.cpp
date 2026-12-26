@@ -91,8 +91,6 @@
 namespace DcActionShared
 {
 
-
-
     // The EQUIPPED RANGED WEAPON as an opener, when the class ability isn't
     // available. Mirrors playerbots' own CastShootAction: read the ranged slot and
     // use the auto-shot for what is in it — 3018 "Shoot" for a bow/gun/crossbow,

@@ -978,6 +978,7 @@ void DcPullPlanner::UpdateDynamicPullMode(PlayerbotAI* botAI, AiObjectContext* c
                  pull.decision == DcPullDecisionCode::PatrolHold ? "WAITING (patrol)"
                      : pull.decision == DcPullDecisionCode::Advanced ? "ADVANCED" : "LEEROY");
 }
+
 namespace
 {
     // Hostiles this close to the pulled target are its own packmates: they come to camp with it anyway, so they don't
@@ -1042,14 +1043,14 @@ std::optional<Position> DcPullPlanner::ComputeSafeCamp(PlayerbotAI* botAI, Unit*
     if (maxDrag < setback)
         maxDrag = setback;
 
-    // Ranged LOS-break: if the pulled target fights at range (caster / archer /
+    // Ranged LOS-break: if a member of the pulled pack fights at range (caster / archer /
     // wand), the camp must additionally break line of sight to it so the rangers
     // are forced to close to melee at camp instead of plinking the party across the
     // room. We keep walking the camp back along the cleared route — usually to the
     // doorway/corner the tank entered through — until a point with no LOS to the
-    // pack is found, allowing a larger drag (PullRangedMaxDrag) to reach it. Only
-    // the CURRENT target's LOS is tested; its packmates cluster around it. When no
-    // out-of-sight point is reachable the normal farthest-back fallback still wins.
+    // pack is found, allowing a larger drag (PullRangedMaxDrag) to reach it. Every
+    // ranged member's LOS is tested (PackShooters). When no out-of-sight point is
+    // reachable the normal farthest-back fallback still wins.
     std::vector<Unit*> const shooters =
         DcSettings::GetBool(bot, "PullRangedLosBreak") ? PackShooters(botAI, target) : std::vector<Unit*>{};
     bool const losBreak = !shooters.empty();
