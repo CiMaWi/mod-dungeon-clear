@@ -148,6 +148,8 @@ struct DcRunState
     // The clock of a party that stands (dungeons WJ22, DcStandRules). Kept across OnResume, so a fresh look is used
     // once; cleared when the door opens.
     DcStandRules::State stand;
+    // The clock of a party without a way to the next boss (dungeons WJ24); another boss is another way.
+    DcStandRules::Way way;
 
     // Boss entry of a boss override (0 = no override; normal auto progression).
     // Set by DcGoAction and by a boss that blocks the driver's way (DcWayPull),

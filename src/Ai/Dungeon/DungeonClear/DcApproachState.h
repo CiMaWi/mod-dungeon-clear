@@ -400,6 +400,13 @@ struct DcApproachState
     uint32 floorInstanceId = 0;
     bool hasFloorPlace = false;
 
+    // Where the last complete route to `wayPlaceEntry` was built from (dungeons WJ24): the leader without a way goes
+    // back there once. Kept over every reset; another target's place is not used.
+    Position wayPlace;
+    uint32 wayPlaceMapId = 0;
+    uint32 wayPlaceInstanceId = 0;
+    uint32 wayPlaceEntry = 0;
+
     // Full reset: every approach AND long-path-cache field. Used on dc on/off,
     // death, all-cleared, and every pull interrupt — the run-state teardown.
     void Reset()
@@ -409,6 +416,10 @@ struct DcApproachState
         fresh.floorMapId = floorMapId;
         fresh.floorInstanceId = floorInstanceId;
         fresh.hasFloorPlace = hasFloorPlace;
+        fresh.wayPlace = wayPlace;
+        fresh.wayPlaceMapId = wayPlaceMapId;
+        fresh.wayPlaceInstanceId = wayPlaceInstanceId;
+        fresh.wayPlaceEntry = wayPlaceEntry;
         *this = std::move(fresh);
     }
 

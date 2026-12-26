@@ -44,6 +44,7 @@ namespace DcRunRowRules
     inline constexpr char kCauseLab[] = "lab";
     inline constexpr char kCauseStuckEvent[] = "stuck_event";
     inline constexpr char kCauseStuckDoor[] = "stuck_door";
+    inline constexpr char kCauseStuckWay[] = "stuck_way";
     inline constexpr char kCauseEventFailed[] = "event_failed";
     inline constexpr char kCauseNoWayBack[] = "no_way_back";
     inline constexpr char kCauseShortHanded[] = "short_handed";
@@ -199,6 +200,7 @@ namespace DcRunRowRules
         Combat,
         Held,  // the wait for rest while a creature nobody can reach held the party ran out (DcNoFightRules)
         Door,  // a shut door stopped a party of bots past its clock (dungeons WJ22, DcStandRules)
+        Way,   // no way to the next boss past its clock (dungeons WJ24, DcStandRules)
     };
 
     // The stuck row's word.
@@ -206,6 +208,8 @@ namespace DcRunRowRules
     {
         if (stuck == Stuck::Door)
             return "stuck door";
+        if (stuck == Stuck::Way)
+            return "stuck way";
         return stuck == Stuck::Combat ? "stuck combat" : stuck == Stuck::Held ? "stuck held" : "stuck event";
     }
 

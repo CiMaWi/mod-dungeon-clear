@@ -56,11 +56,16 @@ public:
 
 // Fired by DungeonClearStandTrigger (dungeons WJ22): the first time the run resumes for a fresh look (route and door
 // clock dropped); the second time at the same door it ends, `stuck door`.
+struct DcRunState;
+
 class DcDoorStandAction : public Action
 {
 public:
     DcDoorStandAction(PlayerbotAI* botAI) : Action(botAI, "dungeon clear stand") {}
     bool Execute(Event event) override;
+
+private:
+    bool ExecuteNoWay(Event event, DcRunState& run);
 };
 
 // The server is stopping (dungeons WD9d) or the party's person said to wait (groups-3 GC14), fired by

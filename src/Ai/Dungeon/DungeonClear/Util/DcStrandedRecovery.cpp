@@ -192,6 +192,25 @@ namespace DcStrandedRecovery
 
     // A driver off the floor whom no nudge moved (pathing-instances PI2): back to his own last place on it, by the
     // stranded grant. False: not off the floor, or no place of this instance to go to.
+    namespace
+    {
+        // The one jump of a driver back to a place it has stood on, by the stranded grant.
+        void SetDown(Player* bot, Position const& place, char const* why)
+        {
+            float const x = place.GetPositionX();
+            float const y = place.GetPositionY();
+            float z = place.GetPositionZ();
+            bot->UpdateAllowedPositionZ(x, y, z);
+            LOG_INFO("playerbots.dungeonclear",
+                     "[DC:{}] {} at ({:.1f},{:.1f},{:.1f}) -> back to ({:.1f},{:.1f},{:.1f})",
+                     bot->GetName(), why, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), x, y, z);
+            bot->GetMotionMaster()->Clear();
+            RecordGrant(bot, DcRunRowRules::Grant::TpStranded, static_cast<uint32>(bot->GetExactDist(x, y, z)));
+            bot->NearTeleportTo(x, y, z, bot->GetOrientation(), /*casting*/ false, /*vehicle*/ false,
+                                /*withPet*/ true);
+        }
+    }
+
     bool ReturnToFloor(Player* bot, DcApproachState& appr)
     {
         if (!DcFloorPlace::OffFloor(bot))
@@ -203,16 +222,16 @@ namespace DcStrandedRecovery
                      bot->GetName(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
             return false;
         }
-        float const x = appr.floorPlace.GetPositionX();
-        float const y = appr.floorPlace.GetPositionY();
-        float z = appr.floorPlace.GetPositionZ();
-        bot->UpdateAllowedPositionZ(x, y, z);
-        LOG_INFO("playerbots.dungeonclear",
-                 "[DC:{}] off the floor at ({:.1f},{:.1f},{:.1f}) and no nudge moves -> back to ({:.1f},{:.1f},{:.1f})",
-                 bot->GetName(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), x, y, z);
-        bot->GetMotionMaster()->Clear();
-        RecordGrant(bot, DcRunRowRules::Grant::TpStranded, static_cast<uint32>(bot->GetExactDist(x, y, z)));
-        bot->NearTeleportTo(x, y, z, bot->GetOrientation(), /*casting*/ false, /*vehicle*/ false, /*withPet*/ true);
+        SetDown(bot, appr.floorPlace, "off the floor and no nudge moves");
+        return true;
+    }
+
+    bool ReturnToWayPlace(Player* bot, DcApproachState& appr, uint32 entry)
+    {
+        if (!entry || appr.wayPlaceEntry != entry || appr.wayPlaceMapId != bot->GetMapId() ||
+            appr.wayPlaceInstanceId != bot->GetInstanceId())
+            return false;
+        SetDown(bot, appr.wayPlace, "no way to the next boss");
         return true;
     }
 

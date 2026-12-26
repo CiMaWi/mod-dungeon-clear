@@ -664,6 +664,14 @@ namespace DcActionShared
                  path.segments.size(), firstSegPts, path.complete,
                  path.reachable ? "" : (" UNREACHABLE: " + path.failureReason));
 
+        if (path.reachable && path.complete)
+        {
+            appr.wayPlace = bot->GetPosition();
+            appr.wayPlaceMapId = bot->GetMapId();
+            appr.wayPlaceInstanceId = bot->GetInstanceId();
+            appr.wayPlaceEntry = target.entry;
+        }
+
         ctx->GetValue<uint32>(DcKey::CurrentHop)->Set(0u);
 
         // SEED the follower rather than flatly resetting it. For a route built

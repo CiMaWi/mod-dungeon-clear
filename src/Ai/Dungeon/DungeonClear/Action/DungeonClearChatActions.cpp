@@ -36,6 +36,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunStop.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcStrandedRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearUtil.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
@@ -1439,8 +1440,11 @@ bool DcHoldLiftedAction::Execute(Event event)
 bool DcDoorStandAction::Execute(Event event)
 {
     DcRunState& run = DcRun::Of(context);
-    if (!DcLeaderSignal::IsDungeonClearLeader(bot) || !run.enabled || !run.paused ||
-        run.stand.kind != DcStandRules::Stand::Door)
+    if (!DcLeaderSignal::IsDungeonClearLeader(bot) || !run.enabled)
+        return false;
+    if (!run.paused)
+        return run.way.stand.kind == DcStandRules::Stand::Way && ExecuteNoWay(event, run);
+    if (run.stand.kind != DcStandRules::Stand::Door)
         return false;
 
     if (run.stand.looked)
@@ -1463,6 +1467,36 @@ bool DcDoorStandAction::Execute(Event event)
              run.pausedDoor.ToString());
     DcStandRules::Looked(run.stand);
     ResetForResume(context);  // the pause, the route and the door's stall
+    botAI->DoSpecificAction("dc status", event, true);
+    return true;
+}
+
+// A leader without a way to the next boss (dungeons WJ24): back to where there was one, then the run ends.
+bool DcDoorStandAction::ExecuteNoWay(Event event, DcRunState& run)
+{
+    uint32 const entry = run.way.target;
+    if (run.way.stand.looked)
+    {
+        LOG_INFO("playerbots.dungeonclear", "[DC:{}] stand: still no way to boss {} after a return -> run ended",
+                 bot->GetName(), entry);
+        DcActionShared::EndStuckRun(bot, botAI, DcRunRowRules::StuckRowWord(DcRunRowRules::Stuck::Way, nullptr), true,
+                                    "There is no way on \xe2\x80\x94 dungeon clear ended.",
+                                    DcRunRowRules::kCauseStuckWay);
+        return true;
+    }
+
+    if (AnyPartyMemberDead(bot) && !DcRezRecovery::CanRecover(bot))
+        return false;
+
+    DcStandRules::Looked(run.way.stand);
+    DcApproachState& appr = context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get();
+    bool const back = DcStrandedRecovery::ReturnToWayPlace(bot, appr, entry);
+    LOG_INFO("playerbots.dungeonclear", "[DC:{}] stand: no way to boss {} too long -> {}", bot->GetName(), entry,
+             back ? "back to the last place with one" : "a fresh route");
+    appr.Reset();
+    context->GetValue<ChunkedPathfinder::Result&>(DcKey::LongPath)->Reset();
+    context->GetValue<DungeonFollowerState&>(DcKey::FollowerState)->Get() = DungeonFollowerState{};
+    DcActionShared::ClearStall(context);
     botAI->DoSpecificAction("dc status", event, true);
     return true;
 }

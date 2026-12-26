@@ -831,6 +831,8 @@ namespace DcRezRecovery
         run.noRezzerSinceMs = 0;
         run.noRezzerQuietSinceMs = 0;
         run.progress.stampMs = 0;  // stranded clock re-arms on the next evaluation
+        run.stand = {};            // the clocks of a standing party start anew
+        run.way = {};
     }
 
     bool RegroupAtEntrance(Player* bot)

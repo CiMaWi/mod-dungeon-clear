@@ -190,6 +190,7 @@ int main()
     Check(Same(DcRunRowRules::StuckWord(DcRunRowRules::Stuck::Combat), "stuck combat"), "stuck combat");
     Check(Same(DcRunRowRules::StuckWord(DcRunRowRules::Stuck::Held), "stuck held"), "stuck held");
     Check(DcRunRowRules::StuckRowWord(DcRunRowRules::Stuck::Door, "18971") == "stuck door 18971", "stuck door");
+    Check(DcRunRowRules::StuckRowWord(DcRunRowRules::Stuck::Way, nullptr) == "stuck way", "stuck way");
     // How the leader's wait on a member left behind ended (dungeons WD20, world-log.md's `left behind <how>`).
     Check(Same(DcLeftBehindRules::EndWord(DcLeftBehindRules::End::Resumed), "left behind resumed"),
           "left behind resumed");

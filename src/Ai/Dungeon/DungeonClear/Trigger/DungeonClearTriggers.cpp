@@ -1170,15 +1170,79 @@ bool DungeonClearDoorReopenedTrigger::IsActive()
     return !DcEngageGeometry::IsDoorClosed(door);
 }
 
+namespace
+{
+    // The yards left along the route from where the bot stands: to the follower's point, then on to the end.
+    float RestOfWay(Player* bot, ChunkedPathfinder::Result const& path, DungeonFollowerState const& follower)
+    {
+        float rest = 0.0f;
+        G3D::Vector3 last(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+        for (size_t seg = follower.segmentIdx; seg < path.segments.size(); ++seg)
+        {
+            std::vector<G3D::Vector3> const& line = path.segments[seg].polyline;
+            for (size_t point = seg == follower.segmentIdx ? follower.pointIdx : 0; point < line.size(); ++point)
+            {
+                rest += (line[point] - last).length();
+                last = line[point];
+            }
+        }
+        return rest;
+    }
+}
+
+// The clock of a party of bots whose leader has no way to the next boss (dungeons WJ24), looked at once a second.
+bool DungeonClearStandTrigger::IsWayDue(DcRunState& run)
+{
+    uint32 const now = getMSTime();
+    if (getMSTimeDiff(run.way.lookMs, now) < 1000 || !DcLeaderSignal::IsDungeonClearLeader(bot))
+        return false;
+
+    std::optional<DungeonBossInfo> const next = AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);
+    uint32 const entry = next ? next->entry : 0;
+    DcStandRules::Aim(run.way, entry);
+    run.way.lookMs = now;
+
+    // A boss that is there and reached: the way was found.
+    if (next && DcTickMemoAccess::AtBossEngage(bot, context, *next) &&
+        DcTargeting::GetLiveBoss(bot, context, entry))
+    {
+        run.way = {};
+        return false;
+    }
+
+    ChunkedPathfinder::Result const& path = AI_VALUE(ChunkedPathfinder::Result&, DcKey::LongPath);
+    DcApproachState const& appr = context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get();
+    if (entry && appr.longPathTargetEntry == entry && path.reachable && path.complete)
+    {
+        DungeonFollowerState const& follower = context->GetValue<DungeonFollowerState&>(DcKey::FollowerState)->Get();
+        DcStandRules::NoteRest(run.way, entry, RestOfWay(bot, path, follower));
+    }
+    if (run.way.stand.kind == DcStandRules::Stand::None)
+        return false;
+
+    bool holding = AI_VALUE(bool, DcKey::Stock::HasAvailableLoot) || !DcRunStop::SequenceOf(bot, botAI, false).empty();
+    if (Group* const group = bot->GetGroup())
+        for (GroupReference* ref = group->GetFirstMember(); ref && !holding; ref = ref->next())
+            if (Player const* const member = ref->GetSource())
+                holding = member->IsAlive() && member->GetMap() == bot->GetMap() && member->IsSitState();
+
+    return DcStandRules::ObserveWay(run.way, entry, now, DcCombatFlag::AnyPartyEngagement(bot), holding,
+                                    DcActionShared::IsAllBotParty(bot)) != DcStandRules::Verdict::Hold;
+}
+
 bool DungeonClearStandTrigger::IsActive()
 {
     if (!bot || bot->isDead())
         return false;
     DcRunState& run = DcRun::Of(context);
-    if (!run.enabled || !run.paused || run.pausedDoor.IsEmpty())
+    if (!run.enabled)
         return false;
     Map* map = bot->GetMap();
     if (!map || !map->IsDungeon() || map->IsRaid())
+        return false;
+    if (!run.paused)
+        return IsWayDue(run);
+    if (run.pausedDoor.IsEmpty())
         return false;
     if (!DcEngageGeometry::IsDoorClosed(botAI->GetGameObject(run.pausedDoor)))
         return false;

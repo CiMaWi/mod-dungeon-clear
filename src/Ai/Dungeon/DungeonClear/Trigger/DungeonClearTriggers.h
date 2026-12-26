@@ -253,13 +253,18 @@ public:
     bool IsActive() override;
 };
 
-// The clock of a party of bots paused at a door that stays shut (dungeons WJ22, DcStandRules): fires when the fresh
-// look or the run's end is due.
+// The clocks of a party of bots that stands (DcStandRules), at a door that stays shut (dungeons WJ22) or without a way
+// to the next boss (WJ24): fires when the fresh look or the run's end is due.
+struct DcRunState;
+
 class DungeonClearStandTrigger : public Trigger
 {
 public:
     DungeonClearStandTrigger(PlayerbotAI* botAI) : Trigger(botAI, "dungeon clear stand", 1) {}
     bool IsActive() override;
+
+private:
+    bool IsWayDue(DcRunState& run);
 };
 
 // The server is stopping (dungeons WD9d) or the party's person said to wait (groups-3 GC14): the run's owner has the
