@@ -22,6 +22,27 @@
 // sticky-order lookup) stays in NextDungeonBossValue::Calculate.
 namespace DcBossOrdering
 {
+    struct Override
+    {
+        bool forced;     // head for the overridden boss
+        bool movePlace;  // and move the order's own place (the sticky boss) to him
+        bool dropStall;  // the override ended without a change of the order's place: clear the old stall text
+    };
+
+    // The override (`dc go`, or a boss in the way) for the boss it names, once the game says whether he is over (dead,
+    // completed or skipped). `wayBossEntry` marks a boss that only stood in the way (dungeons WJ18): he is taken out
+    // of turn, and the order's place stays where it was.
+    inline Override ResolveOverride(uint32& selectedBossEntry, uint32& wayBossEntry, bool over)
+    {
+        bool const inTheWay = wayBossEntry == selectedBossEntry;
+        if (!over)
+            return {true, !inTheWay, false};
+
+        selectedBossEntry = 0u;
+        wayBossEntry = 0u;
+        return {false, false, inTheWay};
+    }
+
     // From the encounter-ordered candidate list, pick the boss to head toward.
     // `stickyEntry` is the boss chosen on the previous computation;
     // `stickyEncounterIndex` is its order key (BossOrderKey) when `haveStickyIndex`

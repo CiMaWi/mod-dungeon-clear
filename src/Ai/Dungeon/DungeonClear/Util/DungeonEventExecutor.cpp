@@ -606,9 +606,6 @@ StepResult DungeonEventExecutor::RunStep(Player* bot, AiObjectContext* context,
                                          EventStep const& step, DungeonEventProgress& prog,
                                          uint32 nowMs)
 {
-    if (!bot)
-        return StepResult::Blocked;
-
     // A wait of the drive path that is over (dungeons WJ10): the step failed, for the reason it names.
     if (prog.handedReason != DcEventStallRules::Reason::None)
     {
@@ -616,6 +613,9 @@ StepResult DungeonEventExecutor::RunStep(Player* bot, AiObjectContext* context,
         prog.handedReason = DcEventStallRules::Reason::None;
         return StepResult::Failed;
     }
+
+    if (!bot)
+        return StepResult::Blocked;
 
     // A party-wide step is driven by the action; its failure is handed over here.
     if (step.partyWide &&
@@ -1602,8 +1602,10 @@ EventDriveOutcome DungeonEventExecutor::Advance(DungeonEvent const& ev, DungeonE
             prog.escortCombatWedgeMs = 0;
             return EventDriveOutcome::Running;
         case DcEventStallRules::Next::Skip:
+            prog.ClearUsedUp();
             return EventDriveOutcome::Dropped;
         default:
+            prog.ClearUsedUp();
             return EventDriveOutcome::Failed;
     }
 }

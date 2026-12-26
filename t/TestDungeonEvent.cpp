@@ -327,6 +327,39 @@ TEST(DungeonEventAdvance, FailedRetriesThenRequiredFailsOptionalDrops)
               EventDriveOutcome::Dropped);
 }
 
+// Dungeons WJ10: an event that is dropped or failed leaves nothing used up, so a restart of it does not give up at
+// once.
+TEST(DungeonEventAdvance, AnEndedEventLeavesNoWaitUsedUp)
+{
+    DungeonEvent req = EventBuilder(0, 1, "e").Wait(1).Build();
+    DungeonEvent opt = EventBuilder(0, 1, "e").Wait(1).Optional().Build();
+    for (DungeonEvent const* ev : {&req, &opt})
+    {
+        DungeonEventProgress p = Prog(1);
+        DungeonEventExecutor::Advance(*ev, p, StepResult::Failed, 0, 30000);
+        p.killWait.started = true;
+        p.killWait.waitedMs = 60000;
+        p.lostRewinds = 3;
+        p.sweepFewest = 2;
+        DungeonEventExecutor::Advance(*ev, p, StepResult::Failed, 100, 30000);
+        EXPECT_FALSE(p.killWait.started);
+        EXPECT_EQ(p.killWait.waitedMs, 0u);
+        EXPECT_EQ(p.lostRewinds, 0u);
+        EXPECT_EQ(p.sweepFewest, 0u);
+    }
+}
+
+// Dungeons WJ10: a failure handed over by a drive path comes out of RunStep, before anything of the game is read.
+TEST(DungeonEventAdvance, HandedFailureFailsTheStepWithItsReason)
+{
+    DungeonEvent ev = EventBuilder(0, 1, "e").Wait(1).Build();
+    DungeonEventProgress p = Prog(1);
+    DungeonEventExecutor::HandFailure(p, DcEventStallRules::Reason::NoTarget, 1000);
+    EXPECT_EQ(DungeonEventExecutor::RunStep(nullptr, nullptr, ev.steps[0], p, 1000), StepResult::Failed);
+    EXPECT_EQ(p.stepReason, DcEventStallRules::Reason::NoTarget);
+    EXPECT_EQ(p.handedReason, DcEventStallRules::Reason::None);
+}
+
 TEST(DungeonEventWait, PlainWaitIgnoresInstanceData)
 {
     DungeonEvent e = EventBuilder(0, 1, "e").Wait(10000).Build();

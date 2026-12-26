@@ -164,11 +164,9 @@ struct DungeonEventProgress
         stepStartMs = now;
         maxStepIndex = 0;
         progressMs = now;
-        ClearWaits();
+        ClearUsedUp();
         escortCombatWedgeMs = 0;
         retry = {};
-        lostRewinds = 0;
-        sweepFewest = 0;
         stepReason = DcEventStallRules::Reason::None;
         stepReasonDetail = 0;
         failReason = DcEventStallRules::Reason::None;
@@ -183,6 +181,14 @@ struct DungeonEventProgress
         handedReason = DcEventStallRules::Reason::None;
     }
 
+    // What a new event and an ended one (dropped or failed) start without: a restart must not give up at once.
+    void ClearUsedUp()
+    {
+        ClearWaits();
+        lostRewinds = 0;
+        sweepFewest = 0;
+    }
+
     void Reset()
     {
         eventId = 0;
@@ -193,12 +199,10 @@ struct DungeonEventProgress
         instanceId = 0;
         maxStepIndex = 0;
         progressMs = 0;
-        ClearWaits();
+        ClearUsedUp();
         escortCombatWedgeMs = 0;
         relocationCombatHoldMs = 0;
         retry = {};
-        lostRewinds = 0;
-        sweepFewest = 0;
         stepReason = DcEventStallRules::Reason::None;
         stepReasonDetail = 0;
         failReason = DcEventStallRules::Reason::None;

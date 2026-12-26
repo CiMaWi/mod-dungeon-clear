@@ -143,3 +143,39 @@ TEST(DcBossOrderingTest, AdvanceUsesOrderKeyNotRawEncounterIndex)
     ASSERT_TRUE(pick.has_value());
     EXPECT_EQ(pick->entry, 100u) << "advance must key on BossOrderKey, not encounterIndex";
 }
+
+// --- the override of a boss in the way (dungeons WJ18) --------------------
+
+TEST(DcBossOrderingTest, BossInTheWayDoesNotMoveThePlaceInTheOrder)
+{
+    // The order stands at boss 10; boss 30 is in the way and is taken first.
+    uint32 place = 10, selected = 30, way = 30;
+    auto const standing = DcBossOrdering::ResolveOverride(selected, way, /*over*/ false);
+    ASSERT_TRUE(standing.forced);
+    if (standing.movePlace)
+        place = selected;
+
+    // He dies: the override ends, and the next target is still the boss the order stood at.
+    auto const ended = DcBossOrdering::ResolveOverride(selected, way, /*over*/ true);
+    EXPECT_FALSE(ended.forced);
+    EXPECT_TRUE(ended.dropStall);
+    EXPECT_EQ(selected, 0u);
+    EXPECT_EQ(way, 0u);
+
+    std::vector<DungeonBossInfo> cands{B(10, 0), B(20, 1), B(40, 3)};
+    auto pick = Held(cands, place, /*orderKey*/ place == 10 ? 0 : 2);
+    ASSERT_TRUE(pick.has_value());
+    EXPECT_EQ(pick->entry, 10u);
+}
+
+TEST(DcBossOrderingTest, ChosenBossMovesThePlaceInTheOrder)
+{
+    // `dc go`, also over a stale mark of another boss.
+    uint32 selected = 30, way = 20;
+    auto const standing = DcBossOrdering::ResolveOverride(selected, way, /*over*/ false);
+    EXPECT_TRUE(standing.forced);
+    EXPECT_TRUE(standing.movePlace);
+    auto const ended = DcBossOrdering::ResolveOverride(selected, way, /*over*/ true);
+    EXPECT_FALSE(ended.dropStall);
+    EXPECT_EQ(selected, 0u);
+}
