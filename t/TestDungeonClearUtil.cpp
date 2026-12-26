@@ -149,54 +149,38 @@ protected:
     T defaultValue;
 };
 
+// The test's values are the context's own created ones, so a read by name and one by handle (ById, which never asks
+// GetUntypedValue) find the same object. A handle keeps the object it found: set a value before its first read.
 class MockAiObjectContext : public AiObjectContext
 {
 public:
     MockAiObjectContext() : AiObjectContext(nullptr), ai(nullptr) {}
-
-    ~MockAiObjectContext() override
-    {
-        for (auto const& kv : values)
-            delete kv.second;
-    }
 
     void SetAI(PlayerbotAI* ai)
     {
         this->ai = ai;
     }
 
-    UntypedValue* GetUntypedValue(std::string const& name) override
-    {
-        auto it = values.find(name);
-        if (it != values.end())
-            return it->second;
-        return nullptr;
-    }
-
     template <class T>
     void SetValue(std::string const& name, T val)
     {
-        auto it = values.find(name);
-        if (it != values.end())
-        {
-            delete it->second;
-        }
-        values[name] = new ManualSetValue<T>(ai, val, name);
+        Put(name, new ManualSetValue<T>(ai, val, name));
     }
 
     template <class T>
     void SetRefValue(std::string const& name, T val)
     {
-        auto it = values.find(name);
-        if (it != values.end())
-        {
-            delete it->second;
-        }
-        values[name] = new ManualSetRefValue<T>(ai, val, name);
+        Put(name, new ManualSetRefValue<T>(ai, val, name));
     }
 
 private:
-    std::unordered_map<std::string, UntypedValue*> values;
+    void Put(std::string const& name, UntypedValue* value)
+    {
+        UntypedValue*& slot = valueContexts.created[name];
+        delete slot;
+        slot = value;
+    }
+
     PlayerbotAI* ai;
 };
 
