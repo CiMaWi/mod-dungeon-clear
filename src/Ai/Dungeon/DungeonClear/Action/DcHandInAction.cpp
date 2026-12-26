@@ -79,23 +79,29 @@ bool DungeonClearHandInAction::Execute(Event /*event*/)
     }
 
     DcMovement::StopBot(bot, DcMovement::Stop::Soft);
-    NewRpgBaseAction::HandInAt(botAI, guid);
-    // The giver visit's turn-in hands in every quest complete at this ender: each rewarded one of the list gets its
-    // row and leaves it; the picked one leaves it in any case (a refusal is not tried again)
-    uint32 const seconds = DcHandInRules::Seconds(plan.pickMs, now);
-    std::vector<uint32> rewarded;
+    std::vector<uint32> complete;
     for (DcHandInRules::Candidate const& candidate : plan.list)
-        if (bot->GetQuestRewardStatus(candidate.quest) &&
-            std::find(rewarded.begin(), rewarded.end(), candidate.quest) == rewarded.end())
-            rewarded.push_back(candidate.quest);
-    for (uint32 const done : rewarded)
+        if (bot->GetQuestStatus(candidate.quest) == QUEST_STATUS_COMPLETE &&
+            std::find(complete.begin(), complete.end(), candidate.quest) == complete.end())
+            complete.push_back(candidate.quest);
+    NewRpgBaseAction::HandInAt(botAI, guid);
+    // The giver visit's turn-in hands in every quest complete at this ender: each one of the list it handed in gets
+    // its row and leaves it; the picked one leaves it in any case (a refusal is not tried again). Handed in: complete
+    // before, and now gone from the log (a repeatable one) or rewarded. One a reward took the items of is incomplete
+    uint32 const seconds = DcHandInRules::Seconds(plan.pickMs, now);
+    bool picked = false;
+    for (uint32 const done : complete)
     {
+        QuestStatus const status = bot->GetQuestStatus(done);
+        if (status != QUEST_STATUS_NONE && status != QUEST_STATUS_REWARDED)
+            continue;
+        picked = picked || done == quest;
         EventLog::DungeonRun(bot, bot->GetMapId(), DcHandInRules::ROW_WORD, done, seconds);
         LOG_INFO("playerbots.dungeonclear", "[DC:{}] hand-in: quest {} handed in at {} after {}s", bot->GetName(),
                  done, guid.ToString(), seconds);
         DcHandInRules::End(plan, done);
     }
-    if (!bot->GetQuestRewardStatus(quest))
+    if (!picked)
     {
         LOG_INFO("playerbots.dungeonclear", "[DC:{}] hand-in: quest {} refused at {} after {}s", bot->GetName(), quest,
                  guid.ToString(), seconds);
