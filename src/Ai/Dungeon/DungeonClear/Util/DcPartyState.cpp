@@ -7,9 +7,11 @@
 
 #include "GroupPurposeMgr.h"
 #include "DcTickMemo.h"
+#include "DcLootPolicy.h"
 #include "DungeonClearMath.h"
 #include "DungeonClearTuning.h"
 #include "DungeonClearUtil.h"   // DC_PULL_* log macros
+#include "Ai/Dungeon/DungeonClear/DcApproachState.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
 #include <algorithm>
 #include <cmath>
@@ -540,6 +542,52 @@ bool DcPartyState::HasDeadSameMapMember(Player* bot)
     return false;
 }
 
+namespace
+{
+// The run's loot settings, read once per question and only when a member has loot: a read resolves the run's owner
+// under a lock.
+struct LootFloor
+{
+    std::optional<uint32> minQuality;
+    bool ignoreChests = false;
+};
+
+// Whether the leader waits for this member's loot (DcLootClockRules::Waits). Same map, so same thread.
+// Its range is the member's own loot distance (AiPlayerbot.LootDistance): "nearest loot" reaches no farther, and
+// "can loot" is a target at interaction distance.
+bool WaitsForLootOf(Player* leader, Player* member, LootFloor& floor)
+{
+    // Only bot members loot under our coordination; a real player has no
+    // PlayerbotAI, so we can't read their loot intent and don't wait on it.
+    PlayerbotAI* const memberAI = GET_PLAYERBOT_AI(member);
+    if (!memberAI || member == leader || !member->IsAlive() || member->FindMap() != leader->FindMap())
+        return false;
+
+    AiObjectContext* const ctx = memberAI->GetAiObjectContext();
+    DcLootClockRules::Member in;
+    bool const canLoot = ctx->GetValue<bool>(DcKey::Stock::CanLoot)->Get();
+    in.hasLoot = canLoot || ctx->GetValue<bool>(DcKey::Stock::HasAvailableLoot)->Get();
+    if (in.hasLoot)
+    {
+        if (!floor.minQuality)
+        {
+            floor.minQuality = DcSettings::GetUInt(leader, "LootMinQuality");
+            floor.ignoreChests = DcSettings::GetBool(leader, "IgnoreChests");
+        }
+        LootObject const next =
+            ctx->GetValue<LootObject>(canLoot ? DcKey::Stock::LootTarget : DcKey::Stock::NearestLoot)->Get();
+        in.worth = DcLootPolicy::WorthStop(memberAI, next, *floor.minQuality, floor.ignoreChests);
+        LootObjectStack* const stack = ctx->GetValue<LootObjectStack*>(DcKey::Stock::AvailableLoot)->Get();
+        in.busy =
+            member->GetLootGUID() || (stack && stack->HasInteraction()) ||
+            (member->isMoving() && member->GetMotionMaster()->GetCurrentMovementGeneratorType() != FOLLOW_MOTION_TYPE);
+        in.able = memberAI->GetState() != BOT_STATE_COMBAT && !member->IsSitState();
+    }
+    return DcLootClockRules::Waits(ctx->GetValue<DcApproachState&>(DcKey::ApproachState)->Get().lootWait, getMSTime(),
+                                   in);
+}
+}  // namespace
+
 bool DcPartyState::IsAnyPartyMemberLooting(Player* bot)
 {
     if (!bot)
@@ -548,28 +596,13 @@ bool DcPartyState::IsAnyPartyMemberLooting(Player* bot)
     if (!group)
         return false;  // Solo tank — no followers to wait on.
 
+    // Every member is asked, also after the first that counts: its moment runs from when it was last seen at its loot.
+    LootFloor floor;
+    bool waits = false;
     for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
-    {
-        Player* member = ref->GetSource();
-        if (!member || member == bot)
-            continue;
-        if (!member->IsAlive())
-            continue;
-        if (member->GetMapId() != bot->GetMapId())
-            continue;
-
-        // Only bot members loot under our coordination; a real player has no
-        // PlayerbotAI, so we can't read their loot intent and don't wait on it.
-        PlayerbotAI* memberAI = GET_PLAYERBOT_AI(member);
-        if (!memberAI)
-            continue;
-
-        AiObjectContext* memberCtx = memberAI->GetAiObjectContext();
-        if (memberCtx->GetValue<bool>(DcKey::Stock::CanLoot)->Get() ||
-            memberCtx->GetValue<bool>(DcKey::Stock::HasAvailableLoot)->Get())
-            return true;
-    }
-    return false;
+        if (Player* member = ref->GetSource())
+            waits = WaitsForLootOf(bot, member, floor) || waits;
+    return waits;
 }
 bool DcPartyState::IsAnyPartyMemberHandingIn(Player* bot)
 {
@@ -681,23 +714,11 @@ std::string DcPartyState::DescribePartyLooting(Player* bot)
     std::vector<std::string> names;
     size_t extra = 0;
 
+    LootFloor floor;
     for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
     {
         Player* member = ref->GetSource();
-        if (!member || member == bot)
-            continue;
-        if (!member->IsAlive())
-            continue;
-        if (member->GetMapId() != bot->GetMapId())
-            continue;
-
-        PlayerbotAI* memberAI = GET_PLAYERBOT_AI(member);
-        if (!memberAI)
-            continue;  // Real player — we don't drive or wait on their loot.
-
-        AiObjectContext* memberCtx = memberAI->GetAiObjectContext();
-        if (!memberCtx->GetValue<bool>(DcKey::Stock::CanLoot)->Get() &&
-            !memberCtx->GetValue<bool>(DcKey::Stock::HasAvailableLoot)->Get())
+        if (!member || !WaitsForLootOf(bot, member, floor))
             continue;
 
         if (names.size() < MAX_NAMED)

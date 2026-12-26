@@ -13,6 +13,7 @@
 
 class Player;
 class Creature;
+class LootObject;
 class PlayerbotAI;
 struct DungeonBossInfo;
 
@@ -127,6 +128,11 @@ public:
     // re-stutter: a field of below-floor / empty corpses stays skipped for the
     // whole run instead of re-arming the loot yield once the give-up ttl lapses.
     static bool MaybeSkipUnworthyLoot(PlayerbotAI* botAI);
+
+    // Whether `target` is worth a stop for this bot under the run's loot
+    // settings: the judge of MaybeSkipUnworthyLoot, and of the leader's wait for
+    // a member (DcPartyState::IsAnyPartyMemberLooting). Changes nothing.
+    static bool WorthStop(PlayerbotAI* botAI, LootObject const& target, uint32 minQuality, bool ignoreChests);
 
     // Returns true if `creature`'s corpse holds at least one item this bot can
     // take right now (allowed, not blocked in / lost to a group roll, meeting

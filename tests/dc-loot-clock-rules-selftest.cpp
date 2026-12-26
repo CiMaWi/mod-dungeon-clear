@@ -146,6 +146,66 @@ int main()
         std::cout << "max reported age " << maxAge << " ms over " << reports << " reports\n";
     }
 
+    // WJ7c: whom the leader waits for. The old test was the flags alone (hasLoot).
+    {
+        // The seconds the leader waits in `ticks` asks, one per 500 ms, for a member that reads the same each time.
+        auto const waited = [](Wait& w, uint32_t& t, Member const& m, int ticks)
+        {
+            int n = 0;
+            for (int i = 0; i < ticks; ++i, t += 500)
+                n += Waits(w, t, m);
+            return n;
+        };
+        Member const atLoot{true, true, true, true};
+        Member const stands{true, true, false, true};
+        Member const nothingFor{true, false, false, true};
+        Member const walksPast{true, false, true, true};
+        Member const done{};
+        Member const fights{true, true, false, false};
+        Member const lootsSitting{true, true, true, false};
+        {
+            Wait w;
+            uint32_t t = 1000;
+            Check(waited(w, t, atLoot, 60) == 60, "a member at its loot is waited for (the leader's clock bounds it)");
+            Check(waited(w, t, stands, 4) == 4, "a stop between two corpses does not end the wait");
+            Check(waited(w, t, atLoot, 2) == 2 && waited(w, t, stands, 30) == 5,
+                  "it stands: waited for until 3 s after it was last at its loot (the old test: 15 s)");
+            Check(waited(w, t, atLoot, 1) == 1, "it goes to its loot after all: waited for again");
+            Check(!Waits(w, t, done), "its loot is done: the wait ends at once");
+        }
+        {
+            Wait w;
+            uint32_t t = 1000;
+            Check(waited(w, t, stands, 30) == 6, "loot seen first while it stands: 3 s to start");
+        }
+        {
+            Wait w;
+            uint32_t t = 1000;
+            Check(waited(w, t, nothingFor, 30) == 0, "a corpse with nothing for it: no wait");
+            Check(waited(w, t, walksPast, 30) == 0, "nor when it walks");
+            Check(waited(w, t, stands, 1) == 1, "the next corpse has something: its moment is unspent");
+        }
+        {
+            Wait w;
+            uint32_t t = 1000;
+            waited(w, t, stands, 30);
+            Check(waited(w, t, fights, 30) == 0, "a member in combat or at its meal is not waited for");
+            Check(waited(w, t, stands, 30) == 6, "after the fight it has its moment again");
+            Check(waited(w, t, lootsSitting, 3) == 3, "one that loots where it sits is waited for");
+            waited(w, t, stands, 30);
+            t += kStaleMs + 500;
+            Check(Waits(w, t, stands), "nobody asked for a while: a new wait");
+        }
+        {
+            Wait w;
+            uint32_t t = 0xFFFFFFFFu - 1000;
+            Check(waited(w, t, stands, 30) == 6, "over the wrap of the millisecond clock");
+            Wait twice;
+            Check(Waits(twice, 5000, stands) && Waits(twice, 5000, stands) && !Waits(twice, 5000, done),
+                  "asked twice in a tick: the same answer");
+        }
+    }
+
     std::cout << "dc-loot-clock-rules: " << passed << " passed, " << failed << " failed\n";
     return failed ? 1 : 0;
 }

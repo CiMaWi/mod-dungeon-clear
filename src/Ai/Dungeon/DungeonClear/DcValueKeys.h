@@ -107,6 +107,7 @@ namespace DcKey
         inline constexpr char const* DpsTarget         = "dps target";
         inline constexpr char const* DpsAoeTarget      = "dps aoe target";
         inline constexpr char const* LootTarget        = "loot target";
+        inline constexpr char const* NearestLoot       = "nearest loot";
         inline constexpr char const* AvailableLoot     = "available loot";
         inline constexpr char const* HasAvailableLoot  = "has available loot";
         inline constexpr char const* CanLoot           = "can loot";

@@ -188,9 +188,11 @@ public:
     static bool HasDeadSameMapMember(Player* bot);
 
     // Returns true if any LIVING bot party member on the bot's map (excluding
-    // `bot` itself) currently has a corpse it intends to loot — in any phase,
-    // walking in (has available loot) or within reach (can loot). Reads each
-    // member's own loot values cross-context (same pattern as
+    // `bot` itself) goes about its loot: it has a corpse worth a stop within
+    // its loot distance and loots or walks, or stood less than
+    // DcLootClockRules::kIdleMs since (WJ7c; a member that only has the loot
+    // flags is not waited for). Reads each member's own loot values
+    // cross-context (same pattern as
     // DungeonClearPartyTankValue); real players (no PlayerbotAI) are skipped
     // since we neither drive nor wait on their looting. Lets the dungeon-clear
     // tank hold its advance after a pull until the whole party has finished

@@ -140,6 +140,7 @@ struct DcApproachState
     uint32 lastObjectiveDiagMs = 0;  // at-objective "near but not arrived" diag throttle (getMSTime)
     uint32 lastTargetEntry     = 0;  // committed boss entry the approach is for
     DcLootClockRules::Clock lootClock;  // loot-yield wait clock (getMSTime; DcLootClockRules.h)
+    DcLootClockRules::Wait lootWait;    // whether the leader waits for this member's loot (set by the leader's tick)
 
     // --- room-aggro skirt orbit latch -------------------------------------
     // When the room-clear must reach a trash pack on the far side of a boss's
