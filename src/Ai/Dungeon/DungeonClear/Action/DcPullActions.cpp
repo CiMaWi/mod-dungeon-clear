@@ -799,7 +799,7 @@ bool DungeonClearPullAction::Execute(Event /*event*/)
                 // stage is never going to cast, which is exactly the kind of log that
                 // sends the next reader looking for a cooldown or an ammo slot.
                 std::optional<ResolvedPullSpell> const opener =
-                    stage->bodyPull ? std::nullopt : ResolvePullSpell(botAI, bot);
+                    stage->bodyPull ? std::nullopt : ResolvePullSpell(botAI, bot, trash);
                 DC_PULL_INFO("[DC:{}] scripted-pull plan [{}]: target {} at {:.1f}yd | "
                              "camp ({:.1f},{:.1f},{:.1f}) | stand "
                              "({:.1f},{:.1f},{:.1f}) | opener {} -> forming, waiting "
@@ -1084,7 +1084,7 @@ bool DungeonClearPullAction::Execute(Event /*event*/)
             // to break LOS) so the addon status line can announce it. Mirrors the
             // gate inside ComputeSafeCamp.
             pull.losPull = DcSettings::GetBool(bot, "PullRangedLosBreak") &&
-                           DcEngageGeometry::IsRangedAttacker(bot, trash);
+                           !DcPullPlanner::PackShooters(botAI, trash).empty();
 
             // The pack this pull is about. Survives EnterEngage so the Engage
             // cleanup can detect a fizzled drag (target alive + idle after the
@@ -1473,7 +1473,7 @@ bool DungeonClearPullAction::Execute(Event /*event*/)
             // takes; the row is choosing it rather than discovering it.
             bool const bodyPullStage = ScriptedStageIsBodyPull(bot, pull);
             std::optional<ResolvedPullSpell> const opener =
-                (DC_TRY_PULL_SPELL && !bodyPullStage) ? ResolvePullSpell(botAI, bot)
+                (DC_TRY_PULL_SPELL && !bodyPullStage) ? ResolvePullSpell(botAI, bot, trash)
                                                       : std::nullopt;
 
             ObjectGuid const lastPull = pull.tagTarget;

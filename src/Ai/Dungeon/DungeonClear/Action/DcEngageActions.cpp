@@ -445,7 +445,7 @@ bool DungeonClearEngageActionBase::EngageDirect(Unit* target)
                 AI_VALUE(DcPullContext&, DcKey::PullContext).tagTarget;
             if (lastPullTarget != target->GetGUID())
             {
-                if (auto pick = ResolvePullSpell(botAI, bot))
+                if (auto pick = ResolvePullSpell(botAI, bot, target))
                 {
                     if (distance >= pick->minRange && distance <= pick->maxRange &&
                         bot->IsWithinLOSInMap(target))
@@ -456,6 +456,8 @@ bool DungeonClearEngageActionBase::EngageDirect(Unit* target)
                             context->GetValue<DcPullContext&>(DcKey::PullContext)
                                 ->Get().tagTarget = target->GetGUID();
                             context->GetValue<Unit*>(DcKey::Stock::CurrentTarget)->Set(target);
+                            DC_PULL_INFO("[DC:{}] engage: ranged tag spell {} at {:.1f}yd", bot->GetName(),
+                                         pick->spellId, distance);
                             // Don't change engine state yet — let combat
                             // get tagged naturally when the pull lands.
                         }

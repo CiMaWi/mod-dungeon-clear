@@ -127,9 +127,9 @@ namespace DcActionShared
         float  maxRange;
     };
 
-    // Resolve the per-class pull opener to a spell id the TANK has trained, or
+    // Resolve the opener for `target` to a spell id the TANK has trained, or
     // nullopt. Used by the engage walk-in (EngageDirect) and the advanced pull.
-    std::optional<ResolvedPullSpell> ResolvePullSpell(PlayerbotAI* botAI, Player* bot);
+    std::optional<ResolvedPullSpell> ResolvePullSpell(PlayerbotAI* botAI, Player* bot, Unit* target);
 
     // The one success reason: DisableDungeonClear called with exactly this
     // string means the run ended because every boss died. Shared so the

@@ -14,6 +14,7 @@
 #include "DcCombatFlag.h"
 #include "DcHazard.h"
 #include "DcZoneLine.h"
+#include "DcWayPullRules.h"
 #include "DungeonClearMath.h"
 #include "DungeonClearTuning.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
@@ -977,6 +978,51 @@ void DcPullPlanner::UpdateDynamicPullMode(PlayerbotAI* botAI, AiObjectContext* c
                  pull.decision == DcPullDecisionCode::PatrolHold ? "WAITING (patrol)"
                      : pull.decision == DcPullDecisionCode::Advanced ? "ADVANCED" : "LEEROY");
 }
+namespace
+{
+    // Hostiles this close to the pulled target are its own packmates: they come to camp with it anyway, so they don't
+    // count against camp clearance, and their ranged members have to be out of its sight
+    constexpr float kCampPackRadius = 12.0f;
+}  // namespace
+
+std::vector<Unit*> DcPullPlanner::PackShooters(PlayerbotAI* botAI, Unit* target)
+{
+    Player* bot = botAI ? botAI->GetBot() : nullptr;
+    if (!bot || !target)
+        return {};
+
+    Creature* const pulled = target->ToCreature();
+    CreatureGroup const* const formation = pulled ? pulled->GetFormation() : nullptr;
+    ObjectGuid const linked = pulled ? sObjectMgr->GetLinkedRespawnGuid(pulled->GetGUID()) : ObjectGuid::Empty;
+
+    std::vector<Unit*> units{target};
+    std::vector<DcWayPullRules::PackMember> members{
+        {true, 0.0f, 0.0f, DcEngageGeometry::IsRangedAttacker(bot, target)}};
+
+    AiObjectContext* ctx = botAI->GetAiObjectContext();
+    GuidVector const& farTargets = ctx->GetValue<GuidVector>(DcKey::FarTargets)->Get();
+    GuidVector const& candidates =
+        farTargets.empty() ? ctx->GetValue<GuidVector>(DcKey::Stock::PossibleTargets)->Get() : farTargets;
+    for (ObjectGuid guid : candidates)
+    {
+        Unit* u = ObjectAccessor::GetUnit(*bot, guid);
+        Creature* c = u ? u->ToCreature() : nullptr;
+        if (!c || u == target || !c->IsAlive() || !bot->IsHostileTo(c) || c->IsCritter() || c->IsTotem() ||
+            DcEngageGeometry::IsDisplayedDead(c))
+            continue;
+        bool const bound = (formation && c->GetFormation() == formation) || (linked && c->GetGUID() == linked) ||
+                           sObjectMgr->GetLinkedRespawnGuid(c->GetGUID()) == target->GetGUID();
+        units.push_back(c);
+        members.push_back({bound, c->GetExactDist2d(target), c->GetPositionZ() - target->GetPositionZ(),
+                           DcEngageGeometry::IsRangedAttacker(bot, c)});
+    }
+
+    std::vector<Unit*> shooters;
+    for (std::size_t i : DcWayPullRules::Shooters(members, kCampPackRadius, DC_Z_LEVEL_TOLERANCE))
+        shooters.push_back(units[i]);
+    return shooters;
+}
+
 std::optional<Position> DcPullPlanner::ComputeSafeCamp(PlayerbotAI* botAI, Unit* target,
                                                           float setback, float safeRadius,
                                                           float maxDrag,
@@ -991,10 +1037,6 @@ std::optional<Position> DcPullPlanner::ComputeSafeCamp(PlayerbotAI* botAI, Unit*
         return std::nullopt;
     AiObjectContext* ctx = botAI->GetAiObjectContext();
 
-    // Grouping radius: hostiles this close to the pulled target are its own
-    // packmates — they come along to camp anyway, so they don't count against
-    // camp clearance. Everything farther is an "other" pack we must stay clear of.
-    constexpr float kPackRadius = 12.0f;
     // How far apart to sample candidate camp points walking back along the route.
     constexpr float kStep = 4.0f;
     if (maxDrag < setback)
@@ -1008,24 +1050,29 @@ std::optional<Position> DcPullPlanner::ComputeSafeCamp(PlayerbotAI* botAI, Unit*
     // pack is found, allowing a larger drag (PullRangedMaxDrag) to reach it. Only
     // the CURRENT target's LOS is tested; its packmates cluster around it. When no
     // out-of-sight point is reachable the normal farthest-back fallback still wins.
-    bool const losBreak = DcSettings::GetBool(bot, "PullRangedLosBreak") &&
-                          DcEngageGeometry::IsRangedAttacker(bot, target);
+    std::vector<Unit*> const shooters =
+        DcSettings::GetBool(bot, "PullRangedLosBreak") ? PackShooters(botAI, target) : std::vector<Unit*>{};
+    bool const losBreak = !shooters.empty();
     if (losBreak)
     {
         maxDrag = std::max(maxDrag, DcSettings::GetFloat(bot, "PullRangedMaxDrag"));
-        DC_PULL_DEBUG("[DC:{}] safe-camp: target {} is a ranged attacker -> requiring "
+        DC_PULL_DEBUG("[DC:{}] safe-camp: the pack of {} has {} ranged attackers -> requiring "
                       "LOS break, maxDrag extended to {:.0f}yd",
-                      bot->GetName(), target->GetGUID().ToString(), maxDrag);
+                      bot->GetName(), target->GetGUID().ToString(), shooters.size(), maxDrag);
     }
-    // VMAP-static LOS from the pack to a candidate camp ground point: a wall or
-    // pillar between them means a ranger there can't hit the camp and must move in.
+    // VMAP-static LOS from the pack's ranged members to a candidate camp ground point: a wall
+    // or pillar between means none of them can hit the camp and they must move in.
     // VMAP-only (no dynamic objects) so an open door's frame doesn't read as cover —
     // matches the chain-aggro gate in ClassifyPullAdvanced.
     auto breaksLos = [&](Position const& p) -> bool
     {
-        return losBreak &&
-               !target->IsWithinLOS(p.GetPositionX(), p.GetPositionY(), p.GetPositionZ(),
-                                    VMAP::ModelIgnoreFlags::Nothing, LINEOFSIGHT_CHECK_VMAP);
+        return losBreak && std::none_of(shooters.begin(), shooters.end(),
+                                        [&p](Unit* u)
+                                        {
+                                            return u->IsWithinLOS(p.GetPositionX(), p.GetPositionY(),
+                                                                  p.GetPositionZ(), VMAP::ModelIgnoreFlags::Nothing,
+                                                                  LINEOFSIGHT_CHECK_VMAP);
+                                        });
     };
 
     // Resolve the live hazard world once, for the same reason the hostiles below
@@ -1091,7 +1138,7 @@ std::optional<Position> DcPullPlanner::ComputeSafeCamp(PlayerbotAI* botAI, Unit*
         // placement and classification agree about what "near" means in 3D.
         if (std::fabs(u->GetPositionZ() - target->GetPositionZ()) > DC_Z_LEVEL_TOLERANCE)
             continue;
-        if (u->GetExactDist2d(target) <= kPackRadius)
+        if (u->GetExactDist2d(target) <= kCampPackRadius)
             continue;  // packmate — fought regardless of where camp sits
         others.push_back(u);
     }
