@@ -204,6 +204,21 @@ int main()
             Check(Waits(twice, 5000, stands) && Waits(twice, 5000, stands) && !Waits(twice, 5000, done),
                   "asked twice in a tick: the same answer");
         }
+        // The member's own yield is the same wait: it ends after 3 s standing and does not start over (the old
+        // rule: 15 s on the flags), and the loot is kept for when it is at it again.
+        {
+            Wait w;
+            uint32_t t = 1000;
+            int yields = 0;
+            for (; yields < 100 && Waits(w, t, stands); t += 500)
+                ++yields;
+            Check(yields == 6, "it stands at its loot: it yields 3 s");
+            bool again = false;
+            for (int i = 0; i < 60; ++i, t += 500)
+                again = Waits(w, t, stands) || again;
+            Check(!again, "it follows on: no new yield for the loot it stands next to");
+            Check(Waits(w, t, atLoot), "at its loot again: it yields again");
+        }
     }
 
     std::cout << "dc-loot-clock-rules: " << passed << " passed, " << failed << " failed\n";

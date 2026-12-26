@@ -6,6 +6,7 @@
 #ifndef _PLAYERBOT_DCLEFTBEHINDRULES_H
 #define _PLAYERBOT_DCLEFTBEHINDRULES_H
 
+#include <algorithm>
 #include <cstdint>
 
 // A MEMBER LEFT BEHIND (dungeons WD20, WD2b cause 2). The live shape (WD20-i, three of four parties at one section):
@@ -31,6 +32,16 @@ namespace DcLeftBehindRules
     inline constexpr float kWalkBackStepYd = 20.0f;
     // A step that can close the gap ends this far inside the gate, so jitter does not leave the member on its edge.
     inline constexpr float kGateMarginYd = 3.0f;
+
+    // A MEMBER AT ITS MEAL IS NOT WALKED AWAY FROM (dungeons-4 WJ7c's review). It cannot follow, so the leader stops
+    // this far inside the gate until it has eaten: a glide halts some yards after the gate closes.
+    inline constexpr float kMealMarginYd = 5.0f;
+
+    // The spread the leader keeps to one member. Measured from a camp, his own walk changes nothing: the plain gate.
+    inline float GateFor(float maxSpread, bool atMeal, bool fromCamp)
+    {
+        return atMeal && !fromCamp ? std::max(maxSpread - kMealMarginYd, maxSpread * 0.5f) : maxSpread;
+    }
 
     // One member as the leader reads it. distToTank: the same 3D distance the gate measures; gateSpread: the spread
     // the leader enforces (DcPartyState::GetSpreadGate, tank-anchored).

@@ -337,7 +337,7 @@ bool DungeonClearFollowTankAction::YieldsToLoot()
     // IsAnyPartyMemberLooting true, stalling the whole party on it.
     DcLootPolicy::MaybeGiveUpCampedLoot(botAI, DC_LOOT_CAMP_TIMEOUT_MS, DC_LOOT_GIVEUP_TTL_MS);
     DcLootClockRules::Clock& lootClock = context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get().lootClock;
-    bool const lootYield = AI_VALUE(bool, DcKey::Stock::HasAvailableLoot) || AI_VALUE(bool, DcKey::Stock::CanLoot);
+    bool const lootYield = DcPartyState::YieldsToOwnLoot(bot, lootClock.armed);
     uint32 const lootNow = getMSTime();
     DcLootClockRules::Result const lootClockResult =
         DcLootClockRules::Step(lootClock, lootNow, lootYield, DC_LOOT_YIELD_TIMEOUT_MS);
@@ -876,7 +876,7 @@ bool DungeonClearCampHoldActionBase::Execute(Event /*event*/)
         DcLootPolicy::MaybeSkipUnworthyLoot(botAI);
         DcLootPolicy::MaybeGiveUpCampedLoot(botAI, DC_LOOT_CAMP_TIMEOUT_MS, DC_LOOT_GIVEUP_TTL_MS);
         DcLootClockRules::Clock& lootClock = context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get().lootClock;
-        bool const lootYield = AI_VALUE(bool, DcKey::Stock::HasAvailableLoot) || AI_VALUE(bool, DcKey::Stock::CanLoot);
+        bool const lootYield = DcPartyState::YieldsToOwnLoot(bot, lootClock.armed);
         uint32 const nowMs = getMSTime();
         DcLootClockRules::Result const lootClockResult =
             DcLootClockRules::Step(lootClock, nowMs, lootYield, DC_LOOT_YIELD_TIMEOUT_MS);

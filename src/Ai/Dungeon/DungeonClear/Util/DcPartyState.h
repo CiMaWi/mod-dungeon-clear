@@ -199,6 +199,11 @@ public:
     // looting; the caller bounds the wait with a commit-timeout.
     static bool IsAnyPartyMemberLooting(Player* bot);
 
+    // The same question of a follower about itself, so its loot yield ends when
+    // the leader's wait for it does; it follows and keeps the loot for later.
+    // `yielded`: it yielded the call before (for the line that names the end).
+    static bool YieldsToOwnLoot(Player* follower, bool yielded);
+
     // Dungeons WD28: whether any living bot member on the bot's map, the bot
     // itself included, is handing in a quest at an ender inside (DcHandIn::
     // Waiting: a quest picked and its window open, so the wait ends at
