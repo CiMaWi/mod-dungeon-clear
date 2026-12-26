@@ -14,8 +14,7 @@ class Player;
 // Where a bot stands against the floor (pathing-instances PI2). Map thread only.
 namespace DcFloorPlace
 {
-    // The floor the bots walk, by the core's constants. A search that must not cross what a running game event closes
-    // wraps it in Acore::EventFloor::Filter.
+    // The floor the bots walk, by the core's constants.
     dtQueryFilter BotFloor();
 
     // The point of the navmesh under a bot, within the core's place bound (CORNER_PATH_PLACE_YARDS); false when there
