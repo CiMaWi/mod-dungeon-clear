@@ -304,17 +304,17 @@ namespace
     // Once the first voidwalker dies the gate reads GO_STATE_ACTIVE, this goes
     // false and the event latches done — which is also how a saved instance
     // whose gate is already open never re-runs it.
-    // Judged where the gate is found, whatever its state (dungeons WJ19).
-    bool SfkSorcererGateFound(Player* bot, AiObjectContext* /*context*/)
-    {
-        return bot->FindNearestGameObject(SFK_SORCERER_GATE, SFK_VOIDWALKER_SCAN) != nullptr;
-    }
-
     bool SfkSorcererGate(Player* bot, AiObjectContext* /*context*/)
     {
         GameObject* gate = bot->FindNearestGameObject(SFK_SORCERER_GATE, SFK_VOIDWALKER_SCAN);
         if (!gate || gate->GetGoState() != GO_STATE_READY)
             return false;  // not in the room yet, or the gate is already open
         return DcTargeting::FindLiveCreatureOnMap(bot, SFK_FENRUS) == nullptr;
+    }
+
+    // Judged where the gate is found, whatever its state (dungeons WJ19).
+    bool SfkSorcererGateFound(Player* bot, AiObjectContext* /*context*/)
+    {
+        return bot->FindNearestGameObject(SFK_SORCERER_GATE, SFK_VOIDWALKER_SCAN) != nullptr;
     }
 }

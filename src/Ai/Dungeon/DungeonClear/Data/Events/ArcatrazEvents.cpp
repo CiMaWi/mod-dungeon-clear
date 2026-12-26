@@ -186,12 +186,6 @@ namespace
     // no 20879 in it at all, and a Soul-Eater-only condition would never fire —
     // leaving exactly the freeze this event exists to prevent, in the one case
     // that matters most (three Deathbringers is also the worst aura stack).
-    // Judged by the distance to the room, not by the search for its creatures (dungeons WJ19).
-    bool ArcEredarRoomNear(Player* bot, AiObjectContext* /*context*/)
-    {
-        return bot && bot->GetDistance(ARC_SOUL_EATER_X, ARC_SOUL_EATER_Y, ARC_SOUL_EATER_Z) <= ARC_SOUL_EATER_JUDGE;
-    }
-
     bool ArcEredarRoom(Player* bot, AiObjectContext* /*context*/)
     {
         if (!bot)
@@ -200,6 +194,12 @@ namespace
             return true;
         return bot->FindNearestCreature(ARC_DEATHBRINGER, ARC_SOUL_EATER_SCAN,
                                         /*alive*/ true) != nullptr;
+    }
+
+    // Judged by the distance to the room, not by the search for its creatures (dungeons WJ19).
+    bool ArcEredarRoomNear(Player* bot, AiObjectContext* /*context*/)
+    {
+        return bot && bot->GetDistance(ARC_SOUL_EATER_X, ARC_SOUL_EATER_Y, ARC_SOUL_EATER_Z) <= ARC_SOUL_EATER_JUDGE;
     }
 }
 
