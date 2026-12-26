@@ -5,6 +5,7 @@
 
 #include "DcHoldTrace.h"
 
+#include "DcClock.h"
 #include "Ai/Dungeon/DungeonClear/DcApproachState.h"
 #include "Ai/Dungeon/DungeonClear/DcPullContext.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
@@ -122,7 +123,7 @@ void DcHoldTrace::Note(Player* leader)
     DcApproachState const& appr = ctx->GetValue<DcApproachState&>(DcKey::ApproachState)->Get();
     auto const graceOver = [now](uint32 since)
     {
-        return since && now >= since && now - since >= DC_FLAGGED_NO_ENGAGE_GRACE_MS;
+        return since && DcStampReached(since, now) && now - since >= DC_FLAGGED_NO_ENGAGE_GRACE_MS;
     };
     DcPullContext const& pull = ctx->GetValue<DcPullContext&>(DcKey::PullContext)->Get();
     bool const engaged = DcCombatFlag::AnyPartyEngagement(leader);

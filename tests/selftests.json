@@ -1,6 +1,16 @@
 {
     "tests": [
         {
+            "file": "dc-clock-wrap-selftest.cpp",
+            "includes": [
+                "src",
+                "{core}/src/common",
+                "{core}/deps/g3dlite/include",
+                "{core}/src/server/game/Entities/Object"
+            ],
+            "success": "dc-clock-wrap: \\d+ passed, 0 failed"
+        },
+        {
             "file": "dc-run-rows-selftest.cpp",
             "includes": [
                 "src"

@@ -7,7 +7,7 @@
 
 #include <cmath>
 
-#include "DetourExtended.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcFloorPlace.h"
 #include "DetourNavMesh.h"
 #include "DetourNavMeshQuery.h"
 #include "Map.h"
@@ -32,11 +32,9 @@ NavmeshSnap::Result NavmeshSnap::Snap(Map const* map, float x, float y, float z,
     if (!navMesh || !query)
         return result;
 
-    // Simple ground/water filter — matches the player branch of
-    // PathGenerator::CreateFilter so we snap to polys a player can stand on.
-    dtQueryFilterExt filter;
-    filter.setIncludeFlags(NAV_GROUND | NAV_WATER | NAV_MAGMA);
-    filter.setExcludeFlags(0);
+    // The bots' floor less what a running game event closes, as the core's search takes it.
+    MMAP::MeshTables const* tables = coll.GetMMapData().GetMeshTables();
+    Acore::EventFloor::Filter const filter(DcFloorPlace::BotFloor(), tables ? &tables->events : nullptr);
 
     // World (x, y, z) maps to detour (y, z, x).
     float const point[3] = { y, z, x };

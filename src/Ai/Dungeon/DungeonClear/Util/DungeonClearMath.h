@@ -13,6 +13,7 @@
 #include <limits>
 #include <vector>
 
+#include "DcClock.h"
 #include "DcRoomClearRules.h"
 #include "G3D/Vector3.h"
 #include "Position.h"
@@ -759,10 +760,10 @@ namespace DungeonClearMath
         }
         if (sinceMs == 0)
             sinceMs = now ? now : 1;   // arm; avoid the 0 "unarmed" sentinel on ms 0
-        // `now >= sinceMs` guards the unsigned subtraction: false only on the ms-0
-        // arming tick (sinceMs nudged to 1) or a backward clock step / getMSTime wrap,
-        // where "no time has elapsed yet" is the right answer.
-        return now >= sinceMs && (now - sinceMs) >= timeoutMs;
+        // Guards the unsigned subtraction: false only on the ms-0 arming tick (sinceMs
+        // nudged to 1) or a backward clock step, where "no time has elapsed yet" is the
+        // right answer.
+        return DcStampReached(sinceMs, now) && (now - sinceMs) >= timeoutMs;
     }
 
     // Flagged-in-combat driving gate (pure, streak clock by reference).
@@ -813,9 +814,9 @@ namespace DungeonClearMath
             return true;
         if (sinceMs == 0)
             sinceMs = now ? now : 1;   // arm; avoid the 0 "unarmed" sentinel on ms 0
-        // `now >= sinceMs` guards the unsigned subtraction against a backward clock
-        // step / getMSTime wrap, where "no time has elapsed yet" is the right answer.
-        return now >= sinceMs && (now - sinceMs) >= graceMs;
+        // Guards the unsigned subtraction against a backward clock step, where "no time
+        // has elapsed yet" is the right answer.
+        return DcStampReached(sinceMs, now) && (now - sinceMs) >= graceMs;
     }
 
     // The conditional-event rung's combat gate (pure).
@@ -937,9 +938,9 @@ namespace DungeonClearMath
         }
         if (timeoutMs == 0)
             return true;
-        // `now >= sinceMs` guards the unsigned subtraction against a backward clock
-        // step / getMSTime wrap, where "no time has elapsed" is the right answer.
-        return !(now >= sinceMs && (now - sinceMs) >= timeoutMs);
+        // Guards the unsigned subtraction against a backward clock step, where "no time
+        // has elapsed" is the right answer.
+        return !(DcStampReached(sinceMs, now) && (now - sinceMs) >= timeoutMs);
     }
 
     // --- chase leash -------------------------------------------------------
@@ -1012,9 +1013,9 @@ namespace DungeonClearMath
             return ChaseVerdict::GiveUp;
         if (holdSince == 0)
             holdSince = now ? now : 1;   // arm; avoid the 0 "unarmed" sentinel on ms 0
-        // `now >= holdSince` guards the unsigned subtraction against a backward
-        // clock step / getMSTime wrap, where "no time has elapsed" is right.
-        if (now >= holdSince && (now - holdSince) >= holdMs)
+        // Guards the unsigned subtraction against a backward clock step, where "no time
+        // has elapsed" is right.
+        if (DcStampReached(holdSince, now) && (now - holdSince) >= holdMs)
             return ChaseVerdict::GiveUp;
         return ChaseVerdict::Hold;
     }

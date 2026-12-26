@@ -140,7 +140,7 @@ ObjectGuid DungeonClearBlockingDoorValue::Calculate()
         return ObjectGuid::Empty;
 
     ChunkedPathfinder::Result const& path =
-        AI_VALUE(ChunkedPathfinder::Result&, DcKey::LongPath);
+        context->GetValue<ChunkedPathfinder::Result&>(DcKey::LongPath)->Get();
     if (!path.reachable || path.segments.empty())
         return ObjectGuid::Empty;
 
@@ -176,7 +176,7 @@ ObjectGuid DungeonClearBlockingDoorValue::Calculate()
     // as corridor-blocking. Script-only, so the run auto-paused mid-encounter
     // and died on the 60s pause watchdog with the flames half doused.
     std::optional<DungeonBossInfo> const next =
-        AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);
+        context->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Get();
     if (next.has_value() &&
         context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get().longPathTargetEntry !=
             next->entry)

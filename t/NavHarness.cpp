@@ -134,8 +134,8 @@ namespace DcNavHarness
         // PathGenerator's floor for a bot (CreateFilter)
         void SetBotFloor(dtQueryFilter& filter)
         {
-            filter.setIncludeFlags(NAV_GROUND | NAV_WATER | MMAP::NAV_MOVING_FLOORS);
-            filter.setExcludeFlags(NAV_MAGMA | NAV_SLIME | NAV_GROUND_STEEP);
+            filter.setIncludeFlags(MMAP::CORNER_FLOOR_INCLUDE);
+            filter.setExcludeFlags(MMAP::CORNER_FLOOR_EXCLUDE);
         }
 
         // PathGenerator's place rule: the low box first, then the high one, at most CORNER_PATH_PLACE_YARDS off

@@ -21,7 +21,7 @@ namespace DungeonClearApproach
         if (o.canPursue && o.pursuitFailTicks < o.pursuitFailLimit)
             return Verdict::Pursue;
 
-        // 3. No navigable long-path: try an off-mesh nudge, then a swim, then stall.
+        // 3. No navigable long-path: try the step back to the floor, then a swim, then stall.
         if (!o.pathReachable)
         {
             if (o.allowRecoveryMoves && o.startFarFromPoly)

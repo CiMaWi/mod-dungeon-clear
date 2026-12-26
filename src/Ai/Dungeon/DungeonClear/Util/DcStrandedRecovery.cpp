@@ -190,7 +190,7 @@ namespace DcStrandedRecovery
         appr.hasFloorPlace = true;
     }
 
-    // A driver off the floor whom no nudge moved (pathing-instances PI2): back to his own last place on it, by the
+    // A driver off the floor (pathing-instances PI2): back to his own last place on it, by the
     // stranded grant. False: not off the floor, or no place of this instance to go to.
     namespace
     {
@@ -222,7 +222,7 @@ namespace DcStrandedRecovery
                      bot->GetName(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
             return false;
         }
-        SetDown(bot, appr.floorPlace, "off the floor and no nudge moves");
+        SetDown(bot, appr.floorPlace, "off the floor");
         return true;
     }
 

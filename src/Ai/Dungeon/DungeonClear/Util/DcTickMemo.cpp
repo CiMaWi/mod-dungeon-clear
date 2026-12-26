@@ -124,7 +124,9 @@ void DcTickHeartbeat::Stamp(AiObjectContext* ctx)
     std::uint32_t const now = getMSTime();
     // Never store 0 — that is the "never ran" sentinel, and getMSTime() really
     // does return 0 for one millisecond every wrap.
-    ctx->GetValue<uint32>(DcKey::LastTickMs)->Set(now ? now : 1u);
+    // By handle: only a bot's own triggers stamp, on their own context
+    static ValueHandle const handle(DcKey::LastTickMs);
+    ctx->ById<uint32>(handle)->Set(now ? now : 1u);
 }
 
 std::uint32_t DcTickHeartbeat::LastMs(AiObjectContext* ctx)

@@ -8,6 +8,7 @@
 
 #include <cstdint>
 
+#include "DcClock.h"
 #include "Define.h"
 
 // PURE kernel for the Pit of Saron (map 658) Ymirjar gauntlet — the whole of
@@ -253,7 +254,8 @@ namespace DcPosGauntlet
             v.stallReported = false;
             v.waveArmedLatched = false;
         }
-        uint32 const inPhaseMs = in.nowMs >= v.phaseSinceMs ? in.nowMs - v.phaseSinceMs : 0;
+        uint32 const inPhaseMs =
+            DcStampReached(v.phaseSinceMs, in.nowMs) ? in.nowMs - v.phaseSinceMs : 0;
 
         // --- 3. the gather quorum --------------------------------------------
         //
@@ -417,7 +419,7 @@ namespace DcPosGauntlet
                 v.waveHoldSinceMs = in.nowMs;
 
             uint32 const standoffMs =
-                in.nowMs >= v.waveHoldSinceMs ? in.nowMs - v.waveHoldSinceMs : 0;
+                DcStampReached(v.waveHoldSinceMs, in.nowMs) ? in.nowMs - v.waveHoldSinceMs : 0;
             if (standoffMs < in.waveStandoffMs)
             {
                 v.holdStill = true;
@@ -454,7 +456,7 @@ namespace DcPosGauntlet
             v.gateHoldSinceMs = in.nowMs;
 
         uint32 const atGateMs =
-            in.nowMs >= v.gateHoldSinceMs ? in.nowMs - v.gateHoldSinceMs : 0;
+            DcStampReached(v.gateHoldSinceMs, in.nowMs) ? in.nowMs - v.gateHoldSinceMs : 0;
         v.stalled = in.gateStallMs && atGateMs >= in.gateStallMs;
 
         // ONCE PER GATE, not once per tick. A stall here is unrecoverable from
