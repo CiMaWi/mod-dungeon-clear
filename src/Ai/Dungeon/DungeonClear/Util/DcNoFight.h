@@ -18,6 +18,9 @@ namespace DcNoFight
     // One look of a member of a live run at what holds it, every kTickMs; both engines run it.
     void Tick(Player* bot);
 
+    // Invisible to the party or immune to players (DcNoFightRules::Hidden): not to be engaged until it comes out.
+    bool Hidden(Player* bot, Unit* unit);
+
     // Does this member leave the unit alone? A read of its own marks; false for a player without a bot AI.
     bool Is(Player* member, Unit const* unit);
 

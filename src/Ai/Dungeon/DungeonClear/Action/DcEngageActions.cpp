@@ -508,6 +508,13 @@ bool DungeonClearEngageActionBase::EngageDirect(Unit* target)
 
     DcMovement::StopBot(bot, DcMovement::Stop::Soft);
 
+    // Arrived at one that is hidden: wait beside it until it comes out, and do not touch it.
+    if (DcNoFight::Hidden(bot, target))
+    {
+        SetPhase(context, "waiting for " + std::string(target->GetName()) + " to come out");
+        return true;
+    }
+
     bot->SetSelection(target->GetGUID());
     if (!bot->HasInArc(CAST_ANGLE_IN_FRONT, target))
         ServerFacade::instance().SetFacingTo(bot, target);
@@ -1221,8 +1228,9 @@ bool DungeonClearEngageBossAction::Execute(Event event)
     // route's walkable end and engages from there; the ranged reach it, melee where the step allows.
     {
         Position standAt;
-        if (DcEngageGeometry::ReachForFight(bot, boss, &standAt, nullptr, /*searchSpot*/ true) ==
-            DcStuckCombatRules::Reach::FromRouteEnd)
+        if (!DcNoFight::Hidden(bot, boss) &&
+            DcEngageGeometry::ReachForFight(bot, boss, &standAt, nullptr, /*searchSpot*/ true) ==
+                DcStuckCombatRules::Reach::FromRouteEnd)
         {
             if (bot->GetExactDist(standAt) > DcStuckCombatRules::kAtStandSpot)
             {
@@ -1269,7 +1277,7 @@ bool DungeonClearEngageBossAction::Execute(Event event)
         }
         appr.bossWalkRefusedLastMs = now;
         float const dist = bot->GetExactDist(boss);
-        if (!DungeonClearMath::ShouldTagBossFromStandoff(
+        if (DcNoFight::Hidden(bot, boss) || !DungeonClearMath::ShouldTagBossFromStandoff(
                 /*walkRefused*/ true, bot->isMoving(), bot->IsWithinLOSInMap(boss), dist,
                 DC_BOSS_STANDOFF_TAG_RANGE, appr.bossWalkRefusedMs, now,
                 DC_BOSS_STANDOFF_TAG_GRACE_MS))
