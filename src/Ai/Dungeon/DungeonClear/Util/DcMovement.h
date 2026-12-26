@@ -6,7 +6,6 @@
 #ifndef _PLAYERBOT_DC_MOVEMENT_H
 #define _PLAYERBOT_DC_MOVEMENT_H
 
-#include "G3D/Vector3.h"
 #include "MoveSplineInitArgs.h"
 #include "Ai/Base/Value/LastMovementValue.h"
 
@@ -34,23 +33,6 @@ class PlayerbotAI;
 // method.
 namespace DcMovement
 {
-    // The endpoint of the last escort glide DC itself issued through SplinePath.
-    // mod-playerbots #2747 dispatches every multi-point MoveTo through
-    // MotionMaster::MoveSplinePath — an EscortMovementGenerator, the same generator
-    // DC's glides use — so "an ESCORT generator is running" stopped meaning "my
-    // glide is running". The stop helpers compare the live spline's final point
-    // against this before cancelling anything; stock's splines are left alone.
-    // (Pre-#2747 stock issued MovePoint, a POINT generator, and the check is moot.)
-    struct DcGlideRecord
-    {
-        bool issued = false;
-        G3D::Vector3 end;
-    };
-
-    // Is the ESCORT generator currently driving `bot` one DC issued (SplinePath)
-    // and still in flight? False for stock's own MoveSplinePath glides.
-    bool OwnsRunningEscort(Player* bot);
-
     // Stop strengths, by intent.
     enum class Stop
     {
@@ -100,6 +82,11 @@ namespace DcMovement
     // move it protects is over. Only call it for a bot that is not moving.
     void ReleaseMoveLock(Player* bot);
 
+    // Tells mod-playerbots' door of a glide of DC's own, right after its
+    // MoveSplinePath: the stop helpers know DC's glide by that record. Not an
+    // action's order (Owner::Glide), so by itself it keeps no order waiting.
+    void NoteGlide(PlayerbotAI* botAI, G3D::Vector3 const& end, MovementPriority priority);
+
     // Issue the upcoming polyline as ONE EscortMovementGenerator spline (the
     // continuous glide that replaces per-point stops). Absorbs the issuance
     // ritual that was hand-duplicated at the advance, swim, and pull-maneuver
@@ -118,7 +105,7 @@ namespace DcMovement
     bool DcMovementAllowed(PlayerbotAI* botAI);
 
     // Cancel a stale escort-spline glide of DC's OWN. No-op unless one of our
-    // glides is actually in flight (OwnsRunningEscort), so it never perturbs the
+    // glides is actually in flight (by the door's record), so it never perturbs the
     // LastMovement block at sites with no glide — and never touches a stock
     // spline: since mod-playerbots #2747 every multi-point stock MoveTo is an
     // escort glide too, and cancelling that before each DcMoveTo re-issue was a
