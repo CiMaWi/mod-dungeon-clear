@@ -12,6 +12,7 @@
 #include "Timer.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLootClockRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcProgressWatchdog.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcWalkHoldRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearMath.h"
 #include <algorithm>
 #include <limits>
@@ -105,11 +106,13 @@ struct DcApproachState
     // DungeonClearMath::ShouldYieldToEngageWalk.
     ObjectGuid engageWalkTarget;
     uint32 engageWalkMs = 0;
-    // Whether that walk-in is getting any nearer its target, and the targets
-    // given up on when it was not. See DungeonClearMath::EngageWalkGivenUp.
+    // Whether that walk-in is getting any nearer its target (DungeonClearMath::
+    // EngageWalkGivenUp), the leader's walk the movement layer leads, and the targets
+    // given up on by either (DcWalkHoldRules).
     ObjectGuid engageWalkWatchTarget;
     DungeonClearMath::WalkInWatch engageWalkWatch;
-    DcGiveUpList engageWalkGivenUp;
+    DcWalkHoldRules::Walk walkHold;
+    DcWalkHoldRules::Asides walkAsides;
     // The boss whose engage walk-in stock refused, since when (getMSTime, 0 = not
     // refused) and the latest refusal — a refusal that lapses restarts the window.
     // See DungeonClearMath::ShouldTagBossFromStandoff.

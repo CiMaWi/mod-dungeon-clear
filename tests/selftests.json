@@ -120,6 +120,13 @@
             "success": "dc-way-pull-rules: \\d+ passed, 0 failed"
         },
         {
+            "file": "dc-walk-hold-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-walk-hold-rules: \\d+ passed, 0 failed"
+        },
+        {
             "file": "dc-loot-clock-rules-selftest.cpp",
             "includes": [
                 "src"

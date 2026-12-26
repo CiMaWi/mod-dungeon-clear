@@ -16,6 +16,7 @@
 // and the call is then nothing.
 #if __has_include("Ai/Steering/Steering.h")
 #include "Ai/Steering/Steering.h"
+#include "Ai/Steering/SteeringStore.h"
 #define DC_HAS_WALK_GOAL 1
 #endif
 
@@ -53,6 +54,57 @@ namespace DcWalkGoal
         (void)botAI;
         (void)by;
         return false;
+#endif
+    }
+
+    // Whether the movement layer leads the bot round creatures, or holds it before them, for a walk: it refuses every
+    // order meanwhile
+    inline bool Leads(PlayerbotAI* botAI)
+    {
+#ifdef DC_HAS_WALK_GOAL
+        return Steering::Walks(botAI) && !Steering::Pulls(botAI);
+#else
+        (void)botAI;
+        return false;
+#endif
+    }
+
+    // The creature the layer's last answer to a walk was about: it goes round it or gave the walk up at it. Empty: none
+    inline ObjectGuid Before(PlayerbotAI* botAI)
+    {
+#ifdef DC_HAS_WALK_GOAL
+        return botAI->steering ? ObjectGuid(botAI->steering->walkCreature) : ObjectGuid::Empty;
+#else
+        (void)botAI;
+        return ObjectGuid::Empty;
+#endif
+    }
+
+    // After a walk's order was given: it ends at that place
+    inline void NoteEnd(PlayerbotAI* botAI, Position const& end)
+    {
+#ifdef DC_HAS_WALK_GOAL
+        Steering::NoteWalkEnd(botAI, end.GetPositionX(), end.GetPositionY(), end.GetPositionX(), end.GetPositionY(),
+                              end.GetPositionZ(), end);
+#else
+        (void)botAI;
+        (void)end;
+#endif
+    }
+
+    // The caller gives up the walk the layer leads: the bot is its own again, and the next order is taken
+    inline void Drop(PlayerbotAI* botAI)
+    {
+#ifdef DC_HAS_WALK_GOAL
+        if (!Leads(botAI))
+            return;
+        // Its own place is the end of no walk under way, also where the next goal stands beside the old one
+        Steering::WalkGoesTo(botAI, botAI->GetBot()->GetPosition());
+        // A glide along the route is no noted walk
+        if (Leads(botAI))
+            Steering::Clear(botAI, Steering::Source::Walk);
+#else
+        (void)botAI;
 #endif
     }
 }

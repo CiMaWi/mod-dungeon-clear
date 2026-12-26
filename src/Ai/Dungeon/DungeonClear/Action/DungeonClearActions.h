@@ -316,6 +316,7 @@ private:
     // Pre-route phases (boss snapshot only).
     Step TryEngageHold(AdvanceState const& st);
     Step TryEngageWalkYield(AdvanceState const& st);
+    Step TryRouteWalkYield();
     Step TryLootYield(AdvanceState const& st);
     Step TryHandInWait(AdvanceState const& st);
     Step TryBetweenPullsRest(AdvanceState const& st);

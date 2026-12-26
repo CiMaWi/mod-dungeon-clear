@@ -6,6 +6,7 @@
 #include "DcFirstContact.h"
 
 #include "DungeonClearUtil.h"   // DC_PULL_* log macros
+#include "Ai/Dungeon/DungeonClear/DcApproachState.h"
 #include "Ai/Dungeon/DungeonClear/DcPullContext.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
@@ -78,6 +79,9 @@ void DcFirstContact::OnEnterCombat(Player* bot, Unit* enemy)
     AiObjectContext* ctx = botAI->GetAiObjectContext();
     if (!ctx)
         return;
+
+    // Another pull began: what the leader had set aside may be chosen again (DcWalkHoldRules)
+    ownerAI->GetAiObjectContext()->GetValue<DcApproachState&>(DcKey::ApproachState)->Get().walkAsides.PullBegan();
 
     Creature const* asCreature = enemy->ToCreature();
     uint32 const entry = enemy->GetEntry();

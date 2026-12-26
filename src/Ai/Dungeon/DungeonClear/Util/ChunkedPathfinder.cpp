@@ -278,8 +278,13 @@ ChunkedPathfinder::Result ChunkedPathfinder::Build(Player* bot, uint32 mapId, ui
 
 bool ChunkedPathfinder::IsReachable(Player* bot, float tx, float ty, float tz)
 {
+    return YardsTo(bot, tx, ty, tz) >= 0.0f;
+}
+
+float ChunkedPathfinder::YardsTo(Player* bot, float tx, float ty, float tz)
+{
     if (!bot || !bot->IsInWorld())
-        return false;
+        return -1.0f;
 
     // The status of Build's first search alone: a way short of the target does not make it reachable.
     static std::atomic<PerformanceData*> row{nullptr};
@@ -289,5 +294,5 @@ bool ChunkedPathfinder::IsReachable(Player* bot, float tx, float ty, float tz)
     gen.CalculatePath(tx, ty, tz, false);
     RecordPerf(row, "dungeon reach", static_cast<uint64>(std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now() - began).count()));
-    return IsWay(gen);
+    return IsWay(gen) ? gen.getPathLength() : -1.0f;
 }

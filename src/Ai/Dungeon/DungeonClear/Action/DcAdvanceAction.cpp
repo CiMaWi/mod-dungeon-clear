@@ -675,6 +675,20 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::TryEngageWalkYield(Ad
     if (appr.engageWalkMs == 0)
         return Step::Continue;
 
+    // The movement layer leads that walk round creatures and refuses every order of ours: it goes on, whatever the
+    // trash scan names, until the pull begins, its way grows (DcWalkHoldRules) or the party has to wait
+    if (Unit* const led = DcWayPull::LedTarget(botAI, context))
+    {
+        if (DcWayPull::EndGrownWalk(botAI, context, led))
+            return Step::ReturnTrue;
+        Step const rest = TryBetweenPullsRest(st);
+        if (rest == Step::Continue)
+            return Step::ReturnTrue;
+        if (appr.partyNotReadyTicks > DC_PARTY_YIELD_DEBOUNCE_TICKS)
+            DcWalkGoal::Drop(botAI);
+        return rest;
+    }
+
     Unit* const target = appr.engageWalkTarget.IsEmpty()
                              ? nullptr
                              : ObjectAccessor::GetUnit(*bot, appr.engageWalkTarget);
@@ -691,6 +705,17 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::TryEngageWalkYield(Ad
     LOG_DEBUG("playerbots.dungeonclear",
               "[DC:{}] advance yielding to engage-trash walk-in on {} ({}ms old)",
               bot->GetName(), appr.engageWalkTarget.ToString(), nowMs - appr.engageWalkMs);
+    return Step::ReturnTrue;
+}
+
+// The same for a walk along the route: while the movement layer leads it, every order here is refused, so the ladder
+// below would only count refusals and halt the layer's own move.
+DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::TryRouteWalkYield()
+{
+    if (bot->IsInCombat() || !DcWalkGoal::Leads(botAI))
+        return Step::Continue;
+    if (!DcWayPull::EndGrownWalk(botAI, context, nullptr))
+        SetPhase(context, "moving");
     return Step::ReturnTrue;
 }
 
@@ -2274,7 +2299,10 @@ bool DungeonClearAdvanceAction::Execute(Event /*event*/)
         // commit change for the case where Advance is parked in a loot/rest yield
         // and never reaches this bookkeeping; clearing here covers the live path.
         ClearStall(context);
+        DcWalkGoal::Drop(botAI);
     }
+    if (Step s = TryRouteWalkYield(); s != Step::Continue)
+        return s == Step::ReturnTrue;
 
     // Single-observation approach tail (fable2 T2.2 / nav F10). ONE Observation
     // is assembled across three lazy stages that mirror the action's cost

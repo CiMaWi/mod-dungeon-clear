@@ -709,7 +709,8 @@ Unit* DcTargeting::WayPullTarget(Player* bot, AiObjectContext* ctx)
     for (DcWayPullRules::Held const& h : held)
     {
         ObjectGuid const guid(h.guid);
-        if (!h.pull || guid == aborted || appr.engageWalkGivenUp.Has(guid, getMSTime()))
+        if (!h.pull || guid == aborted ||
+            appr.walkAsides.Has(h.guid, bot->GetPositionX(), bot->GetPositionY(), getMSTime()))
             continue;
         Unit* const u = ObjectAccessor::GetUnit(*bot, guid);
         // Nobody can reach it (DcNoFight): kept, since it is an ordinary pull again once somebody can

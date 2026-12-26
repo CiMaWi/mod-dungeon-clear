@@ -22,10 +22,14 @@
 #include "Ai/Dungeon/DungeonClear/Data/BossPullbackRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/DcNeverTargetRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
+#include "Ai/Dungeon/DungeonClear/DcApproachState.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
+#include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcEngageGeometry.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWayPullRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DungeonClearTuning.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
 #include "Util/DcWalkGoalCompat.h"
 
@@ -128,7 +132,128 @@ namespace
         }
         context->GetValue<ObjectGuid>(DcKey::PullTarget)->Reset();
     }
+
+    DcApproachState& ApproachOf(AiObjectContext* context)
+    {
+        return context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get();
+    }
+
+    // Where the route leads: the next boss, alive where he stands, else his place
+    std::optional<Position> RouteGoal(Player* bot, AiObjectContext* context)
+    {
+        std::optional<DungeonBossInfo> const next =
+            context->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Get();
+        if (!next.has_value())
+            return std::nullopt;
+        if (next->kind == DungeonAnchorKind::Boss && !BossPullbackRegistry::Find(bot->GetMapId(), next->entry))
+            if (Creature const* const boss = DcTargeting::GetLiveBoss(bot, context, next->entry))
+                return boss->GetPosition();
+        return Position(next->x, next->y, next->z);
+    }
+
+    // For a walk that was given up without a creature named: the one the movement layer went round or stopped at, else
+    // the nearest on the way there that is not set aside. The nearest alone does not do: the layer goes round a
+    // creature beside the way too, so the same walk grew again and again
+    void TakeOnWay(PlayerbotAI* botAI, AiObjectContext* context, ObjectGuid before,
+                   std::optional<Position> const& goal)
+    {
+        Player* bot = botAI->GetBot();
+        DcWalkHoldRules::Asides const& asides = ApproachOf(context).walkAsides;
+        auto const aside = [&](ObjectGuid guid)
+        { return asides.Has(guid.GetRawValue(), bot->GetPositionX(), bot->GetPositionY(), getMSTime()); };
+        std::vector<ObjectGuid> by;
+        Movement::PointsArray way;
+        Unit const* const met = before ? ObjectAccessor::GetUnit(*bot, before) : nullptr;
+        if (met && met->ToCreature() && met->IsAlive() && !aside(before))
+            by.push_back(before);
+        else if (goal && DcEngageGeometry::ComputeCorridor(bot, goal->GetPositionX(), goal->GetPositionY(),
+                                                      goal->GetPositionZ(), way))
+        {
+            GuidVector candidates = context->GetValue<GuidVector>(DcKey::FarTargets)->Get();
+            if (candidates.empty())
+                candidates = context->GetValue<GuidVector>(DcKey::Stock::PossibleTargets)->Get();
+            std::erase_if(candidates, aside);
+            if (Unit const* const unit = DcTargeting::FindBlockingTrashCorridor(bot, way, DC_CORRIDOR_LOOKAHEAD,
+                                                                                DC_CORRIDOR_WIDTH, candidates))
+                by.push_back(unit->GetGUID());
+        }
+        Take(botAI, context, by);
+    }
 }  // namespace
+
+void DcWayPull::SetAside(PlayerbotAI* botAI, AiObjectContext* context, ObjectGuid target)
+{
+    Player* bot = botAI->GetBot();
+    DcApproachState& appr = ApproachOf(context);
+    appr.walkAsides.Add(target.GetRawValue(), bot->GetPositionX(), bot->GetPositionY(), getMSTime());
+    appr.engageWalkWatchTarget.Clear();
+    appr.engageWalkWatch = DungeonClearMath::WalkInWatch{};
+    appr.engageWalkTarget.Clear();
+    appr.engageWalkMs = 0;
+    appr.walkHold = {};
+    context->GetValue<ObjectGuid>(DcKey::EngageTrashTarget)->Set(ObjectGuid::Empty);
+    DcWalkGoal::Drop(botAI);
+}
+
+Unit* DcWayPull::LedTarget(PlayerbotAI* botAI, AiObjectContext* context)
+{
+    Player* bot = botAI->GetBot();
+    DcApproachState& appr = ApproachOf(context);
+    uint32 const now = getMSTime();
+    if (appr.engageWalkTarget.IsEmpty() || appr.engageWalkMs == 0 || bot->IsInCombat() ||
+        getMSTimeDiff(appr.engageWalkMs, now) > DC_ENGAGE_WALK_TICK_GAP_MS || !DcWalkGoal::Leads(botAI))
+        return nullptr;
+    Unit* const target = ObjectAccessor::GetUnit(*bot, appr.engageWalkTarget);
+    Creature const* const creature = target ? target->ToCreature() : nullptr;
+    if (!target || !target->IsAlive() || !bot->IsHostileTo(target) || (creature && creature->IsInEvadeMode()))
+    {
+        appr.engageWalkTarget.Clear();
+        appr.engageWalkMs = 0;
+        DcWalkGoal::Drop(botAI);
+        return nullptr;
+    }
+    appr.engageWalkMs = now ? now : 1;
+    DcWalkGoal::Note(botAI, target->GetGUID());
+    return target;
+}
+
+bool DcWayPull::EndGrownWalk(PlayerbotAI* botAI, AiObjectContext* context, Unit* target)
+{
+    Player* bot = botAI->GetBot();
+    std::optional<DungeonBossInfo> const next =
+        context->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Get();
+    std::optional<Position> const goal = target ? target->GetPosition() : RouteGoal(bot, context);
+    if (!goal || !next)
+        return false;
+    uint64 const id = target ? target->GetGUID().GetRawValue() : next->entry;
+    DcWalkHoldRules::Walk& walk = ApproachOf(context).walkHold;
+    uint32 const now = getMSTime();
+    if (!DcWalkHoldRules::Due(walk, id, now))
+        return false;
+    float const rest =
+        ChunkedPathfinder::YardsTo(bot, goal->GetPositionX(), goal->GetPositionY(), goal->GetPositionZ());
+    DcWalkHoldRules::Verdict const verdict = DcWalkHoldRules::Observe(
+        walk, {id, bot->GetPositionX(), bot->GetPositionY(), rest, bot->GetExactDist(*goal), now});
+    // Only a walk the layer leads is ended here: the driver's own have their ladders
+    if (verdict == DcWalkHoldRules::Verdict::Walk || !DcWalkGoal::Leads(botAI))
+        return false;
+
+    LOG_INFO("playerbots.dungeonclear",
+             "[DC:{}] walk ended: the way to {} {}, {:.1f}yd left, {:.1f}yd at its begin, {:.1f}yd walked{}",
+             bot->GetName(), target ? target->GetGUID().ToString() : next->name,
+             verdict == DcWalkHoldRules::Verdict::Grows ? "grows" : "goes too far round", rest, walk.beginYd,
+             walk.walkedYd, target ? ", set aside" : "");
+    ObjectGuid const before = DcWalkGoal::Before(botAI);
+    if (target)
+        SetAside(botAI, context, target->GetGUID());
+    else
+    {
+        walk = {};
+        DcWalkGoal::Drop(botAI);
+    }
+    TakeOnWay(botAI, context, before, goal);
+    return true;
+}
 
 void DcWayPull::Step(PlayerbotAI* botAI, AiObjectContext* context)
 {
@@ -136,7 +261,28 @@ void DcWayPull::Step(PlayerbotAI* botAI, AiObjectContext* context)
         return;
     std::vector<ObjectGuid> by;
     if (DcWalkGoal::TakeBlocked(botAI, by))
-        Take(botAI, context, by);
+    {
+        if (!by.empty())
+            Take(botAI, context, by);
+        else
+        {
+            // Creatures it could fight close the way together, and the layer names none of them: the walk-in's target
+            // is set aside, and the one it stopped at is taken (dungeons WJ29b)
+            Player* bot = botAI->GetBot();
+            DcApproachState const& appr = ApproachOf(context);
+            ObjectGuid const target =
+                appr.engageWalkMs && getMSTimeDiff(appr.engageWalkMs, getMSTime()) <= DC_ENGAGE_WALK_TICK_GAP_MS
+                    ? appr.engageWalkTarget
+                    : ObjectGuid::Empty;
+            Unit const* const unit = target ? ObjectAccessor::GetUnit(*bot, target) : nullptr;
+            LOG_INFO("playerbots.dungeonclear", "[DC:{}] way blocked by nobody named, walk to {}{}", bot->GetName(),
+                     target ? target.ToString() : "the next boss", target ? ": set aside" : "");
+            ObjectGuid const before = DcWalkGoal::Before(botAI);
+            if (target)
+                SetAside(botAI, context, target);
+            TakeOnWay(botAI, context, before, unit ? unit->GetPosition() : RouteGoal(bot, context));
+        }
+    }
 
     std::vector<DcWayPullRules::Held>& held = DcRun::Of(context).wayPulls;
     if (held.empty())

@@ -65,11 +65,10 @@ constexpr uint32 DC_LONGROUTE_DEFER_LIMIT = 20;
 constexpr uint32 DC_ENGAGE_WALK_YIELD_MS = 1000;
 
 // Engage-trash's walk-in gives a target up once it has not got any nearer for
-// this long, and leaves it alone for the second span
-// (DungeonClearMath::EngageWalkGivenUp). Eight seconds is ~50yd of walking at
-// run speed; a tick gap past the third restarts the measurement.
+// this long (DungeonClearMath::EngageWalkGivenUp) and sets it aside
+// (DcWalkHoldRules::Asides). Eight seconds is ~50yd of walking at run speed; a
+// tick gap past the second restarts the measurement.
 constexpr uint32 DC_ENGAGE_WALK_GIVEUP_MS = 8 * 1000;
-constexpr uint32 DC_ENGAGE_WALK_GIVEN_UP_MS = 60 * 1000;
 constexpr uint32 DC_ENGAGE_WALK_TICK_GAP_MS = 2 * 1000;
 
 // The boss engage's walk-in refused outright (DungeonClearMath::ShouldTagBossFromStandoff):

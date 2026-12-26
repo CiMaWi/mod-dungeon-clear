@@ -474,6 +474,8 @@ bool DungeonClearEngageActionBase::EngageDirect(Unit* target)
                                   target->GetPositionZ(),
                                   /*idle*/ false, /*react*/ false, /*normal_only*/ false,
                                   /*exact_waypoint*/ false, prio);
+        if (moved)
+            DcWalkGoal::NoteEnd(botAI, target->GetPosition());
 
         // Decisive approach: commit to one continuous run into range instead of
         // the old stutter-creep. MoveTo returns false on a DUPLICATE move (same
@@ -704,6 +706,11 @@ bool DungeonClearEngageTrashAction::Execute(Event /*event*/)
     if (!next.has_value())
         return false;
 
+    // A blocked walk's answer first: it may set the old target aside and name the next
+    DcWayPull::Step(botAI, context);
+    // The movement layer leads the walk to a target: it stays the target (DcWalkHoldRules)
+    Unit* const led = DcWayPull::LedTarget(botAI, context);
+
     ObjectGuid const stickyGuid =
         AI_VALUE(ObjectGuid, DcKey::EngageTrashTarget);
     Unit* sticky = ResolveStickyTrashTarget(bot, stickyGuid);
@@ -773,12 +780,12 @@ bool DungeonClearEngageTrashAction::Execute(Event /*event*/)
     //     (healer/DPS pulled aggro) beats a quiet sticky — "more reason to
     //     engage, not less" — so the tank doesn't wander toward a quiet mob
     //     while the healer gets clawed.
-    Unit* target = nullptr;
-    if (sticky && bot->GetDistance(sticky) <= DC_PROXIMITY_ENGAGE_RANGE)
+    Unit* target = led;
+    if (!target && sticky && bot->GetDistance(sticky) <= DC_PROXIMITY_ENGAGE_RANGE)
         target = sticky;
-    else if (nearestThreat)
+    else if (!target && nearestThreat)
         target = nearestThreat;
-    else
+    else if (!target)
         target = DcTargeting::WayPullTarget(bot, context);
 
     if (!target)
@@ -824,11 +831,12 @@ bool DungeonClearEngageTrashAction::Execute(Event /*event*/)
             target = fresh;
     }
 
-    // A target whose walk-in was given up (EngageWalkGivenUp below) is left to
-    // Advance until the give-up lapses; the trigger may well keep naming it.
+    // A target set aside (DcWalkHoldRules::Asides) is left to Advance until that
+    // lapses; the trigger may well keep naming it.
     DcApproachState& appr =
         context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get();
-    if (target && appr.engageWalkGivenUp.Has(target->GetGUID(), getMSTime()))
+    if (target && appr.walkAsides.Has(target->GetGUID().GetRawValue(), bot->GetPositionX(),
+                                      bot->GetPositionY(), getMSTime()))
         target = nullptr;
 
     if (!target)
@@ -873,7 +881,7 @@ bool DungeonClearEngageTrashAction::Execute(Event /*event*/)
     // CHUNKED router says is reachable, so a genuinely unreachable pack (across a gap,
     // behind a gate) still falls through to Advance rather than grinding at it.
     float const targetDist = bot->GetDistance(target);
-    if (targetDist > DC_ENGAGE_RANGE && !IsDirectlyReachable(bot, target))
+    if (!led && targetDist > DC_ENGAGE_RANGE && !IsDirectlyReachable(bot, target))
     {
         if (appr.longRouteDeferTarget != target->GetGUID())
         {
@@ -925,7 +933,8 @@ bool DungeonClearEngageTrashAction::Execute(Event /*event*/)
     // a patrol is a loop. Own the tick while holding so Advance can't glide the
     // tank past the very pack we are waiting on. GiveUp re-anchors and walks, so
     // this can only ever pace a chase, never refuse one.
-    switch (DcEngageGeometry::ChaseLeash(bot, context, target))
+    // A walk the movement layer leads is not held: its way round has its own bound.
+    switch (led ? DungeonClearMath::ChaseVerdict::Follow : DcEngageGeometry::ChaseLeash(bot, context, target))
     {
         case DungeonClearMath::ChaseVerdict::Hold:
             DcMovement::StopBot(bot, DcMovement::Stop::Hold);
@@ -943,7 +952,10 @@ bool DungeonClearEngageTrashAction::Execute(Event /*event*/)
     // A walk-in that is not getting any nearer is given up and the tick handed to
     // Advance (DungeonClearMath::EngageWalkGivenUp). Out of combat only: in a
     // fight the combat engine owns the tank and the gap is no measure of anything.
-    if (!bot->IsInCombat())
+    // On a way round the straight gap may grow for a while: the way is measured.
+    if (!bot->IsInCombat() && DcWayPull::EndGrownWalk(botAI, context, target))
+        return true;
+    if (!bot->IsInCombat() && !(led && bot->isMoving()))
     {
         uint32 const nowMs = getMSTime();
         if (appr.engageWalkWatchTarget != target->GetGUID())
@@ -958,17 +970,12 @@ bool DungeonClearEngageTrashAction::Execute(Event /*event*/)
         {
             LOG_INFO("playerbots.dungeonclear",
                      "[DC:{}] engage trash: walk-in on {} {} made no ground for {} ms "
-                     "({:.1f}yd, best {:.1f}yd) -> given up for {}s, advance resumes",
+                     "({:.1f}yd, best {:.1f}yd) -> set aside, advance resumes",
                      bot->GetName(), target->GetName(), target->GetGUID().ToString(),
                      nowMs - appr.engageWalkWatch.progressMs, bot->GetExactDist(target),
-                     appr.engageWalkWatch.bestDist, DC_ENGAGE_WALK_GIVEN_UP_MS / 1000);
-            appr.engageWalkGivenUp.Add(target->GetGUID(), nowMs, DC_ENGAGE_WALK_GIVEN_UP_MS);
-            appr.engageWalkWatchTarget.Clear();
-            appr.engageWalkWatch = DungeonClearMath::WalkInWatch{};
-            appr.engageWalkTarget.Clear();
-            appr.engageWalkMs = 0;
+                     appr.engageWalkWatch.bestDist);
+            DcWayPull::SetAside(botAI, context, target->GetGUID());
             appr.stuckCount = 0;  // the frozen walk-in was never Advance's own failure
-            context->GetValue<ObjectGuid>(DcKey::EngageTrashTarget)->Set(ObjectGuid::Empty);
             return false;
         }
     }
