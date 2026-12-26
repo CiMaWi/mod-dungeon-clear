@@ -56,7 +56,8 @@ GuidVector DungeonClearRoomTrashValue::Calculate()
         return out;
     }
 
-    std::optional<DungeonBossInfo> next = AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);
+    std::optional<DungeonBossInfo> next =
+        context->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Get();
     if (!next.has_value())
     {
         trackedBoss = 0;
@@ -186,7 +187,7 @@ GuidVector DungeonClearRoomTrashValue::Calculate()
     // (widen radius) vs "threat is neutral-but-near" (explicit member whitelist).
     std::map<uint32, uint32> diagHostileNear, diagNeutralNear;
 
-    GuidVector const& candidates = AI_VALUE(GuidVector, DcKey::FarTargets);
+    GuidVector const& candidates = context->GetValue<GuidVector>(DcKey::FarTargets)->Get();
     nCand = static_cast<uint32>(candidates.size());
     for (ObjectGuid const guid : candidates)
     {

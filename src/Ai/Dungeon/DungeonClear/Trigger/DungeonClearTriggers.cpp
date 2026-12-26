@@ -98,7 +98,9 @@ namespace
     // short-circuit on the first check. See DcLeaderSignal::FindLeaderTank.
     bool IsEnabled(AiObjectContext* context, Player* bot)
     {
-        if (!DcRun::Of(context).enabled || DcRun::Of(context).paused)
+        // By handle, not DcRun::Of: `context` is the trigger's own
+        DcRunState const& run = AI_VALUE(DcRunState&, DcKey::RunState);
+        if (!run.enabled || run.paused)
             return false;
         return DcLeaderSignal::IsDungeonClearLeader(bot);
     }
@@ -2147,7 +2149,9 @@ bool DungeonClearBreakStuckCombatTrigger::IsActive()
     // fight (in engage range, or closing on us). Short-circuit the path-querying holder
     // scan behind the two cheap reads: a real fight almost always trips
     // hasAttacker/hasVictim, and a fleeing/kiting party trips the reachable-holder
-    // test — either way we never run down the timer.
+    // test — either way we never run down the timer. The victim comes first: with one
+    // the verdict is fixed, and the attackers' sight rays are not cast (hasAttacker
+    // then reads false, unasked).
     //
     // An attacker only counts if the bot can SEE it. Stock AttackersValue drops
     // anything out of LOS, so an unseen attacker is one no playerbots action will
@@ -2156,8 +2160,8 @@ bool DungeonClearBreakStuckCombatTrigger::IsActive()
     // Reservists fell off his balcony and held the tank from the floor below for
     // 900s). Such an attacker still has a combat reference, so the holder scan
     // below picks it up and asks the right question of it: is it coming?
-    bool const hasAttacker = DcCombatFlag::HasSeenAttacker(bot);
     bool const hasVictim   = bot->GetVictim() != nullptr;
+    bool const hasAttacker = !hasVictim && DcCombatFlag::HasSeenAttacker(bot);
 
     // Second question, asked only once legitimacy passes: is that holder actually
     // COMING? An instanced creature never leashes, so a mob that tagged us and then

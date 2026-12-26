@@ -20,7 +20,8 @@ DungeonClearLiveBoss DungeonClearLiveBossValue::Calculate()
     if (!bot || !bot->IsInWorld())
         return out;
 
-    std::optional<DungeonBossInfo> next = AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);
+    std::optional<DungeonBossInfo> next =
+        context->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Get();
     if (!next.has_value())
         return out;
     out.entry = next->entry;
