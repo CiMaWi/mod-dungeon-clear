@@ -174,6 +174,25 @@ namespace DcEventStallRules
         return castStarted && sinceCastMs < kCastSettleMs;
     }
 
+    // The sweep that latches a conditional event whose completion only its own condition shows
+    // (DungeonEventExecutor::SweepCompletedConditionalEvents, dungeons WJ19). A condition is false both when the work
+    // is done and when the leader has walked out of its reach, so an event may say whether it can be judged from here
+    // (DungeonEvent::canJudge; one that names nothing always can). Where it cannot, the sweep leaves what it
+    // remembers, and a later look from near enough latches it or finds it due again.
+    enum class Sweep : uint8_t
+    {
+        Leave,     // nothing to note
+        Remember,  // due: a later not-due from within reach reads as done
+        Done,      // was due, is not, and this is a place to see that from: latch it
+    };
+
+    inline Sweep OnSweep(bool due, bool seenDue, bool canJudge)
+    {
+        if (due)
+            return Sweep::Remember;
+        return seenDue && canJudge ? Sweep::Done : Sweep::Leave;
+    }
+
     // The waits a drive path holds before the executor sees the step (dungeons WJ10). Each has a clock here, and when
     // it is over the path hands the executor a failure (DungeonEventExecutor::HandFailure): the retry and the end stay
     // the executor's. A clock adds up the time between two readings; a longer gap than `gapMs` (a fight, another

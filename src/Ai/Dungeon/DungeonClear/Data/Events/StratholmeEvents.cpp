@@ -287,12 +287,17 @@ namespace
     // farthest guard (68.8 yd), so a leader on his way to it stays inside.
     constexpr float STR_TIMMY_NEAR = 90.0f;
 
+    // Where the pack's state can be judged: the arming distance (dungeons WJ19).
+    bool StrTimmyCorner(Player* bot, AiObjectContext* /*context*/)
+    {
+        return bot && bot->GetDistance(STR_TIMMY_X, STR_TIMMY_Y, STR_TIMMY_Z) <= STR_TIMMY_NEAR;
+    }
+
     // DUE while the tank is near Timmy and one of the guard lives within the gate's radius of him. Reads false once
     // they are dead (he comes out), he is gone, or the tank is not yet near.
-    bool StrTimmyGated(Player* bot, AiObjectContext* /*context*/)
+    bool StrTimmyGated(Player* bot, AiObjectContext* context)
     {
-        if (!bot ||
-            bot->GetDistance(STR_TIMMY_X, STR_TIMMY_Y, STR_TIMMY_Z) > STR_TIMMY_NEAR)
+        if (!StrTimmyCorner(bot, context))
             return false;  // not in Timmy's corner yet — don't arm from afar
         Creature* timmy = DcTargeting::FindLiveCreatureOnMap(bot, STR_TIMMY);
         if (!timmy)
@@ -381,6 +386,7 @@ void RegisterStratholmeEvents(std::vector<DungeonEvent>& out)
     // boss anchor engages him. See the StrTimmyGated note.
     out.push_back(EventBuilder(329, 6, "Timmy the Cruel (clear his pack)")
                       .Conditional(&StrTimmyGated)
+                      .JudgedFrom(&StrTimmyCorner)
                       .PanelBeforeBoss(STR_TIMMY)
                       .ClearRadius(STR_TIMMY_X, STR_TIMMY_Y, STR_TIMMY_Z,
                                    STR_TIMMY_GUARD_RADIUS, STR_TIMMY_ZBAND)

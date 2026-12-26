@@ -1898,24 +1898,24 @@ void DungeonEventExecutor::SweepCompletedConditionalEvents(Player* bot,
         if (cleared.count(lk))
             continue;
 
-        if (ev->condition && ev->condition(bot, context))
-        {
-            // Currently due: remember we saw it active so a later transition to
-            // not-due reads as completion rather than not-yet-started.
+        using DcEventStallRules::Sweep;
+        bool const due = ev->condition && ev->condition(bot, context);
+        bool const wasDue = seenDue.count(lk) != 0;
+        bool const canJudge = !due && wasDue && (!ev->canJudge || ev->canJudge(bot, context));
+        Sweep const step = DcEventStallRules::OnSweep(due, wasDue, canJudge);
+        if (step == Sweep::Remember)
             seenDue.insert(lk);
-        }
-        else if (seenDue.count(lk))
+        else if (step == Sweep::Done)
         {
-            // Was due, now isn't, and the executor never latched it: its gating
-            // condition WAS the latch (e.g. a Stratholme ziggurat whose instance
-            // data flips 1 -> 2 the instant the Ash'ari Crystal topples, mid-
-            // combat, before the dormant executor can run its completion tick).
-            // Latch it so the folded panel note flips to (done) and — because the
-            // boss signature counts cleared.size() — the boss list re-pushes.
+            // Was due, now isn't, seen from within the event's reach, and the executor never latched it: its gating
+            // condition WAS the latch (e.g. a Stratholme ziggurat whose instance data flips 1 -> 2 the instant the
+            // Ash'ari Crystal topples, mid-combat, before the dormant executor can run its completion tick).
+            // Latch it so the folded panel note flips to (done) and — because the boss signature counts
+            // cleared.size() — the boss list re-pushes.
             cleared.insert(lk);
-            LOG_DEBUG("playerbots.dungeonclear",
-                      "[DC:{}] conditional event '{}' (id {}) completed via condition "
-                      "transition -> latched done", bot->GetName(), ev->name, ev->id);
+            LOG_INFO("playerbots.dungeonclear",
+                     "[DC:{}] conditional event '{}' (id {}) completed via condition transition -> latched done",
+                     bot->GetName(), ev->name, ev->id);
         }
     }
 }

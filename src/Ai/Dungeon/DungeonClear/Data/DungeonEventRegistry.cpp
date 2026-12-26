@@ -41,6 +41,12 @@ EventBuilder& EventBuilder::Conditional(EventCondition condition)
     return *this;
 }
 
+EventBuilder& EventBuilder::JudgedFrom(EventCondition canJudge)
+{
+    _ev.canJudge = std::move(canJudge);
+    return *this;
+}
+
 EventBuilder& EventBuilder::Optional()
 {
     _ev.required = false;

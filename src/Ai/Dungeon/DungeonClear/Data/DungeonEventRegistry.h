@@ -561,6 +561,8 @@ struct DungeonEvent
     EventActivation activation{EventActivation::Anchored};
     uint32 orderIndex{0};    // Anchored: the objective's encounter slot (doc only)
     EventCondition condition{};  // Conditional: the per-tick activation predicate
+    // Conditional: can the condition's "not due" be read as "done" from where the bot stands? Empty = always.
+    EventCondition canJudge{};
 
     // Difficulty gate. A HeroicOnly event never fires (and never surfaces in the
     // panel) on a normal run, and vice versa. For an ANCHORED event the primary
@@ -818,6 +820,10 @@ public:
 
     EventBuilder& Anchored(uint32 orderIndex);
     EventBuilder& Conditional(EventCondition condition);
+    // For a condition with a reach (a distance, a search for its door or gate, the boss that is next): it is false
+    // beyond that reach too, so the sweep latches the event done only where `canJudge` holds (see
+    // DungeonEvent::canJudge). It must not repeat the condition's own test of whether work is left.
+    EventBuilder& JudgedFrom(EventCondition canJudge);
     EventBuilder& Optional();
     EventBuilder& Repeatable();
     EventBuilder& Persistent();

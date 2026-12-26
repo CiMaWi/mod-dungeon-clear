@@ -39,6 +39,38 @@ int main()
     using DcEventStallRules::Next;
     using DcEventStallRules::Retry;
 
+    // The sweep's latch (dungeons WJ19): {due, can be judged from here} per look, the step expected. What was seen
+    // due is kept across the looks, as the context value keeps it across a wipe.
+    {
+        using DcEventStallRules::Sweep;
+        struct Look
+        {
+            bool due;
+            bool canJudge;
+            Sweep expected;
+            char const* what;
+        };
+        Look const looks[] = {
+            {false, true, Sweep::Leave, "never due: not done"},
+            {false, false, Sweep::Leave, "never due, far: not done"},
+            {true, true, Sweep::Remember, "due"},
+            {false, false, Sweep::Leave, "due, then far: not done"},
+            {false, false, Sweep::Leave, "still far: not done"},
+            {true, true, Sweep::Remember, "back and still due: due again"},
+            {false, false, Sweep::Leave, "a wipe, the leader at the entrance: not done"},
+            {false, false, Sweep::Leave, "on the way back: not done"},
+            {true, true, Sweep::Remember, "after the wipe: due again"},
+            {false, true, Sweep::Done, "due, near and cleared: done"},
+        };
+        bool seenDue = false;
+        for (Look const& look : looks)
+        {
+            Sweep const step = DcEventStallRules::OnSweep(look.due, seenDue, look.canJudge);
+            Check(step == look.expected, look.what);
+            seenDue = seenDue || step == Sweep::Remember;
+        }
+    }
+
     // The decision alone.
     Check(DcEventStallRules::Decide(false, true) == Next::Retry, "first failure, required: retry");
     Check(DcEventStallRules::Decide(false, false) == Next::Retry, "first failure, optional: retry");
