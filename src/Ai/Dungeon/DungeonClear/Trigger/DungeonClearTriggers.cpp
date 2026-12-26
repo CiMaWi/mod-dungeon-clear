@@ -1202,9 +1202,18 @@ bool DungeonClearStandTrigger::IsWayDue(DcRunState& run)
     DcStandRules::Aim(run.way, entry);
     run.way.lookMs = now;
 
-    // A boss that is there and reached: the way was found.
-    if (next && DcTickMemoAccess::AtBossEngage(bot, context, *next) &&
-        DcTargeting::GetLiveBoss(bot, context, entry))
+    // A target reached: the way was found. A boss must be there; an objective is reached at its place.
+    bool reached = false;
+    if (next && next->kind == DungeonAnchorKind::Objective)
+    {
+        float const radius = next->arriveRadius > 0.0f ? next->arriveRadius
+                                                       : DcSettings::GetFloat(bot, "ObjectiveArriveRadius");
+        reached = bot->GetExactDist(next->x, next->y, next->z) <= radius;
+    }
+    else if (next)
+        reached = DcTickMemoAccess::AtBossEngage(bot, context, *next) &&
+                  DcTargeting::GetLiveBoss(bot, context, entry);
+    if (reached)
     {
         run.way = {};
         return false;
