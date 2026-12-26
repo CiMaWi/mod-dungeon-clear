@@ -89,7 +89,8 @@ public:
     // The members of `target`'s pack that fight from afar, `target` among them: those spawned with it (formation,
     // linked respawn) and those within the camp's packmate reach. Empty: the camp needs no cover. Reads the bot's
     // target lists, no grid scan of its own.
-    static std::vector<Unit*> PackShooters(PlayerbotAI* botAI, Unit* target);
+    // `everyMember`: the whole pack, melee members too (the camp fight's log).
+    static std::vector<Unit*> PackShooters(PlayerbotAI* botAI, Unit* target, bool everyMember = false);
 
     // Picks the advanced-pull camp: a rally point `setback` yards BACK along the
     // already-cleared route, where the tank drags the pulled pack and the party

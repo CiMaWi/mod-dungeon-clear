@@ -986,7 +986,7 @@ namespace
     constexpr float kCampPackRadius = 12.0f;
 }  // namespace
 
-std::vector<Unit*> DcPullPlanner::PackShooters(PlayerbotAI* botAI, Unit* target)
+std::vector<Unit*> DcPullPlanner::PackShooters(PlayerbotAI* botAI, Unit* target, bool everyMember)
 {
     Player* bot = botAI ? botAI->GetBot() : nullptr;
     if (!bot || !target)
@@ -998,7 +998,7 @@ std::vector<Unit*> DcPullPlanner::PackShooters(PlayerbotAI* botAI, Unit* target)
 
     std::vector<Unit*> units{target};
     std::vector<DcWayPullRules::PackMember> members{
-        {true, 0.0f, 0.0f, DcEngageGeometry::IsRangedAttacker(bot, target)}};
+        {true, 0.0f, 0.0f, everyMember || DcEngageGeometry::IsRangedAttacker(bot, target)}};
 
     AiObjectContext* ctx = botAI->GetAiObjectContext();
     GuidVector const& farTargets = ctx->GetValue<GuidVector>(DcKey::FarTargets)->Get();
@@ -1015,7 +1015,7 @@ std::vector<Unit*> DcPullPlanner::PackShooters(PlayerbotAI* botAI, Unit* target)
                            sObjectMgr->GetLinkedRespawnGuid(c->GetGUID()) == target->GetGUID();
         units.push_back(c);
         members.push_back({bound, c->GetExactDist2d(target), c->GetPositionZ() - target->GetPositionZ(),
-                           DcEngageGeometry::IsRangedAttacker(bot, c)});
+                           everyMember || DcEngageGeometry::IsRangedAttacker(bot, c)});
     }
 
     std::vector<Unit*> shooters;

@@ -1083,8 +1083,11 @@ bool DungeonClearPullAction::Execute(Event /*event*/)
             // Record whether this is a line-of-sight pull (ranged pack, camp placed
             // to break LOS) so the addon status line can announce it. Mirrors the
             // gate inside ComputeSafeCamp.
-            pull.losPull = DcSettings::GetBool(bot, "PullRangedLosBreak") &&
-                           !DcPullPlanner::PackShooters(botAI, trash).empty();
+            std::vector<Unit*> const shooters = DcPullPlanner::PackShooters(botAI, trash);
+            pull.losPull = DcSettings::GetBool(bot, "PullRangedLosBreak") && !shooters.empty();
+            pull.packMembers.clear();
+            for (Unit* member : DcPullPlanner::PackShooters(botAI, trash, /*everyMember*/ true))
+                pull.packMembers.push_back(member->GetGUID());
 
             // The pack this pull is about. Survives EnterEngage so the Engage
             // cleanup can detect a fizzled drag (target alive + idle after the
@@ -2086,6 +2089,14 @@ namespace
             else
                 pull.fizzleTarget = ObjectGuid::Empty;  // count cleared by the kernel
             pull.pullTarget = ObjectGuid::Empty;
+
+            // Where the pack ended: a corpse lies where it fell.
+            for (ObjectGuid const guid : pull.packMembers)
+                if (Unit* const member = ObjectAccessor::GetUnit(*bot, guid))
+                    DC_PULL_INFO("[DC:{}] advanced-pull: pack member {} {} {} {:.1f}yd from camp", bot->GetName(),
+                                 guid.ToString(), DcEngageGeometry::IsRangedAttacker(bot, member) ? "ranged" : "melee",
+                                 member->IsAlive() ? "alive" : "dead", member->GetExactDist2d(&pull.camp));
+            pull.packMembers.clear();
 
             // End the pull-back session with the maneuver that opened it. The flag
             // is otherwise cleared only by Reset() — which runs on run teardown, not
