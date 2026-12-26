@@ -1281,6 +1281,7 @@ bool DcGoAction::Execute(Event event)
     skipped.erase(matched->entry);
 
     DcRun::Of(context).selectedBossEntry = matched->entry;
+    DcRun::Of(context).wayBossEntry = 0u;
 
     // Explicitly targeting a boss is a "go now" intent — clear any pause so the
     // tank actually starts moving toward it instead of holding.

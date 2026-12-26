@@ -149,6 +149,9 @@ struct DcRunState
     // cleared by dc on / dc off / dc skip and by his death.
     uint32      selectedBossEntry = 0;
 
+    // The override above when a boss in the way set it: he is taken out of turn, and the order stays where it was.
+    uint32      wayBossEntry = 0;
+
     // The creatures that blocked the driver's way, until they are gone (DcWayPull).
     std::vector<DcWayPullRules::Held> wayPulls;
 

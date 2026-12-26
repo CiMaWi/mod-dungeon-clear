@@ -122,6 +122,7 @@ namespace
             // The same override as `dc go`'s: his death or an authoritative completion ends it. The next tick reads
             // him, and the driver's boss change resets the approach
             run.selectedBossEntry = blocker.bossEntry;
+            run.wayBossEntry = blocker.bossEntry;
             facts.choiceTaken = true;
             nextValue->Reset();
         }

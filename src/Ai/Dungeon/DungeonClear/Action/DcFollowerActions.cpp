@@ -1447,7 +1447,9 @@ bool DungeonClearAssistCampActionBase::Execute(Event /*event*/)
         bot->SetSelection(target->GetGUID());
         context->GetValue<Unit*>(DcKey::Stock::CurrentTarget)->Set(target);
     }
-    if (!bot->IsInCombat())
+    // With the target itself: a fight with something else leaves a far target one the engine drops, seeded again each
+    // tick
+    if (!bot->IsInCombatWith(target))
         bot->SetInCombatWith(target);
 
     // This action is registered under two names — "...assist camp combat" runs in the

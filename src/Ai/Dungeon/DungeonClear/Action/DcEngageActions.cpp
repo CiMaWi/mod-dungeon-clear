@@ -54,6 +54,7 @@
 #include "Ai/Dungeon/DungeonClear/Data/DungeonClearRouteRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonEventRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcEngageGeometry.h"
 #include "Ai/Dungeon/DungeonClear/Data/RoomAggroRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Overrides/ObjectiveHookRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
@@ -1039,11 +1040,14 @@ bool DungeonClearEngageBossAction::Execute(Event event)
         return false;
     }
 
+    // A boss that already fights the party passes both gates below: there is no pull left to hold back
+    bool const bossFights = DcEngageGeometry::FightsParty(bot, boss);
+
     // RAID MUSTER (Plan C): the full-stop stage/top-off/rebuff gate, ahead of
     // Wait-at-Boss so a human's resume finds the raid already staged and
     // buffed. Holds the tick (Soft stop keeps the tank parked at the standoff)
     // until the muster kernel reads Ready.
-    if (DcRaidMuster::Holds(bot, botAI, context, *next))
+    if (!bossFights && DcRaidMuster::Holds(bot, botAI, context, *next))
     {
         DcMovement::StopBot(bot, DcMovement::Stop::Soft);
         return true;
@@ -1062,7 +1066,7 @@ bool DungeonClearEngageBossAction::Execute(Event event)
         in.enabled = DcSettings::GetBool(bot, "WaitAtBoss");
         in.nextIsBoss = next->kind == DungeonAnchorKind::Boss;
         in.paused = DcRun::Of(context).paused;
-        in.inCombat = bot->IsInCombat();
+        in.inCombat = bossFights || bot->IsInCombat();
         in.bossGuid = boss->GetGUID().GetRawValue();
         in.lastWaitedGuid = DcRun::Of(context).waitedBossGuid.GetRawValue();
         if (DcWaitAtBossDecision::Decide(in).shouldAutoPause)
