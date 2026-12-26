@@ -81,10 +81,9 @@ namespace DcMovement
     // stopping the bot or touching any generator.
     //
     // The framework refuses a later move whose priority is not STRICTLY GREATER
-    // than the one on record for as long as that record says the move lasts —
-    // before mod-playerbots #2747 as the delay window every MoveTo armed, after it
-    // as a hold (stock still arms MOVEMENT_FORCED holds from SetNextMovementDelay,
-    // and our own SplinePath records one). Everything the pull issues is
+    // than the one on record while that walk is under way, and while a hold lasts
+    // (stock arms MOVEMENT_FORCED holds from SetNextMovementDelay, and our own
+    // SplinePath records one). Everything the pull issues is
     // MOVEMENT_COMBAT, so one leg's leftover block silently refuses the
     // NEXT leg for the remainder of its budget — the tank stands in the pack it
     // just aggroed instead of turning and running home. Stop::Hold / Stop::HardPin
@@ -105,8 +104,8 @@ namespace DcMovement
     // continuous glide that replaces per-point stops). Absorbs the issuance
     // ritual that was hand-duplicated at the advance, swim, and pull-maneuver
     // sites: stand up, interrupt any cast, MoveSplinePath, then record a
-    // NORMAL-priority LastMovement sized to the window travel time (a delay window
-    // before mod-playerbots #2747, a hold after it; for priority arbitration only
+    // NORMAL-priority LastMovement with a hold sized to the window travel time (for
+    // priority arbitration only
     // — the re-issue guards key off splineRunning, not this duration). `pts` must
     // hold the live position at [0] and at least one more
     // point. Returns true iff the spline was issued (pts.size() >= 2).

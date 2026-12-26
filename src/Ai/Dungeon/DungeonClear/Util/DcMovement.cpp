@@ -4,7 +4,6 @@
  */
 
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcPbCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 
 #include <algorithm>
@@ -23,16 +22,14 @@ namespace DcMovement
     // Drop the escort spline's arbitration block. When the spline was issued,
     // SplinePath recorded it with a duration sized to the window travel time
     // (capped at maxWaitForMove, up to ~5s), and the framework refuses an
-    // equal-or-lower priority move for that long — as a delay window before
-    // mod-playerbots #2747, as a hold after it. After a glide is halted the bot
+    // equal-or-lower priority move for that long. After a glide is halted the bot
     // would otherwise idle for the remainder of that duration before the next
-    // move is accepted. DcPbCompat spells the clear for both versions.
+    // move is accepted. A stock walk under way stops keeping others waiting too.
     static void ZeroLastMovementWait(Player* bot)
     {
         if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot))
             if (AiObjectContext* ctx = botAI->GetAiObjectContext())
-                DcPbCompat::ClearMovementHold(
-                    ctx->GetValue<LastMovement&>(DcKey::Stock::LastMovement)->Get());
+                ctx->GetValue<LastMovement&>(DcKey::Stock::LastMovement)->Get().Release();
     }
 
     static DcGlideRecord* GlideRecordOf(Player* bot)
@@ -94,8 +91,8 @@ namespace DcMovement
             if (AiObjectContext* ctx = botAI->GetAiObjectContext())
             {
                 LastMovement& last = ctx->GetValue<LastMovement&>(DcKey::Stock::LastMovement)->Get();
-                DcPbCompat::ClearMovementHold(last);
-                last.msTime        = 0;
+                last.Release();
+                last.msTime = 0;
             }
     }
 
@@ -261,16 +258,15 @@ namespace DcMovement
         // duration, so its only remaining job is priority arbitration; sizing it to
         // the window travel time keeps it a faithful "this move lasts ~this long"
         // for the framework's other movement consumers without gating our re-issue.
-        // It is recorded as a delay window before mod-playerbots #2747 and as a
-        // hold after it (DcPbCompat::RecordMovement) — the same gate either way.
+        // The glide does not pass mod-playerbots' door, so it is a hold at
+        // its priority.
         float const runSpeed = std::max(0.1f, bot->GetSpeed(MOVE_RUN));
         float delay = 1000.0f * (windowLen / runSpeed);
         delay = std::min(delay, static_cast<float>(DC_PB_CONFIG(MaxWaitForMove, maxWaitForMove)));
         delay = std::max(delay, static_cast<float>(DC_PB_CONFIG(ReactDelay, reactDelay)));
 
         G3D::Vector3 const& dest = pts.back();
-        DcPbCompat::RecordMovement(
-            botAI->GetAiObjectContext()->GetValue<LastMovement&>(DcKey::Stock::LastMovement)->Get(),
+        botAI->GetAiObjectContext()->GetValue<LastMovement&>(DcKey::Stock::LastMovement)->Get().Set(
             bot->GetMapId(), dest.x, dest.y, dest.z, bot->GetOrientation(), delay, recordPrio);
 
         // The cadence of these lines IS the step-pause signature: consecutive
