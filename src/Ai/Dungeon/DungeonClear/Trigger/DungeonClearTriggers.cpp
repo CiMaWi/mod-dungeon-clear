@@ -2016,65 +2016,6 @@ bool DungeonClearObjectiveEngageCombatTrigger::IsActive()
                                          c->GetPositionZ());
 }
 
-bool DungeonClearBossStandSpotTrigger::IsActive()
-{
-    // IsEnabled also gates leader-only + live/unpaused run. Combat engine only. The spot is searched once per boss,
-    // by the non-combat at-boss engage or here, whichever meets the boss's fight first (WD17-ii round 4: the tank was
-    // pulled into the boss's adds right after the at-boss gate opened); once searched, the cheap reads end it.
-    if (!IsEnabled(context, bot))
-        return false;
-    if (!bot || bot->isDead() || !bot->IsInCombat())
-        return false;
-    // The boss: the next one when it fights the party; else a dungeon boss among the tank's combat holders that does,
-    // one the route passes before the next (DM east section 1's route passes section 2's boss, which fights the party
-    // from its surface; nobody else takes a boss that is not the next one: the pull planner leaves bosses to the
-    // at-boss path).
-    std::optional<DungeonBossInfo> next = AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);
-    Creature* boss = next.has_value() && next->kind == DungeonAnchorKind::Boss
-                         ? DcTargeting::GetLiveBoss(bot, context, next->entry)
-                         : nullptr;
-    if (boss && !DcEngageGeometry::FightsParty(bot, boss))
-        boss = nullptr;
-    if (!boss)
-    {
-        for (auto const& kv : bot->GetCombatManager().GetPvECombatRefs())
-        {
-            Unit* const other = kv.second ? kv.second->GetOther(bot) : nullptr;
-            Creature* const c = other ? other->ToCreature() : nullptr;
-            if (c && c->IsAlive() && c->GetMap() == bot->GetMap() &&
-                DcTargeting::IsDungeonBossEntry(context, c->GetEntry()) && DcEngageGeometry::FightsParty(bot, c))
-            {
-                boss = c;
-                break;
-            }
-        }
-    }
-    if (!boss)
-        return false;
-    DcStuckCombatRules::StandSpot const& spot = DcRun::Of(context).standSpot;
-    bool const searched = !DcStuckCombatRules::StandSpotDue(spot, boss->GetGUID().GetRawValue());
-    // Trace (dungeons WD23-iii): DM east's section-2 fight drags on until the party dies of the adds, the cause not
-    // read yet. Every 10 s of a fight with a boss that has a stand spot: its health, whether it can reach its victim
-    // (a creature that cannot regains health), and the tank's place.
-    if (searched && spot.found && !DcRun::Of(context).Throttled(DcThrottle::BossFightTrace, 10000))
-    {
-        Unit const* const victim = boss->GetVictim();
-        LOG_INFO("playerbots.dungeonclear",
-                 "[DC:{}] boss fight trace: {} hp {:.0f}% cannotReach={} evading={} victim={} | tank {:.1f}yd from it, "
-                 "{:.1f}yd off the stand spot, melee={}",
-                 bot->GetName(), boss->GetName(), boss->GetHealthPct(), boss->CanNotReachTarget() ? 1 : 0,
-                 boss->IsInEvadeMode() ? 1 : 0, victim ? victim->GetName() : "none", bot->GetExactDist(boss),
-                 bot->GetExactDist(spot.x, spot.y, spot.z), bot->IsWithinMeleeRange(boss) ? 1 : 0);
-    }
-    auto const offSpot = [&]()
-    { return spot.found && bot->GetExactDist(spot.x, spot.y, spot.z) > DcStuckCombatRules::kAtStandSpot; };
-    if (searched && !offSpot())
-        return false;
-    return DcEngageGeometry::ReachForFight(bot, boss, nullptr, nullptr, /*searchSpot*/ true) ==
-               DcStuckCombatRules::Reach::FromRouteEnd &&
-           offSpot();
-}
-
 namespace
 {
     // Is the bot's combat explained by something we must RESPECT (so it is NOT a
