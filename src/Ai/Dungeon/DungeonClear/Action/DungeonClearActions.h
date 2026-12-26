@@ -152,6 +152,12 @@ protected:
     // inherits the skirt without its own copy.
     bool EngageDirect(Unit* target);
 
+    // Out of combat, a walk to `target` that the movement layer leads and whose way grew too long is ended here
+    // (DcWayPull::EndGrownWalk); true: the tick is spent. Each walk of the leader to a creature asks it first, and
+    // notes the walk-in once it is ordered.
+    bool EndsGrownWalk(Unit* target);
+    void NoteWalkIn(Unit* target);
+
     // Combat-side stealth breaker: match the trigger's nearest live target and
     // engage it only if the route reaches its floor. See ObjectiveEngageStep.
     bool DriveObjectiveEngage();

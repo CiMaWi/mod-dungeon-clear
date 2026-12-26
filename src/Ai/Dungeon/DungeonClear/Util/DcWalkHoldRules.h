@@ -24,8 +24,10 @@ namespace DcWalkHoldRules
     // A way round may be this many times the way at the walk's begin
     inline constexpr float kRoundTimes = 2.0f;
     inline constexpr uint32_t kLookMs = 500;
-    // A longer gap between two looks (a fight, a rest) is another walk
-    inline constexpr uint32_t kGapMs = 2000;
+    // A longer gap between two looks is another walk. The leader's looks come 2 to 3 s apart while the layer leads it
+    // (seen live): with 2 s here each look was the first, and no walk ever grew. A fight ends the walk by itself
+    // (DcFirstContact)
+    inline constexpr uint32_t kGapMs = 10000;
 
     enum class Verdict : uint8_t
     {

@@ -111,7 +111,8 @@ struct DcApproachState
     // given up on by either (DcWalkHoldRules).
     ObjectGuid engageWalkWatchTarget;
     DungeonClearMath::WalkInWatch engageWalkWatch;
-    DcWalkHoldRules::Walk walkHold;
+    DcWalkHoldRules::Walk walkHold;   // to a creature
+    DcWalkHoldRules::Walk routeHold;  // along the route to the next boss
     DcWalkHoldRules::Asides walkAsides;
     // The boss whose engage walk-in stock refused, since when (getMSTime, 0 = not
     // refused) and the latest refusal — a refusal that lapses restarts the window.

@@ -181,6 +181,12 @@ namespace
     }
 }  // namespace
 
+bool DcWayPull::IsSetAside(Player* bot, AiObjectContext* context, ObjectGuid target)
+{
+    return ApproachOf(context).walkAsides.Has(target.GetRawValue(), bot->GetPositionX(), bot->GetPositionY(),
+                                              getMSTime());
+}
+
 void DcWayPull::SetAside(PlayerbotAI* botAI, AiObjectContext* context, ObjectGuid target)
 {
     Player* bot = botAI->GetBot();
@@ -201,7 +207,7 @@ Unit* DcWayPull::LedTarget(PlayerbotAI* botAI, AiObjectContext* context)
     DcApproachState& appr = ApproachOf(context);
     uint32 const now = getMSTime();
     if (appr.engageWalkTarget.IsEmpty() || appr.engageWalkMs == 0 || bot->IsInCombat() ||
-        getMSTimeDiff(appr.engageWalkMs, now) > DC_ENGAGE_WALK_TICK_GAP_MS || !DcWalkGoal::Leads(botAI))
+        getMSTimeDiff(appr.engageWalkMs, now) > DcWalkHoldRules::kGapMs || !DcWalkGoal::Leads(botAI))
         return nullptr;
     Unit* const target = ObjectAccessor::GetUnit(*bot, appr.engageWalkTarget);
     Creature const* const creature = target ? target->ToCreature() : nullptr;
@@ -226,7 +232,9 @@ bool DcWayPull::EndGrownWalk(PlayerbotAI* botAI, AiObjectContext* context, Unit*
     if (!goal || !next)
         return false;
     uint64 const id = target ? target->GetGUID().GetRawValue() : next->entry;
-    DcWalkHoldRules::Walk& walk = ApproachOf(context).walkHold;
+    // Two memories: with one, a rung's look at its target and Advance's at the route in turn began the walk anew
+    DcApproachState& appr = ApproachOf(context);
+    DcWalkHoldRules::Walk& walk = target ? appr.walkHold : appr.routeHold;
     uint32 const now = getMSTime();
     if (!DcWalkHoldRules::Due(walk, id, now))
         return false;
@@ -234,6 +242,11 @@ bool DcWayPull::EndGrownWalk(PlayerbotAI* botAI, AiObjectContext* context, Unit*
         ChunkedPathfinder::YardsTo(bot, goal->GetPositionX(), goal->GetPositionY(), goal->GetPositionZ());
     DcWalkHoldRules::Verdict const verdict = DcWalkHoldRules::Observe(
         walk, {id, bot->GetPositionX(), bot->GetPositionY(), rest, bot->GetExactDist(*goal), now});
+    LOG_DEBUG("playerbots.dungeonclear",
+              "[DC:{}] walk look: {} {:.1f}yd left, {:.1f}yd at its begin, {:.1f}yd walked, led {}, at "
+              "({:.0f}, {:.0f})",
+              bot->GetName(), target ? target->GetGUID().ToString() : next->name, rest, walk.beginYd, walk.walkedYd,
+              DcWalkGoal::Leads(botAI), bot->GetPositionX(), bot->GetPositionY());
     // Only a walk the layer leads is ended here: the driver's own have their ladders
     if (verdict == DcWalkHoldRules::Verdict::Walk || !DcWalkGoal::Leads(botAI))
         return false;
@@ -271,7 +284,7 @@ void DcWayPull::Step(PlayerbotAI* botAI, AiObjectContext* context)
             Player* bot = botAI->GetBot();
             DcApproachState const& appr = ApproachOf(context);
             ObjectGuid const target =
-                appr.engageWalkMs && getMSTimeDiff(appr.engageWalkMs, getMSTime()) <= DC_ENGAGE_WALK_TICK_GAP_MS
+                appr.engageWalkMs && getMSTimeDiff(appr.engageWalkMs, getMSTime()) <= DcWalkHoldRules::kGapMs
                     ? appr.engageWalkTarget
                     : ObjectGuid::Empty;
             Unit const* const unit = target ? ObjectAccessor::GetUnit(*bot, target) : nullptr;

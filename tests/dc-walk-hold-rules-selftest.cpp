@@ -91,8 +91,13 @@ void CaseBegin()
     Check(Observe(walk, {6, 0.0f, 0.0f, 90.0f, 0.0f, 1500}) == Verdict::Walk, "another goal kept the old begin");
     // The layer hands the bot back and takes it again a second later: the same walk
     Check(Observe(walk, {6, 0.0f, 0.0f, 111.0f, 0.0f, 2500}) == Verdict::Grows, "a short gap began a new walk");
-    Check(Observe(walk, {6, 0.0f, 0.0f, 140.0f, 0.0f, 9000}) == Verdict::Walk,
-          "a fight between did not begin a new walk");
+    Check(Observe(walk, {6, 0.0f, 0.0f, 140.0f, 0.0f, 2501 + kGapMs}) == Verdict::Walk,
+          "a long gap did not begin a new walk");
+    // The leader's looks come 2 to 3 s apart while it is led: back and forth, 35 yd farther from its goal than before
+    Walk slow;
+    Observe(slow, {7, 0.0f, 0.0f, 173.0f, 0.0f, 1000});
+    Check(Observe(slow, {7, 12.0f, 0.0f, 192.0f, 0.0f, 4000}) == Verdict::Walk, "a way still in bounds was ended");
+    Check(Observe(slow, {7, 24.0f, 0.0f, 206.0f, 0.0f, 7000}) == Verdict::Grows, "looks 3 s apart began new walks");
     Walk wrap;
     Observe(wrap, {5, 0.0f, 0.0f, 50.0f, 0.0f, 0xFFFFFF00u});
     Check(Observe(wrap, {5, 0.0f, 0.0f, 75.0f, 0.0f, 0x100u}) == Verdict::Grows, "the clock's wrap began a new walk");

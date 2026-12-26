@@ -8,6 +8,7 @@
 
 class AiObjectContext;
 class ObjectGuid;
+class Player;
 class PlayerbotAI;
 class Unit;
 
@@ -25,6 +26,9 @@ namespace DcWayPull
     // One look at the leader's walk, to a creature or (nullptr) along the route to the next boss. True: the movement
     // layer led it and its way grew too long; it is ended, a creature set aside and the one the layer went round named
     bool EndGrownWalk(PlayerbotAI* botAI, AiObjectContext* context, Unit* target);
+
+    // Given up a short while ago near here: not to be chosen while its picker has another
+    bool IsSetAside(Player* bot, AiObjectContext* context, ObjectGuid target);
 
     // A target is given up from here
     void SetAside(PlayerbotAI* botAI, AiObjectContext* context, ObjectGuid target);

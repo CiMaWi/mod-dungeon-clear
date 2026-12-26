@@ -5,6 +5,7 @@
 
 #include "DcTargeting.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcWayPull.h"
 
 #include "DungeonClearUtil.h"   // DcEngageGeometry:: cross-unit calls + DC_PULL_* macros
 
@@ -703,14 +704,12 @@ Unit* DcTargeting::WayPullTarget(Player* bot, AiObjectContext* ctx)
     if (held.empty())
         return nullptr;
     ObjectGuid const aborted = ctx->GetValue<DcPullContext&>(DcKey::PullContext)->Get().abortTarget;
-    DcApproachState const& appr = ctx->GetValue<DcApproachState&>(DcKey::ApproachState)->Get();
     Unit* best = nullptr;
     float bestDist = kPullLookAhead + kPullStickySlack;
     for (DcWayPullRules::Held const& h : held)
     {
         ObjectGuid const guid(h.guid);
-        if (!h.pull || guid == aborted ||
-            appr.walkAsides.Has(h.guid, bot->GetPositionX(), bot->GetPositionY(), getMSTime()))
+        if (!h.pull || guid == aborted || DcWayPull::IsSetAside(bot, ctx, guid))
             continue;
         Unit* const u = ObjectAccessor::GetUnit(*bot, guid);
         // Nobody can reach it (DcNoFight): kept, since it is an ordinary pull again once somebody can
@@ -933,7 +932,7 @@ bool DcTargeting::IsStickyPullTargetValid(Player* bot, AiObjectContext* ctx, Uni
 {
     if (!bot || !ctx || !u)
         return false;
-    if (!u->IsAlive() || !bot->IsHostileTo(u))
+    if (!u->IsAlive() || !bot->IsHostileTo(u) || DcWayPull::IsSetAside(bot, ctx, u->GetGUID()))
         return false;
 
     // Mirror the fresh scan's boss veto. The governor can only latch what the
@@ -1482,8 +1481,15 @@ Unit* DcTargeting::NearestRoomTrash(Player* bot, AiObjectContext* ctx)
     if (!bot || !ctx)
         return nullptr;
 
-    std::vector<Unit*> const live = LiveRoomTrash(bot, ctx);
+    std::vector<Unit*> live = LiveRoomTrash(bot, ctx);
     DcPullContext const& pull = PrunedLaneRefusals(ctx);
+
+    // A walk-in the movement layer leads holds its target, whatever is nearest on the way round; a target given up is
+    // left out (DcWalkHoldRules)
+    if (PlayerbotAI* const botAI = GET_PLAYERBOT_AI(bot))
+        if (Unit* const led = DcWayPull::LedTarget(botAI, ctx); std::find(live.begin(), live.end(), led) != live.end())
+            return led;
+    std::erase_if(live, [&](Unit const* u) { return DcWayPull::IsSetAside(bot, ctx, u->GetGUID()); });
 
     // A room whose off-level packs count however long their route is
     // (RoomAggroBoss::detourReachable) pulls them last: a balcony straight
@@ -1553,7 +1559,7 @@ bool DcTargeting::HasUnrefusedRoomTrash(Player* bot, AiObjectContext* ctx, Unit*
                 break;
             }
     for (Unit* u : live)
-        if (u != except && !InLaneRefused(pull, u->GetGUID()) &&
+        if (u != except && !InLaneRefused(pull, u->GetGUID()) && !DcWayPull::IsSetAside(bot, ctx, u->GetGUID()) &&
             !(outsideRingLeft && order.InRing(u)))
             return true;
     return false;

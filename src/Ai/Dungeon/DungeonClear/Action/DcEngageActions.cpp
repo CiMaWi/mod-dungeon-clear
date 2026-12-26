@@ -356,8 +356,14 @@ bool DungeonClearEngageActionBase::EngageDirect(Unit* target)
 
     // The walk-in is ours: the movement layer takes its target by name, and what blocked the way to it is fought or
     // passed. Here and not in Advance alone: a walk-in rung outranks Advance for as long as it owns the tick
-    DcWalkGoal::Note(botAI, target->GetGUID());
     DcWayPull::Step(botAI, context);
+    if (EndsGrownWalk(target))
+        return true;
+    // Set aside, and its picker knows no other (a boss, an event's creature): what stands in the way comes first
+    if (!bot->IsInCombat() && DcWayPull::IsSetAside(bot, context, target->GetGUID()))
+        if (Unit* const way = DcTargeting::WayPullTarget(bot, context))
+            target = way;
+    DcWalkGoal::Note(botAI, target->GetGUID());
 
     bool const melee = botAI->IsMelee(bot);
     float const attackRange = melee
@@ -419,7 +425,10 @@ bool DungeonClearEngageActionBase::EngageDirect(Unit* target)
                                       MovementPriority::MOVEMENT_NORMAL);
             if (moved || bot->isMoving() ||
                 DcMoveDeferred(MovementPriority::MOVEMENT_NORMAL))
+            {
+                NoteWalkIn(target);
                 return true;
+            }
             // else: detour unwalkable — fall through to the direct approach.
         }
 
@@ -490,7 +499,10 @@ bool DungeonClearEngageActionBase::EngageDirect(Unit* target)
         // stall escalation can still catch a real wedge. Mirrors the direct-
         // pursuit branch in DungeonClearAdvanceAction.
         if (moved || bot->isMoving() || DcMoveDeferred(prio))
+        {
+            NoteWalkIn(target);
             return true;
+        }
         return false;
     }
 
@@ -516,6 +528,25 @@ bool DungeonClearEngageActionBase::EngageDirect(Unit* target)
     botAI->ChangeEngine(BOT_STATE_COMBAT);
     botAI->SetNextCheckDelay(DC_PB_CONFIG(ReactDelay, reactDelay));
     return true;
+}
+
+// The end rule of every walk-in, whichever rung orders it (DcWalkHoldRules)
+bool DungeonClearEngageActionBase::EndsGrownWalk(Unit* target)
+{
+    return !bot->IsInCombat() && DcWayPull::EndGrownWalk(botAI, context, target);
+}
+
+// Stamp a live walk-in so Advance leaves it alone on the ticks its rung does not win
+// (DungeonClearMath::ShouldYieldToEngageWalk), and a blocked one knows its target. Only while out of combat (once the
+// fight is on the combat engine owns the tank anyway), and only for one that is fought (DcWayPull::LedTarget).
+void DungeonClearEngageActionBase::NoteWalkIn(Unit* target)
+{
+    if (bot->IsInCombat() || !bot->IsHostileTo(target))
+        return;
+    DcApproachState& appr = context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get();
+    appr.engageWalkTarget = target->GetGUID();
+    uint32 const nowMs = getMSTime();
+    appr.engageWalkMs = nowMs ? nowMs : 1;
 }
 
 bool DungeonClearEngageActionBase::DriveObjectiveEngage()
@@ -626,6 +657,8 @@ bool DungeonClearEngageActionBase::MoveToSkirtingRoomAggro(Unit* target,
 {
     if (!target)
         return false;
+    if (EndsGrownWalk(target))
+        return true;
 
     float dx = target->GetPositionX();
     float dy = target->GetPositionY();
@@ -650,7 +683,10 @@ bool DungeonClearEngageActionBase::MoveToSkirtingRoomAggro(Unit* target,
                               /*normal_only*/ false, /*exact_waypoint*/ false, prio);
     // Own the tick while the move is in flight (a duplicate-move returns false but
     // the bot is still gliding) — mirrors EngageDirect's walk-branch semantics.
-    return moved || bot->isMoving() || DcMoveDeferred(prio);
+    if (!moved && !bot->isMoving() && !DcMoveDeferred(prio))
+        return false;
+    NoteWalkIn(target);
+    return true;
 }
 
 bool DungeonClearEngageActionBase::MoveToStandSkirtingRoomAggro(Unit* pack,
@@ -660,6 +696,8 @@ bool DungeonClearEngageActionBase::MoveToStandSkirtingRoomAggro(Unit* pack,
 {
     if (!pack)
         return false;
+    if (EndsGrownWalk(pack))
+        return true;
 
     // Boss sphere first, as in MoveToSkirtingRoomAggro. Then the pack itself:
     // the stand spot is on its commit ring, and the tank may be starting from
@@ -687,7 +725,10 @@ bool DungeonClearEngageActionBase::MoveToStandSkirtingRoomAggro(Unit* pack,
     bool const moved = DcMoveTo(pack->GetMapId(), to.GetPositionX(), to.GetPositionY(),
                                 to.GetPositionZ(), /*idle*/ false, /*react*/ false,
                                 /*normal_only*/ false, /*exact_waypoint*/ false, prio);
-    return moved || bot->isMoving() || DcMoveDeferred(prio);
+    if (!moved && !bot->isMoving() && !DcMoveDeferred(prio))
+        return false;
+    NoteWalkIn(pack);
+    return true;
 }
 
 // At the boss (close, on its floor) AND no anchored intermediate hops remain
@@ -835,8 +876,7 @@ bool DungeonClearEngageTrashAction::Execute(Event /*event*/)
     // lapses; the trigger may well keep naming it.
     DcApproachState& appr =
         context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get();
-    if (target && appr.walkAsides.Has(target->GetGUID().GetRawValue(), bot->GetPositionX(),
-                                      bot->GetPositionY(), getMSTime()))
+    if (target && DcWayPull::IsSetAside(bot, context, target->GetGUID()))
         target = nullptr;
 
     if (!target)
@@ -952,9 +992,7 @@ bool DungeonClearEngageTrashAction::Execute(Event /*event*/)
     // A walk-in that is not getting any nearer is given up and the tick handed to
     // Advance (DungeonClearMath::EngageWalkGivenUp). Out of combat only: in a
     // fight the combat engine owns the tank and the gap is no measure of anything.
-    // On a way round the straight gap may grow for a while: the way is measured.
-    if (!bot->IsInCombat() && DcWayPull::EndGrownWalk(botAI, context, target))
-        return true;
+    // On a way round the straight gap may grow for a while: the way is measured (EndsGrownWalk).
     if (!bot->IsInCombat() && !(led && bot->isMoving()))
     {
         uint32 const nowMs = getMSTime();
@@ -980,17 +1018,7 @@ bool DungeonClearEngageTrashAction::Execute(Event /*event*/)
         }
     }
 
-    // Stamp a live walk-in so Advance leaves it alone on the ticks this action
-    // does not win (DungeonClearMath::ShouldYieldToEngageWalk). Only while out of
-    // combat — once the fight is on the combat engine owns the tank anyway.
-    bool const engaged = EngageDirect(target);
-    if (engaged && !bot->IsInCombat())
-    {
-        appr.engageWalkTarget = target->GetGUID();
-        uint32 const nowMs = getMSTime();
-        appr.engageWalkMs = nowMs ? nowMs : 1;
-    }
-    return engaged;
+    return EngageDirect(target);
 }
 
 bool DungeonClearEngageBossAction::Execute(Event event)
@@ -1278,7 +1306,8 @@ bool DungeonClearRoomClearAction::Execute(Event /*event*/)
     // other encounter bosses, anything inside the boss's aggro sphere, and
     // unreachable/door-blocked units). EngageDirect walks to ITS attack range —
     // not toward the boss — so the careful nearest-first clear never face-pulls
-    // the boss.
+    // the boss. A blocked walk's answer first: it may set the old target aside.
+    DcWayPull::Step(botAI, context);
     Unit* target = DcTargeting::NearestRoomTrash(bot, context);
     if (!target)
         return false;
@@ -2728,6 +2757,8 @@ bool DcRunEventAction::Execute(Event /*event*/)
                       bot->GetName());
             return false;
         }
+        // A blocked walk's answer first: it may set the old target aside
+        DcWayPull::Step(botAI, context);
         Unit* trash = DcTargeting::NearestRoomTrash(bot, context);
         if (!trash)
         {

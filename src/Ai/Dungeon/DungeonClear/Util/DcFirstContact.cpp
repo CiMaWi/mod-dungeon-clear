@@ -80,8 +80,12 @@ void DcFirstContact::OnEnterCombat(Player* bot, Unit* enemy)
     if (!ctx)
         return;
 
-    // Another pull began: what the leader had set aside may be chosen again (DcWalkHoldRules)
-    ownerAI->GetAiObjectContext()->GetValue<DcApproachState&>(DcKey::ApproachState)->Get().walkAsides.PullBegan();
+    // Another pull began: what the leader had set aside may be chosen again (DcWalkHoldRules),
+    // and the walk after the fight is a new one
+    DcApproachState& appr = ownerAI->GetAiObjectContext()->GetValue<DcApproachState&>(DcKey::ApproachState)->Get();
+    appr.walkAsides.PullBegan();
+    appr.walkHold = {};
+    appr.routeHold = {};
 
     Creature const* asCreature = enemy->ToCreature();
     uint32 const entry = enemy->GetEntry();

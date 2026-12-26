@@ -682,11 +682,7 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::TryEngageWalkYield(Ad
         if (DcWayPull::EndGrownWalk(botAI, context, led))
             return Step::ReturnTrue;
         Step const rest = TryBetweenPullsRest(st);
-        if (rest == Step::Continue)
-            return Step::ReturnTrue;
-        if (appr.partyNotReadyTicks > DC_PARTY_YIELD_DEBOUNCE_TICKS)
-            DcWalkGoal::Drop(botAI);
-        return rest;
+        return rest == Step::Continue ? Step::ReturnTrue : rest;
     }
 
     Unit* const target = appr.engageWalkTarget.IsEmpty()
@@ -888,9 +884,15 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::TryBetweenPullsRest(A
     // A member left behind (dungeons WD20, DcLeftBehindRules): its follow resumed first, then the party walks back to
     // it a bounded step at a time; a step under way is ridden, not stopped.
     Position back;
-    switch (DcLeftBehind::OnWait(bot, context, gate, back))
+    DcLeftBehind::Move const wait = DcLeftBehind::OnWait(bot, context, gate, back);
+    // A walk the movement layer leads refuses the step and the stop below, and would lead the leader on, away from the
+    // member the party waits for
+    if (wait != DcLeftBehind::Move::Riding)
+        DcWalkGoal::Drop(botAI);
+    switch (wait)
     {
         case DcLeftBehind::Move::Step:
+            appr.routeHold = {};  // back on purpose: the way to the boss grows
             if (DcMoveTo(bot->GetMapId(), back.GetPositionX(), back.GetPositionY(), back.GetPositionZ()))
                 return Step::ReturnTrue;
             LOG_INFO("playerbots.dungeonclear", "[DC:{}] left-behind: the step back was refused", bot->GetName());
