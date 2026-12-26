@@ -252,5 +252,5 @@ bool DungeonClearPullModeCurrentValue::Calculate()
     // DcPullAction owns the bool) and internally throttles the expensive
     // classification, so running it on every read is cheap and idempotent.
     DcPullPlanner::UpdateDynamicPullMode(botAI, context);
-    return AI_VALUE(bool, DcKey::PullMode);
+    return context->GetValue<bool>(DcKey::PullMode)->Get();
 }
