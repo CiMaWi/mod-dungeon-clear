@@ -1476,8 +1476,9 @@ void DungeonClearAdvanceAction::FillHopObs(AdvanceState& st, DungeonClearApproac
         return;  // jump outranks ride / off-line / window
 
     // A healthy in-flight continuous-spline glide (ESCORT generator active AND
-    // moving) just rides — deliberately NOT DcMoveDeferred, whose pre-#2747
-    // window-sized delay was the mid-path "frozen for seconds" freeze.
+    // moving) just rides — deliberately NOT DcMoveDeferred: the glide's hold is
+    // sized to its window and outlasts a glide that was halted, which was the
+    // mid-path "frozen for seconds" freeze.
     MotionMaster* const mm = bot->GetMotionMaster();
     obs.splineRunning =
         mm && mm->GetCurrentMovementGeneratorType() == ESCORT_MOTION_TYPE && bot->isMoving();
