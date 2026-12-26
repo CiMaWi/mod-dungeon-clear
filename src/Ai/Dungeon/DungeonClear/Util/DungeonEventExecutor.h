@@ -92,6 +92,21 @@ struct DungeonEventProgress
     // one); these are its liveness clocks instead.
     DcEventStallRules::EscortClock escort;
 
+    // What the escort driver remembers of its creature to go after it (dungeons WJ17). Kept across a retry, a rewind,
+    // a fight and a wipe; a new instance or another event's escort starts anew.
+    struct EscortMemory
+    {
+        uint32 eventId{0};
+        uint64 guid{0};  // ObjectGuid's raw value; this header stays free of the game
+        uint32 spawnId{0};  // 0: summoned
+        float startX{0.0f};  // the creature's first place
+        float startY{0.0f};
+        float startZ{0.0f};
+        DcEventStallRules::EscortRecall recall;
+        bool arrivalLogged{false};  // one line on arriving back at the first place
+    };
+    EscortMemory escortMemory;
+
     // A kill step whose creature lives and has no route yields the tick before
     // Drive runs (dungeons WJ10); this is the time it waited so.
     DcEventStallRules::WaitClock killWait;
@@ -197,6 +212,7 @@ struct DungeonEventProgress
         attempts = 0;
         lastDriveMs = 0;
         instanceId = 0;
+        escortMemory = {};
         maxStepIndex = 0;
         progressMs = 0;
         ClearUsedUp();

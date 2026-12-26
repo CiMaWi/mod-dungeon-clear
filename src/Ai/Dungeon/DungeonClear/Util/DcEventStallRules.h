@@ -233,6 +233,50 @@ namespace DcEventStallRules
     // A step this long is a move of the creature, or the leader got nearer to it.
     constexpr float kEscortMoveYd = 1.0f;
 
+    // The leader arrived at a place it walks to by itself.
+    constexpr float kEscortArriveYd = 10.0f;
+    // A respawn due within this is waited for at the creature's first place: the core brings a killed one back after
+    // its spawn time and its corpse's (5 min each for an elite). One held for longer is not waited for.
+    constexpr int64_t kEscortRespawnWaitS = 11 * 60;
+
+    // The creature is out of sight (dungeons WJ17): where the leader goes.
+    enum class EscortWalk : uint8_t
+    {
+        None,        // it stays: the creature was never seen, or it was lost a second time
+        ToCreature,  // alive on the map
+        ToStart      // gone: back to the first place, where the escort begins again
+    };
+
+    struct EscortRecall
+    {
+        bool goingBack = false;
+        bool wentBack = false;  // once per run
+    };
+
+    // One reading per tick for a creature known from before and not in sight.
+    inline EscortWalk OnEscortUnseen(EscortRecall& recall, bool alive)
+    {
+        if (alive)
+        {
+            recall.goingBack = false;
+            return EscortWalk::ToCreature;
+        }
+        if (!recall.goingBack)
+        {
+            if (recall.wentBack)
+                return EscortWalk::None;
+            recall.goingBack = true;
+            recall.wentBack = true;
+        }
+        return EscortWalk::ToStart;
+    }
+
+    // The leader stands at the first place and the dead creature is due back: the wait is nobody's failure.
+    inline bool EscortAwaited(float distanceToStart, int64_t respawnInS)
+    {
+        return distanceToStart <= kEscortArriveYd && respawnInS <= kEscortRespawnWaitS;
+    }
+
     struct EscortClock
     {
         WaitClock lost;
@@ -242,13 +286,16 @@ namespace DcEventStallRules
         float y = 0.0f;
         float z = 0.0f;
         float nearest = -1.0f;  // the leader's nearest distance while it does not keep up; -1: none yet
+        EscortWalk walk = EscortWalk::None;  // what that distance is measured to
     };
 
     struct EscortSight
     {
         bool keepingUp = false;
         bool fighting = false;
-        bool seen = false;  // the creature is found; the place and the distance hold
+        bool seen = false;  // the creature or the place walked to is known; the place and the distance hold
+        bool awaited = false;  // EscortAwaited: nothing is charged
+        EscortWalk walk = EscortWalk::None;
         float x = 0.0f;
         float y = 0.0f;
         float z = 0.0f;
@@ -259,17 +306,19 @@ namespace DcEventStallRules
     inline Reason OnEscort(EscortClock& clock, EscortSight const& sight, uint32_t now, uint32_t gapMs)
     {
         // After a fight or a gap the creature may have gone on: the distances are compared anew.
-        if (sight.fighting || (clock.lost.started && now - clock.lost.lastMs > gapMs))
+        bool const held = sight.fighting || sight.awaited;
+        if (held || sight.walk != clock.walk || (clock.lost.started && now - clock.lost.lastMs > gapMs))
             clock.nearest = -1.0f;
-        Tick(clock.lost, now, gapMs, !sight.fighting);
-        Tick(clock.still, now, gapMs, !sight.fighting);
+        clock.walk = sight.walk;
+        Tick(clock.lost, now, gapMs, !held);
+        Tick(clock.still, now, gapMs, !held);
 
         if (sight.keepingUp)
         {
             clock.lost.waitedMs = 0;
             clock.nearest = -1.0f;
         }
-        else if (sight.seen && !sight.fighting &&
+        else if (sight.seen && !held &&
                  (clock.nearest < 0.0f || sight.distance <= clock.nearest - kEscortMoveYd))
         {
             // The first distance starts the comparison; only a nearer one is progress.
@@ -292,7 +341,7 @@ namespace DcEventStallRules
                 clock.still.waitedMs = 0;
             }
         }
-        if (sight.fighting)
+        if (held)
             clock.still.waitedMs = 0;
 
         if (clock.lost.waitedMs >= kEscortLostMs)

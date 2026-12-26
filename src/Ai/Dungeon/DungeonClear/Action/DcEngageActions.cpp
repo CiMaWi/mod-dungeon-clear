@@ -36,6 +36,7 @@
 #include "MoveSpline.h"
 #include "MoveSplineInit.h"
 #include "MoveSplineInitArgs.h"
+#include "GameTime.h"
 #include "ObjectAccessor.h"
 #include "PathGenerator.h"
 #include "Player.h"
@@ -1588,9 +1589,9 @@ namespace
     // (dungeons WJ10). A party with a person gets the message instead, which
     // clears the moment the tank catches up.
     bool EscortGoesOn(Player* bot, PlayerbotAI* botAI, AiObjectContext* ctx,
-                      DungeonEventProgress& prog, uint32 now, Creature* escortee, bool keepingUp)
+                      DungeonEventProgress& prog, uint32 now, Creature* escortee, bool keepingUp,
+                      DcEventStallRules::EscortSight sight = {})
     {
-        DcEventStallRules::EscortSight sight;
         sight.keepingUp = keepingUp;
         sight.fighting = DcCombatFlag::AnyPartyEngagement(bot) || (escortee && !escortee->getAttackers().empty());
         if (escortee)
@@ -1652,17 +1653,73 @@ bool DungeonClearEngageActionBase::DriveEscortCreature(EventStep const& step,
     float const searchR = step.radius > 0.0f ? step.radius : 80.0f;
     Creature* escortee = bot->FindNearestCreature(step.creatureEntry, searchR, /*alive*/ true);
 
-    // Escortee absent (died and mid-respawn, or briefly out of the grid). Hold and
-    // let the watchdog flag a genuine never-returns stall; the start branch below
-    // re-runs the gossip once he reappears idle at spawn. Drop any ride boost so a
-    // brief loss mid-ride can't strand a bot at 1.6x.
+    DungeonEventProgress::EscortMemory& memory = prog.escortMemory;
+    if (memory.eventId != prog.eventId)
+    {
+        memory = {};
+        memory.eventId = prog.eventId;
+    }
+
+    // Escortee out of sight: a party of five goes after the creature it saw, or back to its first place where the
+    // start branch below begins the escort again (dungeons WJ17). One never seen is waited for. Drop any ride boost so
+    // a brief loss mid-ride can't strand a bot at 1.6x.
     if (!escortee)
     {
         ApplyEscortPartyRunSpeed(bot, 1.0f);
-        DcMovement::StopBot(bot, DcMovement::Stop::Hold);
         SetPhase(context, "escort");
-        return EscortGoesOn(bot, botAI, context, prog, now, nullptr, /*keepingUp*/ false);
+        DcEventStallRules::EscortSight sight;
+        Creature* body = nullptr;
+        if (memory.guid && !bot->GetMap()->IsRaid())
+        {
+            body = ObjectAccessor::GetCreature(*bot, ObjectGuid(memory.guid));
+            sight.walk = DcEventStallRules::OnEscortUnseen(memory.recall, body && body->IsAlive());
+        }
+        if (sight.walk == DcEventStallRules::EscortWalk::None)
+        {
+            DcMovement::StopBot(bot, DcMovement::Stop::Hold);
+            return EscortGoesOn(bot, botAI, context, prog, now, nullptr, /*keepingUp*/ false, sight);
+        }
+
+        bool const toCreature = sight.walk == DcEventStallRules::EscortWalk::ToCreature;
+        Position const to =
+            toCreature ? body->GetPosition() : Position(memory.startX, memory.startY, memory.startZ);
+        sight.seen = true;
+        sight.x = to.GetPositionX();
+        sight.y = to.GetPositionY();
+        sight.z = to.GetPositionZ();
+        sight.distance = bot->GetExactDist(&to);
+        // Walked back to and due again: its body knows the time, and the map does when the body is gone.
+        time_t const due = body             ? body->GetRespawnTime()
+                           : memory.spawnId ? bot->GetMap()->GetCreatureRespawnTime(memory.spawnId)
+                                            : 0;
+        sight.awaited = !toCreature && due &&
+                        DcEventStallRules::EscortAwaited(sight.distance, due - GameTime::GetGameTime().count());
+        if (!toCreature && sight.distance <= DcEventStallRules::kEscortArriveYd && !memory.arrivalLogged)
+        {
+            memory.arrivalLogged = true;
+            LOG_INFO("playerbots.dungeonclear",
+                     "[dungeon-clear] {}: back at the escortee's first place, respawn due in {}s (body {}, spawn {})",
+                     bot->GetName(), due ? due - GameTime::GetGameTime().count() : 0, body ? 1 : 0, memory.spawnId);
+        }
+        if (sight.walk != prog.escort.walk)
+            LOG_INFO("playerbots.dungeonclear", "[dungeon-clear] {}: escortee out of sight, {:.0f}yd -> walking {}",
+                     bot->GetName(), sight.distance, toCreature ? "to it" : "back to its first place");
+        if (sight.distance > DcEventStallRules::kEscortArriveYd)
+        {
+            DcRecordBreadcrumb(context, bot);  // followers inherit the trail
+            DcMoveTo(bot->GetMapId(), sight.x, sight.y, sight.z, /*idle*/ false, /*react*/ false,
+                     /*normal_only*/ false, /*exact_waypoint*/ false, MovementPriority::MOVEMENT_NORMAL);
+        }
+        else
+            DcMovement::StopBot(bot, DcMovement::Stop::Hold);
+        return EscortGoesOn(bot, botAI, context, prog, now, nullptr, /*keepingUp*/ false, sight);
     }
+
+    if (!memory.guid)
+        escortee->GetRespawnPosition(memory.startX, memory.startY, memory.startZ);
+    memory.guid = escortee->GetGUID().GetRawValue();
+    memory.spawnId = escortee->GetSpawnId();
+    memory.recall.goingBack = false;
 
     // Keep the party at the escortee's pace so a mounted ride never outruns it (and
     // resets his npc_escortAI). Mirrors his live run rate: 1.0 on foot, 1.6 mounted.

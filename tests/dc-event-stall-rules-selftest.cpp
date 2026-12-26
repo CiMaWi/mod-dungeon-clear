@@ -371,6 +371,48 @@ int main()
                   "an escort that stands for 5 min without a fight fails with no_progress");
         }
 
+        // Out of sight (dungeons WJ17).
+        {
+            using DcEventStallRules::EscortRecall;
+            using DcEventStallRules::EscortWalk;
+            using DcEventStallRules::OnEscortUnseen;
+            EscortRecall recall;
+            Check(OnEscortUnseen(recall, true) == EscortWalk::ToCreature && !recall.wentBack, "alive: go to it");
+            Check(OnEscortUnseen(recall, false) == EscortWalk::ToStart, "gone: back to the first place");
+            Check(OnEscortUnseen(recall, false) == EscortWalk::ToStart, "the walk back goes on");
+            Check(OnEscortUnseen(recall, true) == EscortWalk::ToCreature, "it is back: go to it");
+            Check(OnEscortUnseen(recall, false) == EscortWalk::None, "gone again: once per run");
+
+            using DcEventStallRules::EscortAwaited;
+            Check(EscortAwaited(5.0f, 600) && EscortAwaited(5.0f, -10), "there, the respawn due: waited for");
+            Check(!EscortAwaited(50.0f, 300) && !EscortAwaited(5.0f, 7200), "still walking, or a day away: not");
+
+            // The walk back gets nearer, then the party waits 5 min at the place: never ended. A second target that
+            // is farther than the last is compared anew.
+            EscortClock clock;
+            uint32_t now = 1000;
+            EscortSight s = sightAt(3.0f, false, false, 6.0f);
+            DcEventStallRules::OnEscort(clock, s, now, gap);
+            s.walk = EscortWalk::ToStart;
+            bool ok = true;
+            for (float away = 150.0f; away > 5.0f; away -= 1.75f)
+            {
+                s.distance = away;
+                ok = ok && DcEventStallRules::OnEscort(clock, s, now += 250, gap) == Reason::None;
+            }
+            s.awaited = true;
+            for (int tick = 0; tick < 1300; ++tick)
+                ok = ok && DcEventStallRules::OnEscort(clock, s, now += 250, gap) == Reason::None;
+            Check(ok, "a walk back and a 5 min wait for the respawn end nothing");
+            s.awaited = false;
+            Reason r = Reason::None;
+            uint32_t const from = now;
+            while (r == Reason::None && now < from + 60000)
+                r = DcEventStallRules::OnEscort(clock, s, now += 250, gap);
+            Check(r == Reason::NoTarget && now - from <= DcEventStallRules::kEscortLostMs + 500,
+                  "no respawn due: lost after 15 s");
+        }
+
         // Any order at all: while nobody fights, the creature stays in its place and the leader gets no nearer, the
         // escort ends within the longer bound of waited time.
         bool ends = true;
