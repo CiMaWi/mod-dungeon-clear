@@ -38,6 +38,53 @@ int main()
     check({false, false, true, 40.0f, 60.0f}, Route::None, "a part that leads away");
     check({false, false, false, 100.0f, 0.0f}, Route::None, "no part found, whatever its end says");
 
+    // A door at the origin facing +x: 0.9 yd thick along x, 8 yd wide. Pad 2 yd.
+    DcRouteRules::DoorPanel const panel{-0.7f, 0.3f, -4.0f, 4.0f};
+    // Whether a route through these world points leads through a door at (doorX, doorY), walker first.
+    auto through = [&](float doorX, float doorY, float orientation, std::vector<DcRouteRules::DoorPoint> points)
+    {
+        for (DcRouteRules::DoorPoint& point : points)
+            point = DcRouteRules::ToDoorLocal(doorX, doorY, orientation, point.x, point.y);
+        DcRouteRules::DoorPoint const walker = points.front();
+        points.erase(points.begin());
+        return DcRouteRules::LastPastDoor(panel, walker, points, 2.0f);
+    };
+    auto door = [&](bool ok, char const* what)
+    {
+        if (ok)
+            ++passed;
+        else
+        {
+            ++failed;
+            std::cout << "FAIL: " << what << "\n";
+        }
+    };
+    door(through(0, 0, 0, {{-20, 0}, {-5, 0}, {20, 0}}) == 1, "through from one side");
+    door(through(0, 0, 0, {{20, 0}, {5, 0}, {-20, 0}}) == 1, "through from the other side");
+    door(through(0, 0, 0, {{-10, -6}, {10, 6}}) == 0, "through at a slant");
+    door(through(0, 0, 0, {{-20, 0}, {-5, 0}}) == -1, "a route that ends before the door");
+    door(through(0, 0, 0, {{-20, 0}, {2.0f, 0}}) == -1, "a route that ends within the pad");
+    door(through(0, 0, 0, {{-20, 10}, {-1, 10}}) == -1, "a route that ends beside it");
+    door(through(0, 0, 0, {{-20, 0}, {-3, 0}, {-3, 30}}) == -1, "a route that turns away in front of it");
+    door(through(0, 0, 0, {{-20, 0}, {40, 0}, {120, 0}}) == 1, "a point past the look-ahead counts");
+    // Two doors in one route, the second behind the route's end.
+    door(through(0, 0, 0, {{-10, 0}, {10, 0}, {15, 0}}) == 1, "the first of two doors");
+    door(through(18, 0, 0, {{-10, 0}, {10, 0}, {15, 0}}) == -1, "the second of two doors, behind the goal");
+    // The night's numbers (dungeons-4 Facts 5): the door behind the boss, the boss 2.6 yd in front of it, the
+    // parties where they stood. A frame that mirrors the door's puts the boss inside its footprint.
+    float const nightX = -118.11f;
+    float const nightY = 2161.86f;
+    float const facing = 2.76635f;
+    DcRouteRules::DoorPoint const boss{-120.7f, 2162.0f};
+    for (DcRouteRules::DoorPoint const party : {DcRouteRules::DoorPoint{-145.6f, 2167.9f},
+             DcRouteRules::DoorPoint{-145.5f, 2176.2f}, DcRouteRules::DoorPoint{-147.3f, 2168.4f},
+             DcRouteRules::DoorPoint{-139.4f, 2165.7f}})
+        door(through(nightX, nightY, facing, {party, boss}) == -1, "the night's door behind the boss");
+    DcRouteRules::DoorPoint const local = DcRouteRules::ToDoorLocal(nightX, nightY, facing, boss.x, boss.y);
+    door(local.x > 2.3f && std::fabs(local.y) < 1.5f, "the boss stands in front of the panel, not in its plane");
+    door(through(nightX, nightY, facing, {{-145.6f, 2167.9f}, boss, {-108.0f, 2157.8f}}) == 1,
+         "a route that goes on through that door");
+
     std::cout << "dc-route-rules: " << passed << " passed, " << failed << " failed\n";
     return failed ? 1 : 0;
 }

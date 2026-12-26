@@ -1436,6 +1436,37 @@ bool DcHoldLiftedAction::Execute(Event event)
     return true;
 }
 
+bool DcDoorStandAction::Execute(Event event)
+{
+    DcRunState& run = DcRun::Of(context);
+    if (!DcLeaderSignal::IsDungeonClearLeader(bot) || !run.enabled || !run.paused ||
+        run.stand.kind != DcStandRules::Stand::Door)
+        return false;
+
+    if (run.stand.looked)
+    {
+        LOG_INFO("playerbots.dungeonclear", "[DC:{}] stand: door {} still shut after a fresh look -> run ended",
+                 bot->GetName(), run.pausedDoor.ToString());
+        std::string const entry = std::to_string(run.pausedDoor.GetEntry());
+        DcActionShared::EndStuckRun(bot, botAI,
+                                    DcRunRowRules::StuckRowWord(DcRunRowRules::Stuck::Door, entry.c_str()), true,
+                                    "The door ahead stayed shut \xe2\x80\x94 dungeon clear ended.",
+                                    DcRunRowRules::kCauseStuckDoor);
+        return true;
+    }
+
+    // Not into a wipe (as the reopened door's resume).
+    if (AnyPartyMemberDead(bot) && !DcRezRecovery::CanRecover(bot))
+        return false;
+
+    LOG_INFO("playerbots.dungeonclear", "[DC:{}] stand: door {} shut too long -> a fresh look", bot->GetName(),
+             run.pausedDoor.ToString());
+    DcStandRules::Looked(run.stand);
+    ResetForResume(context);  // the pause, the route and the door's stall
+    botAI->DoSpecificAction("dc status", event, true);
+    return true;
+}
+
 bool DcResumeOnDoorOpenedAction::Execute(Event event)
 {
     // Leader-only: a follower has no paused flag of its own to clear — it mirrors
@@ -1453,6 +1484,7 @@ bool DcResumeOnDoorOpenedAction::Execute(Event event)
         return false;
 
     ResetForResume(context);
+    DcRun::Of(context).stand = {};  // gone on
 
     std::optional<DungeonBossInfo> next = AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);
     std::string const target = next.has_value() ? next->name : "the next boss";

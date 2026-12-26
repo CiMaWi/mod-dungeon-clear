@@ -4,6 +4,7 @@
  */
 
 #include "DungeonClearTriggers.h"
+#include "Ai/Dungeon/DungeonClear/Action/DcActionShared.h"
 #include "Ai/Dungeon/DungeonClear/Action/DcWipeActions.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcBossStandDown.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
@@ -1167,6 +1168,26 @@ bool DungeonClearDoorReopenedTrigger::IsActive()
     // as not-closed, so the single test covers both.
     GameObject* door = botAI->GetGameObject(doorGuid);
     return !DcEngageGeometry::IsDoorClosed(door);
+}
+
+bool DungeonClearStandTrigger::IsActive()
+{
+    if (!bot || bot->isDead())
+        return false;
+    DcRunState& run = DcRun::Of(context);
+    if (!run.enabled || !run.paused || run.pausedDoor.IsEmpty())
+        return false;
+    Map* map = bot->GetMap();
+    if (!map || !map->IsDungeon() || map->IsRaid())
+        return false;
+    if (!DcEngageGeometry::IsDoorClosed(botAI->GetGameObject(run.pausedDoor)))
+        return false;
+
+    std::optional<DungeonBossInfo> const next = AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);
+    DcStandRules::Sight const sight{DcStandRules::Stand::Door, run.pausedDoor.GetRawValue(), next ? next->entry : 0,
+                                    getMSTime(), DcCombatFlag::AnyPartyEngagement(bot),
+                                    DcActionShared::IsAllBotParty(bot)};
+    return DcStandRules::Observe(run.stand, sight, DcStandRules::kDoorBoundMs) != DcStandRules::Verdict::Hold;
 }
 
 bool DungeonClearFollowTankTrigger::IsActive()

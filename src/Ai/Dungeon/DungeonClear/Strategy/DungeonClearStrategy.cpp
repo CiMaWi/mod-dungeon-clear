@@ -185,6 +185,11 @@ void DungeonClearStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
         "dungeon clear door reopened",
         { NextAction("dungeon clear door reopened", DcRel::DoorReopened) }));
 
+    // A party of bots at a door that stays shut: one fresh look, then the run ends (dungeons WJ22).
+    triggers.push_back(new TriggerNode(
+        "dungeon clear stand",
+        { NextAction("dungeon clear stand", DcRel::DoorStand) }));
+
     // The person's hold is lifted (groups-3 GC14): the run it paused goes on.
     triggers.push_back(new TriggerNode(
         "dungeon clear hold lifted",

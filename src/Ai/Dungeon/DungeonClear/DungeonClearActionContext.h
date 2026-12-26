@@ -41,6 +41,7 @@ public:
         creators["dungeon clear recover stranded"] = &DungeonClearActionContext::recover_stranded;
         creators["dungeon clear door blocked"] = &DungeonClearActionContext::door_blocked;
         creators["dungeon clear door reopened"] = &DungeonClearActionContext::door_reopened;
+        creators["dungeon clear stand"] = &DungeonClearActionContext::stand;
         creators["dungeon clear drain"] = &DungeonClearActionContext::drain;
         creators["dungeon clear hold lifted"] = &DungeonClearActionContext::hold_lifted;
         creators["dungeon clear filter loot"] = &DungeonClearActionContext::filter_loot;
@@ -130,6 +131,7 @@ private:
     static Action* recover_stranded(PlayerbotAI* ai) { return new DungeonClearRecoverStrandedAction(ai); }
     static Action* door_blocked(PlayerbotAI* ai) { return new DungeonClearDoorBlockedAction(ai); }
     static Action* door_reopened(PlayerbotAI* ai) { return new DcResumeOnDoorOpenedAction(ai); }
+    static Action* stand(PlayerbotAI* ai) { return new DcDoorStandAction(ai); }
     static Action* drain(PlayerbotAI* ai) { return new DcDrainPauseAction(ai); }
     static Action* hold_lifted(PlayerbotAI* ai) { return new DcHoldLiftedAction(ai); }
     static Action* filter_loot(PlayerbotAI* ai) { return new DungeonClearFilterLootAction(ai); }

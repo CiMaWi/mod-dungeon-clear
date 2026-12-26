@@ -2309,26 +2309,12 @@ namespace
     void EndStuckEvent(Player* bot, PlayerbotAI* botAI, std::string const& name, bool required,
                        DcEventStallRules::Reason reason)
     {
-        Map* const map = bot->GetMap();
-        Player* owner = DcLeaderSignal::FindRunOwner(bot);
-        PlayerbotAI* ownerAI = owner && owner->GetMap() == map ? GET_PLAYERBOT_AI(owner) : nullptr;
-        if (!ownerAI)
-        {
-            owner = bot;
-            ownerAI = botAI;
-        }
-        DcRunState const& run = DcRun::Of(ownerAI);
         std::string const word =
             DcRunRowRules::StuckRowWord(DcRunRowRules::Stuck::Event, DcEventStallRules::ReasonWord(reason));
-        if (run.enabled)
-            EventLog::DungeonRun(owner, run.runMap ? run.runMap : map->GetId(), word.c_str(),
-                                 DcActionShared::RunPoint(ownerAI, map));
-        if (!required)
-            return;
-        DisableDungeonClear(ownerAI,
-                            "I couldn't get the event '" + name + "' done, twice \xe2\x80\x94 dungeon clear ended.",
-                            DcRunRowRules::End::Failed, DcRunRowRules::kCauseStuckEvent);
-        DcActionShared::BeginLeaving(owner);
+        DcActionShared::EndStuckRun(bot, botAI, word, required,
+                                    "I couldn't get the event '" + name +
+                                        "' done, twice \xe2\x80\x94 dungeon clear ended.",
+                                    DcRunRowRules::kCauseStuckEvent);
     }
 }  // namespace
 

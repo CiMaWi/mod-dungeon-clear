@@ -36,6 +36,7 @@ public:
         creators["dungeon clear hand in"] = &DungeonClearTriggerContext::hand_in;
         creators["dungeon clear door blocked"] = &DungeonClearTriggerContext::door_blocked;
         creators["dungeon clear door reopened"] = &DungeonClearTriggerContext::door_reopened;
+        creators["dungeon clear stand"] = &DungeonClearTriggerContext::stand;
         creators["dungeon clear drain"] = &DungeonClearTriggerContext::drain;
         creators["dungeon clear hold lifted"] = &DungeonClearTriggerContext::hold_lifted;
         creators["dungeon clear needs drink"] = &DungeonClearTriggerContext::needs_drink;
@@ -103,6 +104,7 @@ private:
     static Trigger* hand_in(PlayerbotAI* ai) { return new DungeonClearHandInTrigger(ai); }
     static Trigger* door_blocked(PlayerbotAI* ai) { return new DungeonClearDoorBlockedTrigger(ai); }
     static Trigger* door_reopened(PlayerbotAI* ai) { return new DungeonClearDoorReopenedTrigger(ai); }
+    static Trigger* stand(PlayerbotAI* ai) { return new DungeonClearStandTrigger(ai); }
     static Trigger* drain(PlayerbotAI* ai) { return new DungeonClearDrainTrigger(ai); }
     static Trigger* hold_lifted(PlayerbotAI* ai) { return new DungeonClearHoldLiftedTrigger(ai); }
     static Trigger* needs_drink(PlayerbotAI* ai) { return new DungeonClearNeedsDrinkTrigger(ai); }

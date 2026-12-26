@@ -39,6 +39,7 @@ namespace DcRel
     inline constexpr float PartyDied       = 100.0f; // death bailout (non-combat only)
     inline constexpr float LootRollPending = 95.0f;  // resolve an open loot-roll window at once
     inline constexpr float DoorReopened    = 90.0f;  // auto-resume when a player opens the door
+    inline constexpr float DoorStand       = 90.0f;  // the clock at a shut door is due
     inline constexpr float HoldLifted      = 90.0f;  // auto-resume when the person lifts its hold
     inline constexpr float AllCleared      = 50.0f;  // congratulate + disable
     // Every member bot after a finished run (dungeons WD3a): walk out of the

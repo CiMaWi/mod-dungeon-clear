@@ -227,6 +227,11 @@ namespace DcActionShared
     void DisableDungeonClear(PlayerbotAI* botAI, std::string const& reason, DcRunRowRules::End end,
                              char const* cause = nullptr);
 
+    // The party cannot go on: `row` (a `stuck ...` word) at the run's place, written on the run's owner. `required`:
+    // the run ends failed with `say` and `cause`, and the party walks out.
+    void EndStuckRun(Player* bot, PlayerbotAI* botAI, std::string const& row, bool required, std::string const& say,
+                     char const* cause);
+
     // Mode stays enabled; set a stall reason the fallback trigger / `dc status`
     // read, announced once per reason change.
     void StallDungeonClear(PlayerbotAI* botAI, std::string const& reason);

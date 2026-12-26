@@ -27,6 +27,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSectionRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcStandRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStuckCombatRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcThrottle.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWalkOutRules.h"
@@ -143,6 +144,10 @@ struct DcRunState
     // ONLY by the door auto-pause site — a manual `dc pause` leaves it empty so an
     // unrelated door can never auto-resume a hand-held pause.
     ObjectGuid  pausedDoor;
+
+    // The clock of a party that stands (dungeons WJ22, DcStandRules). Kept across OnResume, so a fresh look is used
+    // once; cleared when the door opens.
+    DcStandRules::State stand;
 
     // Boss entry of a boss override (0 = no override; normal auto progression).
     // Set by DcGoAction and by a boss that blocks the driver's way (DcWayPull),

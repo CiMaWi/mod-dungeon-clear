@@ -43,6 +43,7 @@ namespace DcRunRowRules
     inline constexpr char kCauseTestTeardown[] = "test_teardown";
     inline constexpr char kCauseLab[] = "lab";
     inline constexpr char kCauseStuckEvent[] = "stuck_event";
+    inline constexpr char kCauseStuckDoor[] = "stuck_door";
     inline constexpr char kCauseEventFailed[] = "event_failed";
     inline constexpr char kCauseNoWayBack[] = "no_way_back";
     inline constexpr char kCauseShortHanded[] = "short_handed";
@@ -197,20 +198,24 @@ namespace DcRunRowRules
         Event,
         Combat,
         Held,  // the wait for rest while a creature nobody can reach held the party ran out (DcNoFightRules)
+        Door,  // a shut door stopped a party of bots past its clock (dungeons WJ22, DcStandRules)
     };
 
     // The stuck row's word.
     inline char const* StuckWord(Stuck stuck)
     {
+        if (stuck == Stuck::Door)
+            return "stuck door";
         return stuck == Stuck::Combat ? "stuck combat" : stuck == Stuck::Held ? "stuck held" : "stuck event";
     }
 
     // The stuck row's whole src: an event's carries the failing attempt's reason word (dungeons WE14,
-    // DcEventStallRules::ReasonWord): `stuck event cast_started`; no reason, the bare word. `stuck combat` stays.
+    // DcEventStallRules::ReasonWord): `stuck event cast_started`; no reason, the bare word. A door's carries the
+    // door's entry (dungeons WJ22): `stuck door <entry>`. `stuck combat` stays.
     inline std::string StuckRowWord(Stuck stuck, char const* reason)
     {
         std::string row = StuckWord(stuck);
-        if (stuck == Stuck::Event && reason && *reason)
+        if ((stuck == Stuck::Event || stuck == Stuck::Door) && reason && *reason)
         {
             row += ' ';
             row += reason;

@@ -443,6 +443,26 @@ namespace DcActionShared
         return BossIndexOf(ownerAI, map, script ? script->GetCompletedEncounterMask() : 0u, roster);
     }
 
+    void EndStuckRun(Player* bot, PlayerbotAI* botAI, std::string const& row, bool required, std::string const& say,
+                     char const* cause)
+    {
+        Map* const map = bot->GetMap();
+        Player* owner = DcLeaderSignal::FindRunOwner(bot);
+        PlayerbotAI* ownerAI = owner && owner->GetMap() == map ? GET_PLAYERBOT_AI(owner) : nullptr;
+        if (!ownerAI)
+        {
+            owner = bot;
+            ownerAI = botAI;
+        }
+        DcRunState const& run = DcRun::Of(ownerAI);
+        if (run.enabled)
+            EventLog::DungeonRun(owner, run.runMap ? run.runMap : map->GetId(), row.c_str(), RunPoint(ownerAI, map));
+        if (!required)
+            return;
+        DisableDungeonClear(ownerAI, say, DcRunRowRules::End::Failed, cause);
+        BeginLeaving(owner);
+    }
+
     void DisableDungeonClear(PlayerbotAI* botAI, std::string const& reason, DcRunRowRules::End end, char const* cause)
     {
         AiObjectContext* ctx = botAI->GetAiObjectContext();

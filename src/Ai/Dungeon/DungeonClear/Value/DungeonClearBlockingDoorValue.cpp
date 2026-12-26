@@ -4,6 +4,7 @@
  */
 
 #include "DungeonClearBlockingDoorValue.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRouteRules.h"
 #include "Ai/Dungeon/DungeonClear/DcApproachState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 
@@ -50,20 +51,14 @@ namespace
     // when its 2D footprint lands under the path. Mirrors DC_DOOR_Z_BAND.
     constexpr float DOOR_Z_BAND = 6.0f;
 
-    // Transform a world point into the door's local (orientation-aligned) frame,
-    // matching GameObject::IsInRange2d. The door's model bounding box
-    // (GameObjectDisplayInfo min/max, scaled) is axis-aligned in THIS frame, so
-    // once both leg endpoints are transformed we can do a plain segment-vs-AABB
-    // test against the real, oriented doorway footprint.
+    // The door's own frame (DcRouteRules::ToDoorLocal, the frame of its collision model).
     inline void ToDoorLocal(GameObject const* go, float wx, float wy,
                             float& lx, float& ly)
     {
-        float const sinA = std::sin(go->GetOrientation());
-        float const cosA = std::cos(go->GetOrientation());
-        float const ddx = wx - go->GetPositionX();
-        float const ddy = wy - go->GetPositionY();
-        lx = sinA * ddx + cosA * ddy;
-        ly = cosA * ddx - sinA * ddy;
+        DcRouteRules::DoorPoint const local = DcRouteRules::ToDoorLocal(
+            go->GetPositionX(), go->GetPositionY(), go->GetOrientation(), wx, wy);
+        lx = local.x;
+        ly = local.y;
     }
 
     // The door's vertical extent in world Z: its model box scaled onto the GO's
@@ -392,9 +387,30 @@ ObjectGuid DungeonClearBlockingDoorValue::Calculate()
         // storey below a door (10yd of Z in Shadowfang's tower, well inside the
         // 12yd 2D band) that any unrelated solid GO happened to block got the
         // block attributed to a door it ran nowhere near.
-        bool crosses = false;
-        for (auto const& seg : segments)
+        // A door is in the way only when the route goes THROUGH it: some point at or after the leg found lies beyond
+        // it. The whole rest of the route counts, past the look-ahead too.
+        float const scale = go->GetObjectScale();
+        DcRouteRules::DoorPanel const panel{disp->minX * scale, disp->maxX * scale,
+                                            disp->minY * scale, disp->maxY * scale};
+        DcRouteRules::DoorPoint walker;
+        ToDoorLocal(go, botX, botY, walker.x, walker.y);
+        std::vector<DcRouteRules::DoorPoint> route;
+        route.reserve(pts.size() - cursor);
+        for (size_t i = cursor; i < pts.size(); ++i)
         {
+            DcRouteRules::DoorPoint point;
+            ToDoorLocal(go, pts[i].x, pts[i].y, point.x, point.y);
+            route.push_back(point);
+        }
+        int const lastPast = DcRouteRules::LastPastDoor(panel, walker, route, DOOR_PATH_PAD);
+        if (lastPast < 0)
+            continue;
+        size_t const legs = std::min(segments.size(), static_cast<size_t>(lastPast) + 1);
+
+        bool crosses = false;
+        for (size_t i = 0; i < legs; ++i)
+        {
+            auto const& seg = segments[i];
             if (PathLegCrossesDoor(go, disp, seg.ax, seg.ay, seg.az,
                                    seg.bx, seg.by, seg.bz))
             {
@@ -407,8 +423,9 @@ ObjectGuid DungeonClearBlockingDoorValue::Calculate()
             constexpr float NEAR_SQ = 12.0f * 12.0f;
             float doorLoZ, doorHiZ;
             DoorZSpan(go, disp, doorLoZ, doorHiZ);
-            for (auto const& seg : segments)
+            for (size_t i = 0; i < legs; ++i)
             {
+                auto const& seg = segments[i];
                 if (!LegSharesDoorFloor(doorLoZ, doorHiZ, seg.az, seg.bz))
                     continue;
                 if (DungeonClearMath::DistSqToSegment2D(gx, gy, seg.ax, seg.ay,

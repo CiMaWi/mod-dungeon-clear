@@ -54,6 +54,15 @@ public:
     bool Execute(Event event) override;
 };
 
+// Fired by DungeonClearStandTrigger (dungeons WJ22): the first time the run resumes for a fresh look (route and door
+// clock dropped); the second time at the same door it ends, `stuck door`.
+class DcDoorStandAction : public Action
+{
+public:
+    DcDoorStandAction(PlayerbotAI* botAI) : Action(botAI, "dungeon clear stand") {}
+    bool Execute(Event event) override;
+};
+
 // The server is stopping (dungeons WD9d) or the party's person said to wait (groups-3 GC14), fired by
 // DungeonClearDrainTrigger: the run pauses as `dc pause` does, with the reason DcRunStop::DRAIN_REASON, which the
 // stop's unhold lifts, or HOLD_REASON (`DungeonRun held`), which DcHoldLiftedAction lifts. Progress is kept; combat

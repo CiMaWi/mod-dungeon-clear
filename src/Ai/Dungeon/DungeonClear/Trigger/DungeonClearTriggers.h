@@ -253,6 +253,15 @@ public:
     bool IsActive() override;
 };
 
+// The clock of a party of bots paused at a door that stays shut (dungeons WJ22, DcStandRules): fires when the fresh
+// look or the run's end is due.
+class DungeonClearStandTrigger : public Trigger
+{
+public:
+    DungeonClearStandTrigger(PlayerbotAI* botAI) : Trigger(botAI, "dungeon clear stand", 1) {}
+    bool IsActive() override;
+};
+
 // The server is stopping (dungeons WD9d) or the party's person said to wait (groups-3 GC14): the run's owner has the
 // drain or the held flag, is not paused, and no sequence is in
 // progress (DcRunStop::SequenceOf), so the driver would begin a pull, an event or the next point: the run pauses

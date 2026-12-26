@@ -169,6 +169,13 @@
             "success": "dc-floor-rules: \\d+ passed, 0 failed"
         },
         {
+            "file": "dc-stand-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-stand-rules: \\d+ passed, 0 failed"
+        },
+        {
             "file": "dc-route-rules-selftest.cpp",
             "includes": [
                 "src"
