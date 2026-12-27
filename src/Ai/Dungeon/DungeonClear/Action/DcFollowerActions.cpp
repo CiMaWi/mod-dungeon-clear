@@ -2415,10 +2415,9 @@ bool DungeonClearRezPartyAction::Execute(Event /*event*/)
         if (plan.riserHold && !DcMovement::DcMovementAllowed(botAI))
         {
             DcMovement::ResolveEscortConflict(bot);
-            DcRawMoveTo(target->GetMapId(), target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(),
-                        /*idle*/ false, /*react*/ false, /*normal_only*/ false, /*exact_waypoint*/ false,
-                        MovementPriority::MOVEMENT_COMBAT, /*lessDelay*/ false, /*backwards*/ false,
-                        /*ignoreEnemyTargets*/ true);
+            MoveTo(target->GetMapId(), target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(),
+                   /*idle*/ false, /*react*/ false, /*normal_only*/ false, /*exact_waypoint*/ false,
+                   MovementPriority::MOVEMENT_COMBAT);
         }
         else
             DcMoveTo(target->GetMapId(), target->GetPositionX(), target->GetPositionY(),
