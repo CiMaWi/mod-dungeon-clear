@@ -39,6 +39,8 @@ namespace DcRel
     inline constexpr float PartyDied       = 100.0f; // death bailout (non-combat only)
     inline constexpr float LootRollPending = 95.0f;  // resolve an open loot-roll window at once
     inline constexpr float DoorReopened    = 90.0f;  // auto-resume when a player opens the door
+    inline constexpr float DoorStand       = 90.0f;  // the clock at a shut door is due
+    inline constexpr float HoldLifted      = 90.0f;  // auto-resume when the person lifts its hold
     inline constexpr float AllCleared      = 50.0f;  // congratulate + disable
     // Every member bot after a finished run (dungeons WD3a): walk out of the
     // instance or hearth. Below AllCleared (the end hands out the way out), above
@@ -61,7 +63,7 @@ namespace DcRel
     // begins a pull, an event or the next point. Above the whole driving ladder
     // and StrandedRecovery (a frozen run's rescue can wait for the reload), below
     // the wipe recovery and the way out, which a stop lets run to their end.
-    inline constexpr float Drain            = 43.0f; // leader: hold for the server stop
+    inline constexpr float Drain            = 43.0f; // leader: hold for the server stop or the party's person
     inline constexpr float StrandedRecovery = 42.0f; // leader: rescue a stuck member
     inline constexpr float HealReposition  = 41.0f;  // healer-only; both engines (see note below)
 
@@ -320,10 +322,6 @@ namespace DcRel
     // (62-64) which never contend (role/zone partitioned). Inert the instant the
     // target is detectable — stock combat then owns the kill.
     inline constexpr float ObjectiveEngageCombat  = 34.0f; // leader: break a stealthed sapper's combat
-    // The at-boss engage's combat side (dungeons WD17-ii round 4): the tank walks to the party's stand spot toward a
-    // boss beyond the route's end. Above MoveChase (~30), whose chase finds no route there; leader-only like the row
-    // above, with which it never contends (a boss fight, not a sapper's).
-    inline constexpr float BossStandSpotCombat    = 34.0f; // leader: fight a boss off the floor from the stand spot
     // Contribution-gated combat regroup (Option B). Fires ONLY when the pure kernel
     // says a follower can't contribute from where it stands (see DcRegroupDecision),
     // so it no longer needs to out-shout the stock movers — it sits BELOW them

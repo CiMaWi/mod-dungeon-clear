@@ -5,10 +5,15 @@
 
 #include "DcPartyState.h"
 
+#include "DcClock.h"
+#include "GroupPurposeMgr.h"
 #include "DcTickMemo.h"
+#include "DcLeftBehindRules.h"
+#include "DcLootPolicy.h"
 #include "DungeonClearMath.h"
 #include "DungeonClearTuning.h"
 #include "DungeonClearUtil.h"   // DC_PULL_* log macros
+#include "Ai/Dungeon/DungeonClear/DcApproachState.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
 #include <algorithm>
 #include <cmath>
@@ -98,6 +103,12 @@ float DcPartyState::RestMinMpPct(Player* bot)
     // waits on natural regeneration.
     return std::min(75.0f, static_cast<float>(DC_PB_CONFIG(HighMana, highMana)));
 }
+namespace
+{
+// A bot that sits eats or drinks and rises by itself; a person may sit for no reason and is not waited for.
+bool AtMeal(Player* member) { return member->IsSitState() && GET_PLAYERBOT_AI(member); }
+}  // namespace
+
 bool DcPartyState::IsPartyReady(Player* bot, float minHpPct, float minMpPct, float maxSpread,
                                 Position const* spreadAnchor, float maxTankGap)
 {
@@ -107,6 +118,13 @@ bool DcPartyState::IsPartyReady(Player* bot, float minHpPct, float minMpPct, flo
     if (!group)
         return true;  // Solo tank — always "ready."
 
+    // A dungeon purpose's person (groups-3 GC16) is not judged by a bot's bars: its wait is the party's one reading
+    DungeonCompanyRules::Facts const run = GroupPurposeMgr::Instance().RunFactsOf(group->GetGUID().GetCounter());
+    if (DungeonCompanyRules::HoldsPull(run, minHpPct > 0.0f || minMpPct > 0.0f))
+        return false;
+
+    bool const raid = bot->GetMap() && bot->GetMap()->IsRaid();
+
     // One member's readiness against the bars. Factored so the strict 5-man
     // walk and the raid quorum walk below judge a member identically.
     auto const memberInReach = [&](Player* member)
@@ -115,7 +133,9 @@ bool DcPartyState::IsPartyReady(Player* bot, float minHpPct, float minMpPct, flo
             return true;
         float const spread = spreadAnchor ? member->GetDistance(*spreadAnchor)
                                           : bot->GetDistance(member);
-        if (spread > maxSpread)
+        // The meal's margin is a party's: a raid does not wait for one member's meal (RaidWaitsForMember)
+        bool const atMeal = !raid && AtMeal(member);
+        if (spread > DcLeftBehindRules::GateFor(maxSpread, atMeal, spreadAnchor != nullptr))
             return false;
         // Absolute tank<->member backstop (camp-anchored mode only): a stale
         // camp sitting where the party stands passes the anchored spread
@@ -148,7 +168,6 @@ bool DcPartyState::IsPartyReady(Player* bot, float minHpPct, float minMpPct, flo
     // straggler (failing, stationary) is quorum-tolerated and left to the
     // stranded-recovery ladder. Dungeons keep the strict every-member walk.
     // Boss musters stay strict on top of this via the Plan C muster gate.
-    bool const raid = bot->GetMap() && bot->GetMap()->IsRaid();
     uint32 living = 0;
     uint32 meeting = 0;
 
@@ -158,6 +177,8 @@ bool DcPartyState::IsPartyReady(Player* bot, float minHpPct, float minMpPct, flo
         if (!member)
             continue;
         if (member->GetMapId() != bot->GetMapId())
+            continue;
+        if (run.withPerson && member->GetGUID().GetCounter() == run.user)
             continue;
         if (member->isDead())
             continue;  // Dead members hold the run via DcRezRecovery::IsPending
@@ -419,7 +440,11 @@ bool DcPartyState::IsBetweenPullsReady(Player* bot, AiObjectContext* context, bo
             return false;
         SpreadGate const gate = GetSpreadGate(bot, context);
         // Thresholds 0 = spread-only readiness; recovery is the latch's job.
+        // The pull asks the person's health too, which the spread-only call below does not
+        Group const* const party = bot->GetGroup();
         return !latched &&
+               !(party && DungeonCompanyRules::HoldsPull(
+                              GroupPurposeMgr::Instance().RunFactsOf(party->GetGUID().GetCounter()), true)) &&
                IsPartyReady(bot, 0.0f, 0.0f, gate.maxSpread, gate.anchor, gate.maxTankGap);
     }
     if (requireNoLoot && context->GetValue<bool>(DcKey::Stock::HasAvailableLoot)->Get())
@@ -478,7 +503,8 @@ bool DcPartyState::IsScriptedStageMustering(Player* bot, AiObjectContext* contex
     // the steady state after the budget is spent, not an event — deriving the old
     // hold from the old stamp is what keeps this to two lines per muster instead of
     // one per tick.
-    bool const wasHolding = prev != 0 && now >= prev && (now - prev) < DC_SCRIPTED_PULL_MUSTER_MS;
+    bool const wasHolding = prev != 0 && DcStampReached(prev, now) &&
+                            (now - prev) < DC_SCRIPTED_PULL_MUSTER_MS;
     if (!wasHolding && hold)
     {
         // Under Smart Rest nobody eats outside a latched rest, so the muster's
@@ -509,7 +535,7 @@ bool DcPartyState::IsScriptedMusterHolding(Player* bot, AiObjectContext* context
     uint32 const now = getMSTime();
     // A stale stamp past the budget is the "armed forever so it never re-fires"
     // steady state, not a hold.
-    return now >= pull.scriptedMusterSince &&
+    return DcStampReached(pull.scriptedMusterSince, now) &&
            now - pull.scriptedMusterSince < DC_SCRIPTED_PULL_MUSTER_MS;
 }
 
@@ -529,6 +555,78 @@ bool DcPartyState::HasDeadSameMapMember(Player* bot)
     return false;
 }
 
+namespace
+{
+// The run's loot settings, read once per question and only when a member has loot: a read resolves the run's owner
+// under a lock.
+struct LootFloor
+{
+    std::optional<uint32> minQuality;
+    bool ignoreChests = false;
+};
+
+// What this member has to loot and whether it is at it.
+// Its range is the member's own loot distance (AiPlayerbot.LootDistance): "nearest loot" reaches no farther, and
+// "can loot" is a target at interaction distance.
+DcLootClockRules::Member LootOf(Player* member, PlayerbotAI* memberAI, LootFloor& floor)
+{
+    AiObjectContext* const ctx = memberAI->GetAiObjectContext();
+    DcLootClockRules::Member in;
+    bool const canLoot = ctx->GetValue<bool>(DcKey::Stock::CanLoot)->Get();
+    in.hasLoot = canLoot || ctx->GetValue<bool>(DcKey::Stock::HasAvailableLoot)->Get();
+    if (in.hasLoot)
+    {
+        if (!floor.minQuality)
+        {
+            floor.minQuality = DcSettings::GetUInt(member, "LootMinQuality");
+            floor.ignoreChests = DcSettings::GetBool(member, "IgnoreChests");
+        }
+        LootObject const next =
+            ctx->GetValue<LootObject>(canLoot ? DcKey::Stock::LootTarget : DcKey::Stock::NearestLoot)->Get();
+        in.worth = DcLootPolicy::WorthStop(memberAI, next, *floor.minQuality, floor.ignoreChests);
+        LootObjectStack* const stack = ctx->GetValue<LootObjectStack*>(DcKey::Stock::AvailableLoot)->Get();
+        in.busy =
+            member->GetLootGUID() || (stack && stack->HasInteraction()) ||
+            (member->isMoving() && member->GetMotionMaster()->GetCurrentMovementGeneratorType() != FOLLOW_MOTION_TYPE);
+        in.able = memberAI->GetState() != BOT_STATE_COMBAT && !member->IsSitState();
+    }
+    return in;
+}
+
+DcLootClockRules::Wait& LootWaitOf(PlayerbotAI* memberAI)
+{
+    return memberAI->GetAiObjectContext()->GetValue<DcApproachState&>(DcKey::ApproachState)->Get().lootWait;
+}
+
+// Whether the leader waits for this member's loot (DcLootClockRules::Waits). Same map, so same thread.
+bool WaitsForLootOf(Player* leader, Player* member, LootFloor& floor)
+{
+    // Only bot members loot under our coordination; a real player has no
+    // PlayerbotAI, so we can't read their loot intent and don't wait on it.
+    PlayerbotAI* const memberAI = GET_PLAYERBOT_AI(member);
+    if (!memberAI || member == leader || !member->IsAlive() || member->FindMap() != leader->FindMap())
+        return false;
+    return DcLootClockRules::Waits(LootWaitOf(memberAI), getMSTime(), LootOf(member, memberAI, floor));
+}
+}  // namespace
+
+bool DcPartyState::YieldsToOwnLoot(Player* follower, bool yielded)
+{
+    PlayerbotAI* const ai = GET_PLAYERBOT_AI(follower);
+    if (!ai)
+        return false;
+    LootFloor floor;
+    DcLootClockRules::Member const loot = LootOf(follower, ai, floor);
+    uint32 const nowMs = getMSTime();
+    bool const yields = DcLootClockRules::Waits(LootWaitOf(ai), nowMs, loot);
+    if (yielded && !yields)
+        LOG_DEBUG("playerbots.dungeonclear", "[DC:{}] loot yield ends at {}ms: {}", follower->GetName(), nowMs,
+                  !loot.hasLoot ? "no loot left"
+                  : !loot.able  ? "fighting or sitting"
+                                : "stands, the loot is kept");
+    return yields;
+}
+
 bool DcPartyState::IsAnyPartyMemberLooting(Player* bot)
 {
     if (!bot)
@@ -537,28 +635,13 @@ bool DcPartyState::IsAnyPartyMemberLooting(Player* bot)
     if (!group)
         return false;  // Solo tank — no followers to wait on.
 
+    // Every member is asked, also after the first that counts: its moment runs from when it was last seen at its loot.
+    LootFloor floor;
+    bool waits = false;
     for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
-    {
-        Player* member = ref->GetSource();
-        if (!member || member == bot)
-            continue;
-        if (!member->IsAlive())
-            continue;
-        if (member->GetMapId() != bot->GetMapId())
-            continue;
-
-        // Only bot members loot under our coordination; a real player has no
-        // PlayerbotAI, so we can't read their loot intent and don't wait on it.
-        PlayerbotAI* memberAI = GET_PLAYERBOT_AI(member);
-        if (!memberAI)
-            continue;
-
-        AiObjectContext* memberCtx = memberAI->GetAiObjectContext();
-        if (memberCtx->GetValue<bool>(DcKey::Stock::CanLoot)->Get() ||
-            memberCtx->GetValue<bool>(DcKey::Stock::HasAvailableLoot)->Get())
-            return true;
-    }
-    return false;
+        if (Player* member = ref->GetSource())
+            waits = WaitsForLootOf(bot, member, floor) || waits;
+    return waits;
 }
 bool DcPartyState::IsAnyPartyMemberHandingIn(Player* bot)
 {
@@ -593,12 +676,21 @@ std::string DcPartyState::DescribePartyNotReady(Player* bot,
     std::vector<std::string> parts;
     size_t extra = 0;
 
+    // The person's wait is named first (groups-3 GC16)
+    DungeonCompanyRules::Facts const run = GroupPurposeMgr::Instance().RunFactsOf(group->GetGUID().GetCounter());
+    if (DungeonCompanyRules::HoldsPull(run, minHpPct > 0.0f || minMpPct > 0.0f))
+        if (Player* const person =
+                ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(run.user)))
+            parts.push_back("Waiting for " + person->GetName() + " (" +
+                            (run.helps ? "in a fight" : DungeonCompanyRules::WaitWord(run.waits)) + ")");
+
     for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
     {
         Player* member = ref->GetSource();
         if (!member)
             continue;
-        if (member->GetMapId() != bot->GetMapId())
+        if (member->GetMapId() != bot->GetMapId() ||
+            (run.withPerson && member->GetGUID().GetCounter() == run.user))
             continue;
         if (member->isDead())
             continue;  // Dead members are the rez recovery's to report, not a
@@ -613,6 +705,9 @@ std::string DcPartyState::DescribePartyNotReady(Player* bot,
                            : bot->GetDistance(member)) > maxSpread ||
              (maxTankGap > 0.0f && bot->GetDistance(member) > maxTankGap)))
             reason = "out of range";
+        else if (member != bot && !spreadAnchor && !member->GetMap()->IsRaid() && AtMeal(member) &&
+                 bot->GetDistance(member) > DcLeftBehindRules::GateFor(maxSpread, true, false))
+            reason = "at its meal";
         else if (member->GetHealthPct() < minHpPct)
             reason = "low HP";
         else if (member->getPowerType() == POWER_MANA)
@@ -661,23 +756,11 @@ std::string DcPartyState::DescribePartyLooting(Player* bot)
     std::vector<std::string> names;
     size_t extra = 0;
 
+    LootFloor floor;
     for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
     {
         Player* member = ref->GetSource();
-        if (!member || member == bot)
-            continue;
-        if (!member->IsAlive())
-            continue;
-        if (member->GetMapId() != bot->GetMapId())
-            continue;
-
-        PlayerbotAI* memberAI = GET_PLAYERBOT_AI(member);
-        if (!memberAI)
-            continue;  // Real player — we don't drive or wait on their loot.
-
-        AiObjectContext* memberCtx = memberAI->GetAiObjectContext();
-        if (!memberCtx->GetValue<bool>(DcKey::Stock::CanLoot)->Get() &&
-            !memberCtx->GetValue<bool>(DcKey::Stock::HasAvailableLoot)->Get())
+        if (!member || !WaitsForLootOf(bot, member, floor))
             continue;
 
         if (names.size() < MAX_NAMED)

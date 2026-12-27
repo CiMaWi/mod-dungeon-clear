@@ -20,6 +20,7 @@
 #include "Playerbots.h"
 #include "Timer.h"
 
+#include "Ai/Dungeon/DungeonClear/Action/DcActionShared.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcGrantRow.h"
@@ -327,7 +328,21 @@ DcPartyWideChain::StepOutcome DcPartyWideChain::DriveStep(Player* bot, Playerbot
     switch (step.kind)
     {
         case EventStepKind::MoveTo:
-            return DriveMoveTo(bot, step);
+        {
+            // A walk that never arrives has no watchdog of its own (dungeons WJ10). With a person in the party it goes
+            // on: they see it and help.
+            StepOutcome const walked = DriveMoveTo(bot, step);
+            uint32 const bound = step.timeoutMs ? step.timeoutMs : DcEventStallRules::kWalkBoundMs;
+            if (walked != StepOutcome::Running ||
+                CheckStepBound(st, bound, now, DungeonEventExecutor::EventStaleGapMs()) != StepOutcome::Stalled ||
+                !DcActionShared::IsAllBotParty(bot))
+                return walked;
+            LOG_INFO("playerbots.dungeonclear",
+                     "[DC:{}] chain '{}': the walk of step {} did not arrive in {}s, {:.1f}yd left",
+                     bot->GetName(), ev.name, st.stepIndex, bound / IN_MILLISECONDS,
+                     bot->GetExactDist(step.x, step.y, step.z));
+            return StepOutcome::Stalled;
+        }
         case EventStepKind::RawPath:
             return DriveRawPath(bot, botAI, ev, step, st, now);
         case EventStepKind::Jump:

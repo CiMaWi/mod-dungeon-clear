@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "Ai/Dungeon/DungeonClear/Util/DcExitRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
 
 // The party's way out after a finished run (dungeons WD25-i, WD.39): a finished all-bot party leaves as one group.
 // The leader chooses the door once; the run does not end at its last boss but goes on to that door as its last leg,
@@ -126,12 +127,14 @@ namespace DcWalkOutRules
         Ended,    // reached, or overdue: the run ends at its next all-cleared tick
     };
 
-    // How the run whose way out this is ended: its roster cleared, or at a wipe (*After a wipe*, below).
+    // How the run whose way out this is ended: its roster cleared, at a wipe (*After a wipe*, below) or short of
+    // members.
     enum class LegEnd : uint8_t
     {
         Done,
         WipedOut,
         Stuck,  // no boss left that the raid had not given up (DcWipeRules, *A raid's tries*)
+        ShortHanded,  // a member is not coming back and too few are left (DcWipeRules::Answer::Leave)
     };
 
     struct Leg
@@ -162,22 +165,37 @@ namespace DcWalkOutRules
         return kLegBaseMs + static_cast<uint32_t>(routeYd) * kLegMsPerYd;
     }
 
-    // What the all-cleared tick does (DungeonClearDisableOnClearedAction). allBots: no player in the party (a player
-    // decides when to leave). door: ChooseDoor's answer, asked only when AsksDoor says so (two path builds, once).
+    // Who decides when the party leaves after its run: the bots of a party without a player, or the player (groups-3
+    // GC18). With a player the run ends where the party stands; its purpose says when the bots walk out
+    // (DungeonCompanyRules::AtEnd), and DcRunStop::WalkOut hands them the way.
+    enum class Decides : uint8_t
+    {
+        Bots,
+        Person,
+    };
+
+    // What the all-cleared tick does (DungeonClearDisableOnClearedAction). door: ChooseDoor's answer, asked only when
+    // AsksDoor says so (two path builds, once).
     enum class AtAllCleared : uint8_t
     {
         StartWayOut,
-        Wait,  // the party is on its way out: the run does not end
+        Wait,            // the party is on its way out: the run does not end
+        StayWithPerson,  // the run ends, and nobody leaves
         End,
     };
 
-    inline bool AsksDoor(Stage stage, bool allBots) { return stage == Stage::NotStarted && allBots; }
+    inline bool AsksDoor(Stage stage, Decides decides)
+    {
+        return stage == Stage::NotStarted && decides == Decides::Bots;
+    }
 
-    inline AtAllCleared OnAllCleared(Stage stage, bool allBots, uint32_t door)
+    inline AtAllCleared OnAllCleared(Stage stage, Decides decides, uint32_t door)
     {
         if (stage == Stage::Walking)
             return AtAllCleared::Wait;
-        if (stage == Stage::NotStarted && allBots && door)
+        if (stage == Stage::NotStarted && decides == Decides::Person)
+            return AtAllCleared::StayWithPerson;
+        if (stage == Stage::NotStarted && door)
             return AtAllCleared::StartWayOut;
         return AtAllCleared::End;
     }
@@ -247,7 +265,8 @@ namespace DcWalkOutRules
 
     inline bool AsksDoorAfterHold(bool retryDue, bool missingOverdue, bool endsRun, Stage stage, bool allBots)
     {
-        return RunEndsAfterHold(retryDue, missingOverdue, endsRun) && AsksDoor(stage, allBots);
+        return RunEndsAfterHold(retryDue, missingOverdue, endsRun) &&
+               AsksDoor(stage, allBots ? Decides::Bots : Decides::Person);
     }
 
     inline AfterHold OnHoldStep(bool retryDue, bool missingOverdue, bool endsRun, Stage stage, bool allBots,
@@ -258,8 +277,35 @@ namespace DcWalkOutRules
         return stage == Stage::NotStarted && allBots && door ? AfterHold::LeaveTogether : AfterHold::End;
     }
 
-    // The roster's answer once a wiped run's way out ended (reached or overdue): none, so the all-cleared tick ends
-    // the run at the door with the leg's end (a done run's roster is empty anyway).
+    // === The same with a person in the party (groups-3 GC17, GC.9) ===
+    // No wipe ends the run or takes the party out: it regroups every time, and its purpose asks to try again or, after
+    // a second wipe at one place and with members missing, whether to leave. The driver only waits for the answer.
+
+    inline AtWipe OnWipeDecided(bool ends, bool holdEndsRun, Stage stage, DcWipeRules::Party party)
+    {
+        return party == DcWipeRules::Party::Person
+                   ? AtWipe::Retry
+                   : OnWipeDecided(ends, holdEndsRun, stage, party == DcWipeRules::Party::Bots);
+    }
+
+    inline bool AsksDoorAfterHold(bool retryDue, bool missingOverdue, bool endsRun, Stage stage,
+                                  DcWipeRules::Party party)
+    {
+        return party != DcWipeRules::Party::Person &&
+               AsksDoorAfterHold(retryDue, missingOverdue, endsRun, stage, party == DcWipeRules::Party::Bots);
+    }
+
+    // answered: no wipe waits for the person's word or own step any more (DungeonCompanyRules::Facts::again)
+    inline AfterHold OnHoldStep(bool retryDue, bool missingOverdue, bool endsRun, Stage stage,
+                                DcWipeRules::Party party, uint32_t door, bool answered)
+    {
+        if (party != DcWipeRules::Party::Person)
+            return OnHoldStep(retryDue, missingOverdue, endsRun, stage, party == DcWipeRules::Party::Bots, door);
+        return answered && (retryDue || missingOverdue) ? AfterHold::Retry : AfterHold::Wait;
+    }
+
+    // The roster's answer once a wiped or short-handed run's way out ended (reached or overdue): none, so the
+    // all-cleared tick ends the run at the door with the leg's end (a done run's roster is empty anyway).
     inline bool RosterDone(Stage stage, LegEnd end) { return stage == Stage::Ended && end != LegEnd::Done; }
 
     // A member's door: the leader's choice when the run made one, else the member's own nearest (DcExitRules' walk).

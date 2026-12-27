@@ -139,9 +139,13 @@ TEST(DcTestRunRecordTest, DeathsSerializeWhoDiedAndToWhat)
 
     std::string const line = ToJsonl(r);
     EXPECT_NE(line.find("\"deaths\":[{\"t\":410,\"name\":\"Bero\",\"opponent\":\"Anzu\","
-                        "\"opponentEntry\":23035,\"onBoss\":true},"
+                        "\"opponentEntry\":23035,\"onBoss\":true,"
+                        "\"killer\":\"\",\"killerEntry\":0,\"killerSpell\":0,\"killerSpellName\":\"\","
+                        "\"blow\":\"\",\"victimAction\":\"\"},"
                         "{\"t\":413,\"name\":\"Olanne\",\"opponent\":\"Anzu\","
-                        "\"opponentEntry\":23035,\"onBoss\":true}]"),
+                        "\"opponentEntry\":23035,\"onBoss\":true,"
+                        "\"killer\":\"\",\"killerEntry\":0,\"killerSpell\":0,\"killerSpellName\":\"\","
+                        "\"blow\":\"\",\"victimAction\":\"\"}]"),
               std::string::npos);
     EXPECT_EQ(Count(line, "\"name\":\"Olanne\""), 1u);
 }
@@ -219,7 +223,8 @@ TEST(DcTestRunRecordTest, PlainRunHasAnEmptyScenarioBlock)
     std::string const line = ToJsonl(SampleRecord());
     EXPECT_NE(line.find("\"scenario\":\"\",\"scenarioOf\":\"\",\"focus\":[],"
                         "\"successPredicate\":\"\",\"successBy\":\"\","
-                        "\"tailPending\":false,\"extras\":{}"),
+                        "\"tailPending\":false,\"section\":0,\"sectionFrom\":0,\"firstBossFightS\":0,"
+                        "\"extras\":{}"),
               std::string::npos)
         << line;
 }
@@ -244,6 +249,7 @@ TEST(DcTestRunRecordTest, ScenarioBlockAndExtrasSerialize)
     EXPECT_NE(line.find("\"scenario\":\"kara-chess\",\"scenarioOf\":\"kara\","
                         "\"focus\":[22520],\"successPredicate\":\"instanceData(8)==3\","
                         "\"successBy\":\"grace\",\"tailPending\":true,"
+                        "\"section\":0,\"sectionFrom\":0,\"firstBossFightS\":0,"
                         "\"extras\":{\"attempts\":2,\"material\":\"12v9\","
                         "\"looted\":\"yes \\\"maybe\\\"\",\"bogus\":\"12abc\"}"),
               std::string::npos)

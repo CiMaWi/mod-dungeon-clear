@@ -64,6 +64,9 @@ public:
 
     // Costs a search as Build does, without the route's points.
     static bool IsReachable(Player* bot, float tx, float ty, float tz);
+
+    // The same search: the way's length in yards, negative where there is none.
+    static float YardsTo(Player* bot, float tx, float ty, float tz);
 };
 
 // What a caller of the server's PathGenerator outside Build shares with it.

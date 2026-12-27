@@ -514,6 +514,7 @@ bool DcDungeonQueueFillJob::RedrawSlot(std::size_t i)
                  _id, slot.plan.role, DcBotProvisioning::ClassToken(alt.classId),
                  DcBotProvisioning::ClassToken(slot.plan.classId));
 
+        ObjectGuid const old = slot.guid;
         slot.plan.classId = alt.classId;
         slot.plan.specName = alt.specName;
         slot.plan.fallbackSpec = alt.fallbackSpec;
@@ -522,9 +523,19 @@ bool DcDungeonQueueFillJob::RedrawSlot(std::size_t i)
         slot.relocated = false;
         slot.provisioned = false;
         slot.sanitized = false;
+        slot.attuned = false;
         slot.queueSent = false;
         slot.queued = false;
         slot.redrawn = true;
+
+        // The swapped-out character is logged in and no slot names it any more: TickReleasing would never find it.
+        if (old)
+            DcPoolBots::ReleaseBot(old, ObjectAccessor::FindPlayer(old),
+                                   DcSettings::GetBool(ObjectGuid::Empty, "DungeonQueueFill.LogoutOnRelease"),
+                                   "QUEUEFILL", _id);
+
+        // A swap after provisioning finished sends the walk back to this slot; TickProvisioning skips the others.
+        _provisionIdx = i;
         sRandomPlayerbotMgr.AddPlayerBot(slot.guid, 0);
         RememberRoster();
         return true;
@@ -724,6 +735,9 @@ void DcDungeonQueueFillJob::TickProvisioning()
         return;
     }
 
+    while (_provisionIdx < _slots.size() && _slots[_provisionIdx].provisioned)
+        ++_provisionIdx;
+
     if (_provisionIdx >= _slots.size())
     {
         EnterStage(Stage::Sanitizing);
@@ -795,6 +809,10 @@ void DcDungeonQueueFillJob::TickSanitizing()
     bool allReady = true;
     for (Slot& slot : _slots)
     {
+        // After a swap the other bots already stand in the queue: SanitizeCommon would take them out again.
+        if (slot.queued)
+            continue;
+
         Player* const bot = ObjectAccessor::FindPlayer(slot.guid);
         if (!bot || !bot->IsInWorld() || !GET_PLAYERBOT_AI(bot))
         {
@@ -880,7 +898,11 @@ void DcDungeonQueueFillJob::TickQueueing()
         // dungeon set will never match our player. Sending ours anyway is
         // harmless: JoinLfg's LFG_STATE_QUEUED case removes the old entry and
         // re-adds with the dungeons we asked for.
-        if (slot.queueSent && sLFGMgr->GetState(slot.guid) == lfg::LFG_STATE_QUEUED)
+        //
+        // PROPOSAL counts too: where one bot completes the party, the matchmaker
+        // pairs it before this tick ever sees it queued.
+        lfg::LfgState const state = sLFGMgr->GetState(slot.guid);
+        if (slot.queueSent && (state == lfg::LFG_STATE_QUEUED || state == lfg::LFG_STATE_PROPOSAL))
         {
             slot.queued = true;
             continue;

@@ -6,6 +6,7 @@
 #ifndef _PLAYERBOT_DCFLOORPLACE_H
 #define _PLAYERBOT_DCFLOORPLACE_H
 
+#include "DetourNavMeshQuery.h"    // dtQueryFilter
 #include "G3D/Vector3.h"
 
 class Player;
@@ -13,12 +14,15 @@ class Player;
 // Where a bot stands against the floor (pathing-instances PI2). Map thread only.
 namespace DcFloorPlace
 {
+    // The floor the bots walk, by the core's constants.
+    dtQueryFilter BotFloor();
+
     // The point of the navmesh under a bot, within the core's place bound (CORNER_PATH_PLACE_YARDS); false when there
     // is none.
     bool FloorPlace(Player* bot, G3D::Vector3& onFloor);
 
     // The bot stands off the floor, so no move can start there. False on a map without a navmesh, on a transport or
-    // vehicle, in water and in a fall.
+    // vehicle, in any liquid and in a fall.
     bool OffFloor(Player* bot);
 }
 

@@ -5,10 +5,18 @@
 
 #include "DungeonBossesValue.h"
 
+#include <array>
+#include <atomic>
+#include <bit>
+#include <map>
+#include <mutex>
+#include <shared_mutex>
 
 #include "InstanceScript.h"
 #include "Log.h"
 #include "Map.h"
+#include "MapCollisionData.h"
+#include "PerfMonitor.h"
 #include "Player.h"
 #include "Ai/Dungeon/DungeonClear/Data/BossSpawnIndex.h"
 #include "Ai/Dungeon/DungeonClear/Data/DcFactionEntrySwapRegistry.h"
@@ -32,13 +40,66 @@ namespace
     // wandering into a different room.
     constexpr float BOSS_SNAP_RADIUS = 40.0f;
 
+    // One search, with the row "dungeon bosses snap". Rows are never freed, so the pointer is kept.
+    NavmeshSnap::Result SearchSnap(Map const* map, float x, float y, float z)
+    {
+        static std::atomic<PerformanceData*> row{nullptr};
+        PerformanceData* data = nullptr;
+        if (PerfMonitor::IsEnabled())
+        {
+            data = row.load(std::memory_order_acquire);
+            if (!data)
+            {
+                data = PerfMonitor::instance().acquire(PERF_MON_TOTAL, "dungeon bosses snap");
+                row.store(data, std::memory_order_release);
+            }
+        }
+        PerfMonitorScope const scope(data);
+        return NavmeshSnap::Snap(map, x, y, z, BOSS_SNAP_RADIUS);
+    }
+
+    // Whether a snap on this map depends on the mesh and the point alone, so that its answer may be kept and a kept
+    // one used: the map has a mesh, and the mesh is whole (it has its tables, is shared by the map's instances and never
+    // changes again: MapCollisionData). What a running game event sets up is in the mesh from the server's start.
+    bool SnapsAreFixed(Map const* map)
+    {
+        // const_cast as in NavmeshSnap::Snap: the query is made at its first use.
+        MMapData& mmap = const_cast<Map*>(map)->GetMapCollisionData().GetMMapData();
+        return mmap.GetMeshTables() && mmap.GetNavMesh() && mmap.GetNavMeshQuery();
+    }
+
+    // The answers kept for the whole server, a miss (ok == false) too: (map id, the point's bits) -> answer. The points
+    // are the rosters' anchors and spawn points, static data, so the table stays as small as they are. Bots of every
+    // map thread read it; no lock is held during a search.
+    using SnapKey = std::array<uint32, 4>;
+    std::map<SnapKey, NavmeshSnap::Result> g_snaps;
+    std::shared_mutex g_snapsMutex;
+
+    // Only for a map whose snaps are fixed (SnapsAreFixed).
+    NavmeshSnap::Result KeptSnap(Map const* map, float x, float y, float z)
+    {
+        SnapKey const key{map->GetId(), std::bit_cast<uint32>(x), std::bit_cast<uint32>(y), std::bit_cast<uint32>(z)};
+        {
+            std::shared_lock<std::shared_mutex> lock(g_snapsMutex);
+            if (auto const it = g_snaps.find(key); it != g_snaps.end())
+                return it->second;
+        }
+
+        NavmeshSnap::Result const found = SearchSnap(map, x, y, z);
+        std::unique_lock<std::shared_mutex> lock(g_snapsMutex);
+        g_snaps.emplace(key, found);
+        return found;
+    }
+
     std::vector<DungeonBossInfo> SnapAll(Map const* map, std::vector<DungeonBossInfo> bosses)
     {
         if (!map)
             return bosses;
+        bool const fixed = SnapsAreFixed(map);
         for (DungeonBossInfo& info : bosses)
         {
-            NavmeshSnap::Result const r = NavmeshSnap::Snap(map, info.x, info.y, info.z, BOSS_SNAP_RADIUS);
+            NavmeshSnap::Result const r =
+                fixed ? KeptSnap(map, info.x, info.y, info.z) : SearchSnap(map, info.x, info.y, info.z);
             if (r.ok)
             {
                 info.x = r.x;

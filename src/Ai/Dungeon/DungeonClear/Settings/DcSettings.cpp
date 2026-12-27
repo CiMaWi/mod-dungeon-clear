@@ -434,6 +434,14 @@ namespace DcSettings
             return false;
         }
 
+        // std::clamp passes a NaN through
+        if (std::isnan(rawValue))
+        {
+            if (err)
+                *err = "not a number";
+            return false;
+        }
+
         double v = std::clamp(rawValue, d->minVal, d->maxVal);
         // Discrete types snap to whole numbers (bool collapses to 0/1 via clamp).
         if (d->type != DcType::Float)

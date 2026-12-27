@@ -4,16 +4,17 @@
  */
 
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcPbCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 
 #include <algorithm>
 
+#include "BotMotion.h"
 #include "Log.h"
 #include "MotionMaster.h"
 #include "MoveSpline.h"
 #include "Player.h"
 #include "PlayerbotAIConfig.h"
+#include "Steering.h"
 #include "Playerbots.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Util/DcPlayerbotsConfig.h"
@@ -23,58 +24,43 @@ namespace DcMovement
     // Drop the escort spline's arbitration block. When the spline was issued,
     // SplinePath recorded it with a duration sized to the window travel time
     // (capped at maxWaitForMove, up to ~5s), and the framework refuses an
-    // equal-or-lower priority move for that long — as a delay window before
-    // mod-playerbots #2747, as a hold after it. After a glide is halted the bot
+    // equal-or-lower priority move for that long. After a glide is halted the bot
     // would otherwise idle for the remainder of that duration before the next
-    // move is accepted. DcPbCompat spells the clear for both versions.
+    // move is accepted. A stock walk under way stops keeping others waiting too.
     static void ZeroLastMovementWait(Player* bot)
     {
         if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot))
             if (AiObjectContext* ctx = botAI->GetAiObjectContext())
-                DcPbCompat::ClearMovementHold(
-                    ctx->GetValue<LastMovement&>(DcKey::Stock::LastMovement)->Get());
+                ctx->GetValue<LastMovement&>(DcKey::Stock::LastMovement)->Get().Release();
     }
 
-    static DcGlideRecord* GlideRecordOf(Player* bot)
+    // Whether a glide of DC's own (SplinePath) drives the bot now. Stock's
+    // MoveSplinePath glides run on the same generator, so the door's record says
+    // whose it is.
+    static bool GlideRuns(Player* bot)
     {
-        if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot))
-            if (AiObjectContext* ctx = botAI->GetAiObjectContext())
-                return &ctx->GetValue<DcGlideRecord&>(DcKey::GlideRecord)->Get();
-        return nullptr;
+        BotMotionRules::Moves const now = BotMotion::Read(GET_PLAYERBOT_AI(bot));
+        return now.runs && now.own && now.spline && now.record.asked.owner == BotMotionRules::Owner::Glide;
     }
 
-    bool OwnsRunningEscort(Player* bot)
+    // Tells the door of a stop, before it: a recorded order that it ends is DC's
+    static void NoteStop(Player* bot)
     {
-        if (!bot)
-            return false;
-        MotionMaster* mm = bot->GetMotionMaster();
-        if (!mm || mm->GetCurrentMovementGeneratorType() != ESCORT_MOTION_TYPE)
-            return false;
-        DcGlideRecord const* rec = GlideRecordOf(bot);
-        if (!rec || !rec->issued)
-            return false;
-        Movement::MoveSpline const* spline = bot->movespline;
-        if (!spline || !spline->Initialized() || spline->Finalized())
-            return false;
-        // MovebyPath stores our points verbatim, so the final point is ours to the
-        // float; the tolerance only absorbs a z nudge. A stock glide that happens
-        // to end within half a yard of ours is going where we asked anyway.
-        return (spline->FinalDestination() - rec->end).squaredLength() < 0.25f;
+        BotMotion::NoteStop(GET_PLAYERBOT_AI(bot), *bot, BotMotionRules::Owner::Action, 0);
     }
 
     // Kill an in-flight ESCORT glide of DC's OWN so a forced rebuild/reset starts
     // from a standstill. Without this a now-stale EscortMovementGenerator keeps
     // driving the bot down the OLD route while the rebuilt path is ignored. Never
-    // touches a stock spline (see DcGlideRecord); no-op otherwise.
+    // touches a stock spline; no-op otherwise.
     static void StopActiveSplineGlide(Player* bot)
     {
         if (!bot)
             return;
-        if (OwnsRunningEscort(bot))
+        if (GlideRuns(bot))
         {
+            NoteStop(bot);
             bot->StopMoving();
-            if (DcGlideRecord* rec = GlideRecordOf(bot))
-                rec->issued = false;
         }
         ZeroLastMovementWait(bot);
     }
@@ -94,8 +80,8 @@ namespace DcMovement
             if (AiObjectContext* ctx = botAI->GetAiObjectContext())
             {
                 LastMovement& last = ctx->GetValue<LastMovement&>(DcKey::Stock::LastMovement)->Get();
-                DcPbCompat::ClearMovementHold(last);
-                last.msTime        = 0;
+                last.Release();
+                last.msTime = 0;
             }
     }
 
@@ -109,13 +95,15 @@ namespace DcMovement
         // never cancelled. Live (2026-09-04, Bero): eight
         // "closing to aggro edge" re-issues in 1.5s, 0.8yd apart, each one a
         // StopMoving here followed by a fresh spline from a standstill.
-        if (OwnsRunningEscort(bot))
+        if (GlideRuns(bot))
             StopActiveSplineGlide(bot);
     }
 
     void StopBot(Player* bot, Stop strength)
     {
-        if (!bot)
+        // No strength stops a bot that a spell's movement carries (the movement layer's rule, AT.8): a knockback cut
+        // in the air leaves the bot standing there. The first tick after it has landed stops it
+        if (!bot || Steering::Carried(bot))
             return;
         MotionMaster* mm = bot->GetMotionMaster();
 
@@ -123,7 +111,10 @@ namespace DcMovement
         {
             case Stop::Soft:
                 if (bot->isMoving())
+                {
+                    NoteStop(bot);
                     bot->StopMoving();
+                }
                 return;
 
             case Stop::Hold:
@@ -133,6 +124,7 @@ namespace DcMovement
                 // no-ops without clearing), so any hold must clear it explicitly.
                 if (mm && mm->GetCurrentMovementGeneratorType() == FOLLOW_MOTION_TYPE)
                 {
+                    NoteStop(bot);
                     if (bot->isMoving())
                         bot->StopMoving();
                     mm->Clear();
@@ -143,6 +135,7 @@ namespace DcMovement
                 if (!escortGlide && !bot->isMoving())
                     return;
                 StopActiveSplineGlide(bot);
+                NoteStop(bot);
                 bot->StopMovingOnCurrentPos();
                 return;
             }
@@ -152,6 +145,7 @@ namespace DcMovement
                 // MOVEMENT_COMBAT MoveTo lurks under the CC generator and would
                 // resume the moment the impairment clears.
                 StopActiveSplineGlide(bot);
+                NoteStop(bot);
                 bot->StopMovingOnCurrentPos();
                 return;
         }
@@ -165,6 +159,16 @@ namespace DcMovement
         if (!ctx)
             return false;
         return !DcRun::Of(ctx).paused;
+    }
+
+    void NoteGlide(PlayerbotAI* botAI, G3D::Vector3 const& end, MovementPriority priority)
+    {
+        BotMotionRules::Order order;
+        order.owner = BotMotionRules::Owner::Glide;
+        order.word = BotMotionRules::Word::Move;
+        order.place = {end.x, end.y, end.z};
+        order.priority = priority;
+        BotMotion::NoteLaunch(botAI, *botAI->GetBot(), order, "dc glide");
     }
 
     bool SplinePath(PlayerbotAI* botAI, Movement::PointsArray& pts,
@@ -248,12 +252,7 @@ namespace DcMovement
             return false;
         }
 
-        // Remember what we just issued so the stop helpers can recognise it later.
-        if (DcGlideRecord* rec = GlideRecordOf(bot))
-        {
-            rec->issued = true;
-            rec->end = pts.back();
-        }
+        NoteGlide(botAI, pts.back(), recordPrio);
 
         // Record movement so AttackAction::Attack still clears the spline when a
         // patrol aggros mid-glide (its interrupt gate is priority <
@@ -261,16 +260,14 @@ namespace DcMovement
         // duration, so its only remaining job is priority arbitration; sizing it to
         // the window travel time keeps it a faithful "this move lasts ~this long"
         // for the framework's other movement consumers without gating our re-issue.
-        // It is recorded as a delay window before mod-playerbots #2747 and as a
-        // hold after it (DcPbCompat::RecordMovement) — the same gate either way.
+        // To the other orders the glide is a hold at its priority.
         float const runSpeed = std::max(0.1f, bot->GetSpeed(MOVE_RUN));
         float delay = 1000.0f * (windowLen / runSpeed);
         delay = std::min(delay, static_cast<float>(DC_PB_CONFIG(MaxWaitForMove, maxWaitForMove)));
         delay = std::max(delay, static_cast<float>(DC_PB_CONFIG(ReactDelay, reactDelay)));
 
         G3D::Vector3 const& dest = pts.back();
-        DcPbCompat::RecordMovement(
-            botAI->GetAiObjectContext()->GetValue<LastMovement&>(DcKey::Stock::LastMovement)->Get(),
+        botAI->GetAiObjectContext()->GetValue<LastMovement&>(DcKey::Stock::LastMovement)->Get().Set(
             bot->GetMapId(), dest.x, dest.y, dest.z, bot->GetOrientation(), delay, recordPrio);
 
         // The cadence of these lines IS the step-pause signature: consecutive

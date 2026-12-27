@@ -31,7 +31,6 @@
 
 #include "MapDefines.h"
 
-#include "Ai/Dungeon/DungeonClear/Data/DcNavPenaltyRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonClearRouteRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
 
@@ -72,7 +71,7 @@ namespace
 
     // THE TRAPDOOR TEST. Nothing on the walked route belongs below this: the pit
     // floor, the lowest ground the party ever stands on, probes at z 23.88, and
-    // the flanking slime surfaces at 20.18. Anything under 15 is one of the two
+    // the flanking floor at 20.18. Anything under 15 is one of the two
     // under-map sheets.
     constexpr float TRAPDOOR_Z = 15.0f;
 
@@ -87,11 +86,6 @@ namespace
     // WALK. The measured leg is 2.54. Anything above this is a ledge the party
     // would have to fall down, and this route has none.
     constexpr float MAX_STEP_Z = 6.0f;
-
-    // How far the NAV_GROUND-only snap may drop below the permissive one before
-    // the point counts as standing on liquid. The slime sits ~3.7yd under the
-    // walkway, so anything over a couple of yards is unambiguous.
-    constexpr float DRY_TOLERANCE = 2.0f;
 
     std::shared_ptr<dtNavMesh> LoadOrSkipReason(std::string& why)
     {
@@ -127,17 +121,13 @@ namespace
         return r;
     }
 
-    // Vertical drop from the permissive snap to the NAV_GROUND-only snap, or a
-    // large sentinel when no ground poly is in range at all. Both mean liquid.
-    float GroundDrop(dtNavMesh const* mesh, float x, float y, float z)
+    // Whether the surface at this point is liquid: a liquid poly in the same
+    // column at the same height. The generator meshes liquid at its surface.
+    bool OnLiquid(dtNavMesh const* mesh, float x, float y, float z)
     {
-        G3D::Vector3 any;
-        if (!DcNavHarness::NearestPoint(mesh, x, y, z, SNAP_H, 15.0f, any))
-            return 1e9f;
-        G3D::Vector3 ground;
-        if (!DcNavHarness::NearestPoint(mesh, x, y, z, SNAP_H, 15.0f, ground, NAV_GROUND))
-            return 1e9f;
-        return std::fabs(any.z - ground.z);
+        G3D::Vector3 liquid;
+        return DcNavHarness::NearestPoint(mesh, x, y, z, 0.3f, 1.0f, liquid, NAV_MAGMA | NAV_SLIME) &&
+               std::hypot(liquid.x - x, liquid.y - y) < 0.05f && std::fabs(liquid.z - z) < 1.0f;
     }
 }
 
@@ -261,11 +251,7 @@ TEST(HallsOfLightningRouteProbe, TheFourLegsAreOneContinuousDungeon)
         << "yd) — re-author the anchors from the polyline printed above";
 }
 
-// The authored anchors must be DRY. The pit's flanking moats are NAV_SLIME polys
-// (flags 0x04) — navigable mesh at the liquid surface, 3.7yd under the walkway —
-// so a route can sit perfectly on the navmesh and still have the party wading the
-// length of the gauntlet, which is exactly the Azjol-Nerub lake defect
-// ([[dc-an-lower-kingdom-is-flooded]]).
+// The authored anchors must be DRY: the pit holds lava, and its surface is mesh.
 TEST(HallsOfLightningRouteProbe, EveryCrossingAnchorStandsOnDryGround)
 {
     std::string why;
@@ -276,172 +262,19 @@ TEST(HallsOfLightningRouteProbe, EveryCrossingAnchorStandsOnDryGround)
     std::vector<WaypointHint> const* route = Route();
     ASSERT_NE(route, nullptr);
 
-    // CONTROL FIRST: the middle of the west moat MUST read wet, or the probe is
-    // not measuring liquid and every assertion below is worthless.
-    float const moat = GroundDrop(mesh.get(), 1284.0f, -140.0f, 20.18f);
-    std::printf("  [control] west moat (1284.00, -140.00, 20.18)  ground-drop %.2f\n", moat);
-    ASSERT_GT(moat, DRY_TOLERANCE)
-        << "the west slag moat reads as dry ground — either the mesh changed or this "
+    // CONTROL FIRST: the lava at the pit's west edge MUST read as liquid, or the
+    // probe is not measuring liquid and every assertion below is worthless.
+    G3D::Vector3 lava;
+    ASSERT_TRUE(DcNavHarness::NearestPoint(mesh.get(), 1278.0f, -140.0f, 20.18f, 2.0f, 1.0f, lava,
+                                           NAV_MAGMA | NAV_SLIME) &&
+                OnLiquid(mesh.get(), lava.x, lava.y, lava.z))
+        << "the west edge of the pit reads as dry ground: either the mesh changed or this "
            "probe is no longer measuring liquid";
 
     for (std::size_t i = 0; i < route->size(); ++i)
     {
         WaypointHint const& h = (*route)[i];
-        float const drop = GroundDrop(mesh.get(), h.x, h.y, h.z);
-        std::printf("  [anchor %2zu] (%8.2f, %9.2f, %6.2f)  ground-drop %.2f\n",
-                    i, h.x, h.y, h.z, drop);
-        EXPECT_LT(drop, DRY_TOLERANCE)
-            << "anchor " << i << " at (" << h.x << ", " << h.y << ", " << h.z
-            << ") stands on NAV_SLIME — the party wades this leg instead of walking it";
+        EXPECT_FALSE(OnLiquid(mesh.get(), h.x, h.y, h.z))
+            << "anchor " << i << " at (" << h.x << ", " << h.y << ", " << h.z << ") stands on liquid";
     }
-}
-
-// THE PENALTY ROWS, against the real mesh rather than against eyeballed wall
-// coordinates — which is what [[dc-nav-fence-authoring]] asks for and the one
-// check that catches a row that has become a cage. The walkway between the two
-// moats is only ~41yd wide at its narrowest, and an over-sized row would pinch it.
-TEST(HallsOfLightningRouteProbe, TheSlimeRowsCoverTheMoatsAndNoneOfTheWalkway)
-{
-    std::string why;
-    std::shared_ptr<dtNavMesh> mesh = LoadOrSkipReason(why);
-    if (!mesh)
-        GTEST_SKIP() << why;
-
-    std::printf("=== Halls of Lightning (602) slime rows vs the real mesh ===\n");
-    // The map the rows were authored from. 'S' slime, '#' dry, '.' no mesh,
-    // lower-case where the registry taxes the column.
-    for (float y = -204.0f; y <= -120.0f; y += 4.0f)
-    {
-        std::printf("  y=%7.1f  ", y);
-        for (float x = 1274.0f; x <= 1386.0f; x += 4.0f)
-        {
-            G3D::Vector3 a, sl;
-            if (!DcNavHarness::NearestPoint(mesh.get(), x, y, 22.0f, 2.0f, 6.0f, a))
-            {
-                std::printf(".");
-                continue;
-            }
-            bool const w = DcNavHarness::NearestPoint(mesh.get(), x, y, a.z, 2.0f, 1.0f, sl,
-                                                      NAV_SLIME) &&
-                           std::fabs(sl.z - a.z) < 1.0f;
-            bool const t = DcNavPenaltyRegistry::IsInsideRegion(MAP_ID, x, y, a.z);
-            std::printf("%c", w ? (t ? 's' : 'S') : (t ? 'x' : '#'));
-        }
-        std::printf("\n");
-    }
-    std::printf("  x 1274..1386 step 4 | S slime untaxed, s slime taxed, # dry, x DRY TAXED\n");
-
-    // The band the party actually walks. The dry span narrows to x 1314..1346
-    // (y -124, -140, -144, -188), the authored route hugs x 1330..1341, and a
-    // penalty row that reached into this is a row that has pinched the only way
-    // through the pit.
-    constexpr float WALKWAY_MIN_X = 1314.0f;
-    constexpr float WALKWAY_MAX_X = 1346.0f;
-
-    // The narrowest dry span the pit may be left with after the rows are applied,
-    // in 4yd grid columns. Nine is what the mesh itself offers at the pinch
-    // points, so anything less means a row has eaten into it.
-    constexpr int MIN_FREE_COLUMNS = 9;
-
-    int taxedWalkway = 0;
-    int taxedEdge = 0;
-    int untaxedSlime = 0;
-    int dryCells = 0;
-    int slimeCells = 0;
-    int worstFreeRun = 1000;
-    float worstFreeRunY = 0.0f;
-
-    // The same 4yd grid the rows were authored from.
-    for (float y = -204.0f; y <= -120.0f; y += 4.0f)
-    {
-        int freeRun = 0;
-        int bestRun = 0;
-        for (float x = 1274.0f; x <= 1386.0f; x += 4.0f)
-        {
-            G3D::Vector3 any;
-            if (!DcNavHarness::NearestPoint(mesh.get(), x, y, 22.0f, 2.0f, 6.0f, any))
-            {
-                freeRun = 0;
-                continue;
-            }
-
-            // ASK THE POLY DIRECTLY. Two indirect tests were tried first and both
-            // were wrong in an instructive way: "did the NAV_GROUND snap find
-            // anything in the box" calls a shoreline column dry (it carries BOTH
-            // a slime poly and the walkway shelf 3.7yd above), and the
-            // Azjol-Nerub ground-drop test disagrees with itself at the channel
-            // mouths, where the floor really is walkable at the slime's own
-            // height. The question these rows are authored against is not "is
-            // there ground nearby" but "is the surface a bot stands on here a
-            // NAV_SLIME poly", and a NAV_SLIME-only snap that lands at the same
-            // height as the permissive one answers exactly that.
-            G3D::Vector3 slime;
-            bool const wet =
-                DcNavHarness::NearestPoint(mesh.get(), x, y, any.z, 2.0f, 1.0f, slime,
-                                           NAV_SLIME) &&
-                std::fabs(slime.z - any.z) < 1.0f;
-            bool const taxed = DcNavPenaltyRegistry::IsInsideRegion(MAP_ID, x, y, any.z);
-
-            if (wet)
-            {
-                ++slimeCells;
-                if (!taxed)
-                    ++untaxedSlime;
-                freeRun = 0;
-                continue;
-            }
-
-            ++dryCells;
-            if (taxed)
-            {
-                freeRun = 0;
-                if (x >= WALKWAY_MIN_X && x <= WALKWAY_MAX_X)
-                {
-                    ++taxedWalkway;
-                    std::printf("  [TAXED WALKWAY] (%7.1f, %7.1f, %6.2f)\n", x, y, any.z);
-                }
-                else
-                    ++taxedEdge;
-                continue;
-            }
-
-            ++freeRun;
-            if (freeRun > bestRun)
-                bestRun = freeRun;
-        }
-
-        // A row with no dry ground at all is not part of the pit floor.
-        if (bestRun > 0 && bestRun < worstFreeRun)
-        {
-            worstFreeRun = bestRun;
-            worstFreeRunY = y;
-        }
-    }
-
-    std::printf("  %d dry columns (%d taxed on the walkway, %d at the channel edges), "
-                "%d slime columns (%d untaxed)\n",
-                dryCells, taxedWalkway, taxedEdge, slimeCells, untaxedSlime);
-    std::printf("  narrowest untaxed dry run: %d columns at y %.1f\n",
-                worstFreeRun, worstFreeRunY);
-    std::printf("============================================================\n");
-
-    ASSERT_GT(slimeCells, 0) << "no slime found in the pit — the probe is measuring nothing";
-
-    // THE PROPERTY THAT MATTERS. A row that reaches the band the route walks has
-    // stopped being a fence and become a cage.
-    EXPECT_EQ(taxedWalkway, 0)
-        << taxedWalkway << " columns of the Slag Furnace walkway (x " << WALKWAY_MIN_X
-        << ".." << WALKWAY_MAX_X << ") are inside a penalty region";
-
-    // ...and the pit must still be crossable as one open corridor, row by row.
-    EXPECT_GE(worstFreeRun, MIN_FREE_COLUMNS)
-        << "the widest untaxed dry run at y " << worstFreeRunY << " is only " << worstFreeRun
-        << " columns — the rows have pinched the walkway";
-
-    // The rows are a COST, so a few columns at the ragged channel edges falling on
-    // the wrong side of a straight polygon edge are tolerable in both directions;
-    // a third of the liquid escaping them is not.
-    EXPECT_LT(untaxedSlime, slimeCells / 3)
-        << untaxedSlime << " of " << slimeCells
-        << " slime columns are untaxed — the rows no longer describe the moats";
 }

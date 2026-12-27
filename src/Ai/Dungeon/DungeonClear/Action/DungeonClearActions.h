@@ -11,7 +11,6 @@
 #include "MovementActions.h"
 #include "Position.h"
 #include "Ai/Dungeon/DungeonClear/DcApproachState.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcPbCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearApproach.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
 
@@ -40,55 +39,14 @@ protected:
     // Arbiter-funneled point move. Refuses while the run is paused (killing the
     // queued-action race), cancels a stale escort glide that would otherwise
     // coast under the new move, then delegates to MovementAction::MoveTo. Same
-    // own-the-tick semantics and argument list as the inherited MoveTo, plus one
-    // trailing knob:
-    //
-    // `ignoreEnemyTargets` (default TRUE) opts the leg out of stock's
-    // TravelPath::ClipPath (mod-playerbots #2747), which otherwise truncates an
-    // out-of-combat walk at the first path point inside attack range of a live
-    // hostile. That fires exactly in DC's pull approach, which deliberately walks
-    // to and past the aggro edge; DC owns its own aggro geometry (nav penalties,
-    // hazard registries, camp anchors, pull governor) and a silent truncation
-    // upstream of all of that is strictly harmful. No current caller passes
-    // false; the knob exists so one can, deliberately. Pre-#2747 it is accepted
-    // and dropped.
+    // own-the-tick semantics and argument list as the inherited MoveTo.
     bool DcMoveTo(uint32 mapId, float x, float y, float z, bool idle = false, bool react = false,
                   bool normal_only = false, bool exact_waypoint = false,
                   MovementPriority priority = MovementPriority::MOVEMENT_NORMAL, bool lessDelay = false,
-                  bool backwards = false, bool ignoreEnemyTargets = true);
+                  bool backwards = false);
 
-    // Would the movement arbiter refuse a move at `prio` right now? The one
-    // question every own-the-tick guard asks, spelled once for both sides of
-    // mod-playerbots #2747 — IsWaitingForLastMove before it, !CanOverrideMovement
-    // after (see DcPbCompat.h for why those are not simply inverses of each
-    // other). Both are protected members of MovementAction, so this has to be a
-    // member here; the `Self` cast makes the call dependent so the branch for the
-    // other version is never name-looked-up against headers that lack it.
-    template <class Self = DcMovementAction>
-    bool DcMoveDeferred(MovementPriority prio)
-    {
-        Self* self = static_cast<Self*>(this);
-        if constexpr (DcPbCompat::kMovementV2)
-            return !self->CanOverrideMovement(prio);
-        else
-            return self->IsWaitingForLastMove(prio);
-    }
-
-    // The inherited MoveTo, with #2747's trailing ignoreEnemyTargets forwarded on
-    // V2 and dropped on V1. DcMoveTo's only delegate; same `Self` idiom.
-    template <class Self = DcMovementAction>
-    bool DcRawMoveTo(uint32 mapId, float x, float y, float z, bool idle, bool react,
-                     bool normal_only, bool exact_waypoint, MovementPriority priority,
-                     bool lessDelay, bool backwards, bool ignoreEnemyTargets)
-    {
-        Self* self = static_cast<Self*>(this);
-        if constexpr (DcPbCompat::kMovementV2)
-            return self->MoveTo(mapId, x, y, z, idle, react, normal_only, exact_waypoint,
-                                priority, lessDelay, backwards, ignoreEnemyTargets);
-        else
-            return self->MoveTo(mapId, x, y, z, idle, react, normal_only, exact_waypoint,
-                                priority, lessDelay, backwards);
-    }
+    // Would mod-playerbots refuse a move at `prio` right now? The one question every own-the-tick guard asks.
+    bool DcMoveDeferred(MovementPriority prio) { return IsWaitingForLastMove(prio); }
 
     // Pick a standoff point on a ring around `center`: the first candidate (from
     // DungeonClearMath::StandoffCandidates, ordered bot-side first) that snaps to
@@ -151,6 +109,12 @@ protected:
     // every EngageDirect consumer (room clear, run-event, stalled fallback)
     // inherits the skirt without its own copy.
     bool EngageDirect(Unit* target);
+
+    // Out of combat, a walk to `target` that the movement layer leads and whose way grew too long is ended here
+    // (DcWayPull::EndGrownWalk); true: the tick is spent. Each walk of the leader to a creature asks it first, and
+    // notes the walk-in once it is ordered.
+    bool EndsGrownWalk(Unit* target);
+    void NoteWalkIn(Unit* target);
 
     // Combat-side stealth breaker: match the trigger's nearest live target and
     // engage it only if the route reaches its floor. See ObjectiveEngageStep.
@@ -316,6 +280,7 @@ private:
     // Pre-route phases (boss snapshot only).
     Step TryEngageHold(AdvanceState const& st);
     Step TryEngageWalkYield(AdvanceState const& st);
+    Step TryRouteWalkYield();
     Step TryLootYield(AdvanceState const& st);
     Step TryHandInWait(AdvanceState const& st);
     Step TryBetweenPullsRest(AdvanceState const& st);
@@ -455,12 +420,21 @@ public:
 
 // Run on non-tank party bots while their tank is in DC mode. Redirects follow
 // from the player master to the tank so the party stays with whoever is
-// leading the clear.
+// leading the clear. Every bot of a dungeon purpose's party, the tank too, runs
+// it behind the person that goes first (DcLeaderSignal::WayLeader).
 class DungeonClearFollowTankAction : public DcMovementAction
 {
 public:
     DungeonClearFollowTankAction(PlayerbotAI* botAI) : DcMovementAction(botAI, "dungeon clear follow tank") {}
     bool Execute(Event event) override;
+
+private:
+    // Loot in progress: the tick is the loot actions'
+    bool YieldsToLoot();
+    // Behind the tank of a running run: its transits, its camp-to-camp lag, its breadcrumbs
+    bool FollowRun(Player* tank);
+    // The close follow beside whoever goes first, each bot at its own angle
+    bool FollowFan(Player* leader);
 };
 
 // ALL bots, non-combat — paired with DungeonClearRezPartyTrigger (which fires
@@ -585,16 +559,6 @@ public:
         : DungeonClearEngageActionBase(botAI, "dungeon clear objective engage combat")
     {
     }
-    bool Execute(Event event) override;
-};
-
-// LEADER-only, COMBAT engine: the at-boss engage's combat side (dungeons WD17-ii round 4). The tank walks to the
-// party's stand spot toward a boss that stands beyond the route's end and fights the party (DungeonClearBossStandSpot
-// Trigger, DcStuckCombatRules::StandSpot); stock combat fights from there.
-class DcBossStandSpotAction : public DungeonClearEngageActionBase
-{
-public:
-    DcBossStandSpotAction(PlayerbotAI* botAI) : DungeonClearEngageActionBase(botAI, "dungeon clear boss stand spot") {}
     bool Execute(Event event) override;
 };
 

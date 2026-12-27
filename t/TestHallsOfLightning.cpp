@@ -12,7 +12,6 @@
 #include <vector>
 
 #include "Ai/Dungeon/DungeonClear/Data/DcEventDoorRegistry.h"
-#include "Ai/Dungeon/DungeonClear/Data/DcNavPenaltyRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/DcNeverTargetRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonClearRouteRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonEventRegistry.h"
@@ -402,43 +401,6 @@ TEST(DungeonEventHallsOfLightningTest, BothPassageDoorsAreScriptOnlyAndStillNavi
     for (uint32 go : { 191324u, 191327u, 191328u, 191415u, 191416u })
         EXPECT_FALSE(DcEventDoorRegistry::IsScriptOnly(go))
             << "GO " << go << " spawns open and is never shut — listing it is noise";
-}
-
-// --- the slime moats -------------------------------------------------------
-
-// The two NAV_SLIME channels are priced so the router prefers the central
-// walkway. A fence is never a cage: the walkway itself and every authored anchor
-// must be untaxed.
-TEST(DungeonEventHallsOfLightningTest, TheSlimeMoatsArePricedAndTheWalkwayIsNot)
-{
-    EXPECT_TRUE(DcNavPenaltyRegistry::HasVolumes(MAP_ID));
-
-    // Inside each channel, at the slime surface (probed z 20.18).
-    EXPECT_GT(DcNavPenaltyRegistry::PenaltyAt(MAP_ID, 1284.0f, -140.0f, 20.18f), 1.0f)
-        << "the west moat is untaxed";
-    EXPECT_GT(DcNavPenaltyRegistry::PenaltyAt(MAP_ID, 1376.0f, -184.0f, 20.18f), 1.0f)
-        << "the east moat is untaxed";
-
-    // The walkway at its NARROWEST (x 1314..1346 at y -140, measured by the probe)
-    // must be clean, or the rows have pinched the only way through.
-    for (float x : { 1314.0f, 1322.0f, 1332.0f, 1342.0f, 1346.0f })
-        EXPECT_FLOAT_EQ(DcNavPenaltyRegistry::PenaltyAt(MAP_ID, x, -140.0f, 20.18f), 1.0f)
-            << "the walkway is taxed at x " << x << " — the fence has become a cage";
-
-    // Every authored anchor, at its own height.
-    std::vector<WaypointHint> const* route = Route();
-    ASSERT_NE(route, nullptr);
-    for (std::size_t i = 0; i < route->size(); ++i)
-    {
-        WaypointHint const& h = (*route)[i];
-        EXPECT_FLOAT_EQ(DcNavPenaltyRegistry::PenaltyAt(MAP_ID, h.x, h.y, h.z), 1.0f)
-            << "anchor " << i << " stands inside a penalty region";
-    }
-
-    // The z band sits BELOW the walkway floor (23.88) on purpose, so the rows can
-    // only ever tax an edge whose midpoint is on the liquid.
-    EXPECT_FLOAT_EQ(DcNavPenaltyRegistry::PenaltyAt(MAP_ID, 1284.0f, -140.0f, 23.88f), 1.0f)
-        << "the moat rows reach up to the walkway's own floor height";
 }
 
 // --- the deliberate absences ----------------------------------------------

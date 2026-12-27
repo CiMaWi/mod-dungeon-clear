@@ -11,10 +11,11 @@
 
 #include <memory>
 
+#include "Ai/Dungeon/DungeonClear/Util/DcFloorPlace.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearGeometry.h"
-#include "DetourExtended.h"   // dtQueryFilterExt
 #include "DetourNavMeshQuery.h"
 #include "Map.h"
+#include "MapCollisionData.h"
 #include "ModelIgnoreFlags.h"
 #include "PathGenerator.h"    // NAV_* flags, VERTEX_SIZE, INVALID_POLYREF
 #include "Player.h"
@@ -398,9 +399,7 @@ namespace
         if (!query || dtStatusFailed(query->init(navMesh, LEG_NODE_POOL)))
             return true;
 
-        dtQueryFilterExt filter;
-        filter.setIncludeFlags(static_cast<uint16>(NAV_GROUND | NAV_WATER | NAV_MAGMA));
-        filter.setExcludeFlags(0);
+        dtQueryFilter const filter = DcFloorPlace::BotFloor();
 
         // Detour is {y, z, x}.
         float const start[VERTEX_SIZE] = { bot->GetPositionY(), bot->GetPositionZ(),

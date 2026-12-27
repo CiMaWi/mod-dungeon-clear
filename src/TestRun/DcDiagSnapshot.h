@@ -98,8 +98,8 @@ namespace DcDiag
         float searchRadius = 0.f;     // the driver's resolve radius, default applied
         bool driverSees = false;      // FindNearestCreature(entry, searchRadius, alive)
         std::uint64_t driverSeesGuid = 0;
-        bool deadAirSeen = false;     // escortProgressMs has been stamped
-        std::uint32_t deadAirMs = 0;  // since the escort last counted as progress
+        bool deadAirSeen = false;     // the escort's lost clock has been read
+        std::uint32_t deadAirMs = 0;  // waited since the leader last kept up
         std::int32_t instanceDataId = -1;
         std::uint32_t instanceData = 0;
         std::uint32_t instanceDataMin = 0;

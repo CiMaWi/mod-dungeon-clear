@@ -25,9 +25,8 @@ namespace
 
     // Keyed by (mapId, instanceId): two continent maps both report instanceId 0,
     // so the map id disambiguates them. Mutex-guarded like the other file-scope
-    // DC registries (DcLeaderSignal): every caller runs on the world/map thread
-    // today, but the lock is uncontended and keeps the structure correct if bot
-    // updates ever move off-thread.
+    // DC registries (DcLeaderSignal): the maps update on several threads at once,
+    // and the sweep below drops every map's list. So Get() hands out a copy.
     std::map<std::pair<std::uint32_t, std::uint32_t>, DoorIndexEntry> g_doorIndex;
     std::mutex g_doorIndexMutex;
 
@@ -48,11 +47,10 @@ bool DcDoorIndex::NeedsRebuild(std::uint32_t builtMs, std::uint32_t now,
     return getMSTimeDiff(builtMs, now) >= kRebuildMs;
 }
 
-std::vector<ObjectGuid> const& DcDoorIndex::Get(Map* map)
+std::vector<ObjectGuid> DcDoorIndex::Get(Map* map)
 {
-    static std::vector<ObjectGuid> const kEmpty;
     if (!map)
-        return kEmpty;
+        return {};
 
     std::uint32_t const now = getMSTime();
     auto const key = std::make_pair(map->GetId(), map->GetInstanceId());

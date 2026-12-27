@@ -34,6 +34,7 @@
 #include "GridNotifiers.h"
 #include "GridNotifiersImpl.h"
 #include "Group.h"
+#include "GroupPurposeMgr.h"
 #include "InstanceScript.h"
 #include "Log.h"
 #include "Map.h"
@@ -155,10 +156,12 @@ namespace
     void BuildSnapshot(Player* bot, Player* owner, std::vector<Member>& out,
                        std::vector<Player*>& players)
     {
+        Group* group = bot->GetGroup();
         auto add = [&](Player* member)
         {
             Member m;
             m.isDead = member->isDead();
+            m.offered = m.isDead && GroupPurposeMgr::Instance().HadItsRaise(member);
             m.canRezClass = IsRezClass(member);
             m.isHealerRole = PlayerbotAI::IsHeal(member);
             m.isTankRole = PlayerbotAI::IsTank(member);
@@ -169,7 +172,6 @@ namespace
             players.push_back(member);
         };
 
-        Group* group = bot->GetGroup();
         if (!group)
         {
             add(owner ? owner : bot);
@@ -278,8 +280,11 @@ namespace
         if (!ownerAI)
             return plan;
         DcRunState& run = DcRun::Of(ownerAI);
-        if (!run.enabled || run.paused)
+        // A wipe's regroup rests too, but a body that raised itself raises the others through it (dungeons-4 WJ20b)
+        bool const riserHold = run.paused && run.wipeHold.active && run.wipeHold.riser;
+        if (!run.enabled || (run.paused && !riserHold))
             return plan;  // a pause holds recovery too; clocks stay as-is
+        plan.riserHold = riserHold;
 
         std::vector<Member> members;
         std::vector<Player*> players;
@@ -467,7 +472,16 @@ namespace
         in.blockedSinceMs = run.rezBlockedSinceMs;
         in.blockedHoldMaxMs = DC_REZ_BLOCKED_HOLD_MAX_MS;
 
+        if (riserHold)
+        {
+            in.raisersFirst = true;
+            in.timeoutMs = DcWipeRules::kBodyHoldMs;
+        }
+
         plan.verdict = DcRezDecision::Decide(in, members);
+        // The hold's own rule says when the bodies run back (DcWipeRules::OnRiserHold)
+        if (riserHold && plan.verdict.outcome != DcRezDecision::Outcome::Hold)
+            plan.verdict = DcRezDecision::Result{};
 
         // Advance the floor's clocks from the verdict we just got. They can only be
         // stamped after the fact — whether a rezzer is left is precisely what the
@@ -641,6 +655,11 @@ namespace DcRezRecovery
         return ready;
     }
 
+    bool CanRaise(Player const* p)
+    {
+        return p && IsRezClass(p) && KnownResurrectSpell(p);
+    }
+
     Plan Evaluate(Player* bot)
     {
         return EvaluateImpl(bot, /*mutate*/ true);
@@ -782,10 +801,11 @@ namespace DcRezRecovery
         if (plan.rezzer == bot->GetGUID())
             return plan.target;
         // Raid runs recover in PARALLEL: every paired rezzer works its own
-        // corpse. Dungeons keep the single election — the second rez class
+        // corpse, and so does a wiped party whose riser is up.
+        // Dungeons else keep the single election — the second rez class
         // stays with the party (5 people, 1-2 corpses; a second walker is more
         // exposure for no time saved).
-        if (bot->GetMap() && bot->GetMap()->IsRaid())
+        if (plan.riserHold || (bot->GetMap() && bot->GetMap()->IsRaid()))
             for (auto const& pr : plan.pairs)
                 if (pr.first == bot->GetGUID())
                     return pr.second;
@@ -811,6 +831,8 @@ namespace DcRezRecovery
         run.noRezzerSinceMs = 0;
         run.noRezzerQuietSinceMs = 0;
         run.progress.stampMs = 0;  // stranded clock re-arms on the next evaluation
+        run.stand = {};            // the clocks of a standing party start anew
+        run.way = {};
     }
 
     bool RegroupAtEntrance(Player* bot)

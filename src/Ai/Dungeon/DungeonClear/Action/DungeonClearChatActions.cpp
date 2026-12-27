@@ -4,6 +4,7 @@
  */
 
 #include "DungeonClearChatActions.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcAwayTable.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 
 #include <algorithm>
@@ -22,6 +23,7 @@
 #include "ObjectGuid.h"
 #include "Player.h"
 #include "InstanceScript.h"
+#include "StringConvert.h"
 #include "Timer.h"
 #include "Ai/Dungeon/DungeonClear/Action/DcActionShared.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
@@ -29,10 +31,12 @@
 #include "Ai/Dungeon/DungeonClear/Data/RoomAggroRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonWingRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyRunRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunStop.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcStrandedRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearUtil.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
@@ -53,8 +57,15 @@ namespace
     // harness's "see the server log for the bot's error chat" pointed at a line
     // nothing ever wrote. Log the ones that could reach nobody; a refusal a
     // real player can read still goes to chat only, so normal play stays quiet.
-    void DcRefuse(PlayerbotAI* botAI, Player* bot, std::string const& why)
+    //
+    // byPurpose: nobody asked for this start, it is tried every second, and the bot's master may be the party's
+    // person. The reason goes to the start's caller alone, which logs it and tells the person once (StartPartyRun).
+    void DcRefuse(PlayerbotAI* botAI, Player* bot, std::string const& why, bool byPurpose = false)
     {
+        DcRun::Of(botAI).refusal = why;
+        if (byPurpose)
+            return;
+
         botAI->TellError(why);
 
         Player* master = botAI->GetMaster();
@@ -66,12 +77,15 @@ namespace
     bool IsAuthorized(Player* bot, Event const& event)
     {
         Player* owner = const_cast<Event&>(event).getOwner();
-        // A start from outside the party (the console's `.dc start`, a dungeon purpose's automatic start, WD6b): no
-        // owner, accepted only for a party of bots alone.
+        // A start from outside the party (the console's `.dc start`, a dungeon purpose's own start or resume, WD6b
+        // and WD9d) has no owner.
         if (!owner)
-            return (const_cast<Event&>(event).GetSource() == DcActionShared::kConsoleStartSource ||
-                    const_cast<Event&>(event).GetSource() == DcActionShared::kResumeStartSource) &&
-                   DcActionShared::IsAllBotParty(bot);
+        {
+            std::string const source = const_cast<Event&>(event).GetSource();
+            return (source == DcActionShared::kConsoleStartSource || source == DcActionShared::kPurposeStartSource ||
+                    source == DcActionShared::kResumeStartSource) &&
+                   DcActionShared::AcceptsParty(bot, source);
+        }
         // Reject true bots, but allow self-bot players (a real player whose
         // own PlayerbotAI has master == bot). Without this exception the
         // moment a player enables bot self mode they would be silently
@@ -254,7 +268,7 @@ namespace
     // run will clear, nullptr off such maps. False (after refusing) only for a
     // name that is not a wing of this map.
     bool PickRunWing(PlayerbotAI* botAI, Player* bot, std::string const& param,
-                     DungeonWing const*& out)
+                     DungeonWing const*& out, bool byPurpose = false)
     {
         out = nullptr;
         DungeonWingLayout const* layout = ExplicitWingLayout(bot);
@@ -265,8 +279,9 @@ namespace
             DungeonWing const* wing = DungeonWingRegistry::FindWing(*layout, param);
             if (!wing)
             {
-                DcRefuse(botAI, bot, "'" + param + "' is not a wing of this dungeon — use one of: " +
-                                         WingTokens(*layout) + ".");
+                DcRefuse(botAI, bot,
+                         "'" + param + "' is not a wing of this dungeon — use one of: " + WingTokens(*layout) + ".",
+                         byPurpose);
                 return false;
             }
             DcRunWing::Set(bot, *wing, DcRunWing::Source::Explicit);
@@ -283,9 +298,11 @@ namespace
 
 bool DcOnAction::Execute(Event event)
 {
+    bool const byPurpose = event.GetSource() == DcActionShared::kPurposeStartSource ||
+                           event.GetSource() == DcActionShared::kResumeStartSource;
     if (!IsAuthorized(bot, event))
     {
-        DcRefuse(botAI, bot, "Not authorized to enable dungeon clear");
+        DcRefuse(botAI, bot, "Not authorized to enable dungeon clear", byPurpose);
         return false;
     }
     // Party chat fans `dc on` out to every bot the master owns, so non-leader
@@ -309,20 +326,20 @@ bool DcOnAction::Execute(Event event)
     }
     if (!bot->GetMap() || !bot->GetMap()->IsDungeon())
     {
-        DcRefuse(botAI, bot, "Not in a dungeon.");
+        DcRefuse(botAI, bot, "Not in a dungeon.", byPurpose);
         return false;
     }
 
     // Wing choice first: on Blackrock Spire it decides which boss list the
     // emptiness check below (and the whole run) sees.
     DungeonWing const* runWing = nullptr;
-    if (!PickRunWing(botAI, bot, event.getParam(), runWing))
+    if (!PickRunWing(botAI, bot, event.getParam(), runWing, byPurpose))
         return false;
 
     auto const& bosses = AI_VALUE(std::vector<DungeonBossInfo>, DcKey::DungeonBosses);
     if (bosses.empty())
     {
-        DcRefuse(botAI, bot, "No bosses found for this map.");
+        DcRefuse(botAI, bot, "No bosses found for this map.", byPurpose);
         return false;
     }
 
@@ -331,7 +348,7 @@ bool DcOnAction::Execute(Event event)
     // starts and the recovery immediately holds it while the rez happens.
     if (AnyPartyMemberDead(bot) && !DcRezRecovery::CanRecover(bot))
     {
-        DcRefuse(botAI, bot, FirstDeadName(bot) + " is dead — rez and try again.");
+        DcRefuse(botAI, bot, FirstDeadName(bot) + " is dead — rez and try again.", byPurpose);
         return false;
     }
 
@@ -392,6 +409,9 @@ bool DcOnAction::Execute(Event event)
     if (!wasEnabled)
     {
         DcRun::Of(context).runMap = bot->GetMapId();
+        DcRun::Of(context).runInstance = bot->GetInstanceId();
+        if (Group const* const group = bot->GetGroup())
+            DcAwayTable::RunBegins(bot->GetInstanceId(), group->GetGUID().GetCounter());
         DcRun::Of(context).startMs = movedStartMs ? movedStartMs : std::max<uint32>(getMSTime(), 1u);
         // A run resumed across a server stop has its start row already; the resume sets its start stamp (WD9d)
         if (!movedStartMs && event.GetSource() != DcActionShared::kResumeStartSource)
@@ -1120,20 +1140,18 @@ bool DcGoAction::Execute(Event event)
         return false;
     }
 
-    bool isNumeric = !param.empty() && std::all_of(param.begin(), param.end(), ::isdigit);
+    // An entry; a number beyond uint32 is none and falls through to the name match.
+    std::optional<uint32> const wantedEntry = Acore::StringTo<uint32>(param);
     std::string query = param;
     std::transform(query.begin(), query.end(), query.begin(), ::tolower);
 
     // Entry match first, then a case-insensitive name substring.
     auto const findIn = [&](std::vector<DungeonBossInfo> const& list) -> DungeonBossInfo const*
     {
-        if (isNumeric)
-        {
-            uint32 const entry = std::stoul(param);
+        if (wantedEntry)
             for (auto const& info : list)
-                if (info.entry == entry)
+                if (info.entry == *wantedEntry)
                     return &info;
-        }
         for (auto const& info : list)
         {
             std::string name = info.name;
@@ -1198,11 +1216,10 @@ bool DcGoAction::Execute(Event event)
         DcDiffKey const goDifficulty = DcDifficulty::Of(bot->GetMap());
         for (DungeonEvent const* ev : DungeonEventRegistry::Conditional(bot->GetMapId(), goDifficulty))
         {
-            bool keyMatch = isNumeric &&
-                std::stoul(param) == DungeonEventExecutor::ConditionalLatchKey(ev->id);
+            bool keyMatch = wantedEntry && *wantedEntry == DungeonEventExecutor::ConditionalLatchKey(ev->id);
             std::string evName = ev->name;
             std::transform(evName.begin(), evName.end(), evName.begin(), ::tolower);
-            bool nameMatch = !isNumeric && evName.find(query) != std::string::npos;
+            bool nameMatch = !wantedEntry && evName.find(query) != std::string::npos;
             if (!keyMatch && !nameMatch)
                 continue;
 
@@ -1273,6 +1290,7 @@ bool DcGoAction::Execute(Event event)
     skipped.erase(matched->entry);
 
     DcRun::Of(context).selectedBossEntry = matched->entry;
+    DcRun::Of(context).wayBossEntry = 0u;
 
     // Explicitly targeting a boss is a "go now" intent — clear any pause so the
     // tank actually starts moving toward it instead of holding.
@@ -1392,16 +1410,101 @@ bool DcPauseAction::Execute(Event event)
 bool DcDrainPauseAction::Execute(Event event)
 {
     DcRunState& run = DcRun::Of(context);
-    if (!run.drain || !run.enabled || run.paused)
+    DcPartyRunRules::Pause const due = DcPartyRunRules::PauseDue(run.enabled, run.paused, run.drain, run.held);
+    if (due == DcPartyRunRules::Pause::None)
         return false;
+    bool const byPerson = due == DcPartyRunRules::Pause::Person;
     run.paused = true;
-    run.pauseReason = DcRunStop::DRAIN_REASON;
+    run.pauseReason = byPerson ? DcRunStop::HOLD_REASON : DcRunStop::DRAIN_REASON;
     run.pausedDoor = ObjectGuid::Empty;
     ResetPullTransient(context);
     if (!bot->IsInCombat())
         HaltAllMovement(bot);
-    LOG_INFO("playerbots.dungeonclear", "[DC:{}] paused: the server is stopping", bot->GetName());
-    DcStatusPublisher::SendAddonMessage(botAI, "CHAT\tHolding here: the server is stopping.");
+    LOG_INFO("playerbots.dungeonclear", "[DC:{}] paused: {}", bot->GetName(), run.pauseReason);
+    if (byPerson)
+        EventLog::DungeonRun(bot, run.runMap ? run.runMap : bot->GetMapId(), "held");
+    DcStatusPublisher::SendAddonMessage(botAI, "CHAT\tHolding here: " + run.pauseReason + ".");
+    botAI->DoSpecificAction("dc status", event, true);
+    return true;
+}
+
+bool DcHoldLiftedAction::Execute(Event event)
+{
+    DcRunState& run = DcRun::Of(context);
+    if (!DcRunStop::HoldLifted(run))
+        return false;
+    // As at a door that opened: with a corpse nobody can raise the trigger tries again
+    if (AnyPartyMemberDead(bot) && !DcRezRecovery::CanRecover(bot))
+        return false;
+
+    ResetForResume(context);
+    LOG_INFO("playerbots.dungeonclear", "[DC:{}] goes on: the person lifted the hold", bot->GetName());
+    EventLog::DungeonRun(bot, run.runMap ? run.runMap : bot->GetMapId(), "goes_on");
+    DcStatusPublisher::SendAddonMessage(botAI, "CHAT\tResumed.");
+    botAI->DoSpecificAction("dc status", event, true);
+    return true;
+}
+
+bool DcDoorStandAction::Execute(Event event)
+{
+    DcRunState& run = DcRun::Of(context);
+    if (!DcLeaderSignal::IsDungeonClearLeader(bot) || !run.enabled)
+        return false;
+    if (!run.paused)
+        return run.way.stand.kind == DcStandRules::Stand::Way && ExecuteNoWay(event, run);
+    if (run.stand.kind != DcStandRules::Stand::Door)
+        return false;
+
+    if (run.stand.looked)
+    {
+        LOG_INFO("playerbots.dungeonclear", "[DC:{}] stand: door {} still shut after a fresh look -> run ended",
+                 bot->GetName(), run.pausedDoor.ToString());
+        std::string const entry = std::to_string(run.pausedDoor.GetEntry());
+        DcActionShared::EndStuckRun(bot, botAI,
+                                    DcRunRowRules::StuckRowWord(DcRunRowRules::Stuck::Door, entry.c_str()), true,
+                                    "The door ahead stayed shut \xe2\x80\x94 dungeon clear ended.",
+                                    DcRunRowRules::kCauseStuckDoor);
+        return true;
+    }
+
+    // Not into a wipe (as the reopened door's resume).
+    if (AnyPartyMemberDead(bot) && !DcRezRecovery::CanRecover(bot))
+        return false;
+
+    LOG_INFO("playerbots.dungeonclear", "[DC:{}] stand: door {} shut too long -> a fresh look", bot->GetName(),
+             run.pausedDoor.ToString());
+    DcStandRules::Looked(run.stand);
+    ResetForResume(context);  // the pause, the route and the door's stall
+    botAI->DoSpecificAction("dc status", event, true);
+    return true;
+}
+
+// A leader without a way to the next boss (dungeons WJ24): back to where there was one, then the run ends.
+bool DcDoorStandAction::ExecuteNoWay(Event event, DcRunState& run)
+{
+    uint32 const entry = run.way.target;
+    if (run.way.stand.looked)
+    {
+        LOG_INFO("playerbots.dungeonclear", "[DC:{}] stand: still no way to boss {} after a return -> run ended",
+                 bot->GetName(), entry);
+        DcActionShared::EndStuckRun(bot, botAI, DcRunRowRules::StuckRowWord(DcRunRowRules::Stuck::Way, nullptr), true,
+                                    "There is no way on \xe2\x80\x94 dungeon clear ended.",
+                                    DcRunRowRules::kCauseStuckWay);
+        return true;
+    }
+
+    if (AnyPartyMemberDead(bot) && !DcRezRecovery::CanRecover(bot))
+        return false;
+
+    DcStandRules::Looked(run.way.stand);
+    DcApproachState& appr = context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get();
+    bool const back = DcStrandedRecovery::ReturnToWayPlace(bot, appr, entry);
+    LOG_INFO("playerbots.dungeonclear", "[DC:{}] stand: no way to boss {} too long -> {}", bot->GetName(), entry,
+             back ? "back to the last place with one" : "a fresh route");
+    appr.Reset();
+    context->GetValue<ChunkedPathfinder::Result&>(DcKey::LongPath)->Reset();
+    context->GetValue<DungeonFollowerState&>(DcKey::FollowerState)->Get() = DungeonFollowerState{};
+    DcActionShared::ClearStall(context);
     botAI->DoSpecificAction("dc status", event, true);
     return true;
 }
@@ -1423,6 +1526,7 @@ bool DcResumeOnDoorOpenedAction::Execute(Event event)
         return false;
 
     ResetForResume(context);
+    DcRun::Of(context).stand = {};  // gone on
 
     std::optional<DungeonBossInfo> next = AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);
     std::string const target = next.has_value() ? next->name : "the next boss";

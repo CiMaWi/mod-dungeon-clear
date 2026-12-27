@@ -346,6 +346,20 @@ DungeonClear.PostCombatRezTimeoutSecs = 90
 DungeonClear.WipeRetrySeconds = 30
 
 #
+#    DungeonClear.WipeRecoverSeconds
+#        How long (10..3600) a member of a 5-man party has to be back inside
+#        after its death. Past it a ghost still on its way takes the spirit
+#        healer, and a party of bots ends its run. A party with a person waits
+#        on: its bots ask the person whether to leave after
+#        Playerbots.Assembly.DungeonRecoverSeconds. Honoured live on
+#        `.reload config`.
+#
+#        Default: 600
+#
+
+DungeonClear.WipeRecoverSeconds = 600
+
+#
 #    DungeonClear.HandInBoundYards
 #    DungeonClear.HandInWaitSeconds
 #        Quests handed in during a run: a member holding a quest complete whose

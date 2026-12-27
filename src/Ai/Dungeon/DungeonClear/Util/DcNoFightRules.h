@@ -24,6 +24,9 @@
 //   remembered. A boss is never judged: the at-boss path takes it, from the route's end if need be.
 // - ToAsk, AskNearest: only the kAskMost members nearest to it and within kAskYards search for a route, so a creature
 //   nobody reaches costs a raid no more than a party. With none that near, nobody asks.
+// - Hidden: a creature, boss or not, that the party cannot see or that is immune to players is no fight at once,
+//   without a route search, and an ordinary one in the look it comes out. A boss that already fights is left to its
+//   script: that is a phase of its fight.
 // - The caller has every member leave a remembered creature alone, so nobody renews its combat, and drives on under its
 //   flag.
 // - WaitStep, RestSpot: a party that must rest while such a creature holds it goes back along its way until it is clear
@@ -48,7 +51,14 @@ namespace DcNoFightRules
         bool moving = false;
         bool goingHome = false;     // its fight is over and it returns to its spawn: such a look says nothing
         bool inCombat = false;
+        bool invisible = false;
+        bool immune = false;        // ...to players
     };
+
+    inline bool Hidden(Seen const& seen)
+    {
+        return (seen.invisible || seen.immune) && !(seen.boss && seen.inCombat);
+    }
 
     enum class Route : uint8_t
     {
@@ -64,6 +74,7 @@ namespace DcNoFightRules
         uint32_t askedMs = 0;       // ...and when
         uint32_t fightsSinceMs = 0; // in combat without evading since; 0 = not
         bool noFight = false;
+        bool hidden = false;        // ...because it was Hidden
     };
 
     struct Wait
@@ -130,10 +141,10 @@ namespace DcNoFightRules
     // Are the routes to the creature to be asked now (a path search per member)?
     inline bool RouteDue(Memory const& memory, uint64_t guid, Seen const& seen, uint32_t now)
     {
-        if (seen.boss || seen.moving || seen.goingHome)
+        if (seen.boss || seen.moving || seen.goingHome || Hidden(seen))
             return false;
         Mark const* const mark = Find(memory, guid);
-        if (!mark)
+        if (!mark || mark->hidden)
             return seen.evading;
         return (mark->noFight || seen.evading) && (!mark->asked || now - mark->askedMs >= kProbeMs);
     }
@@ -143,6 +154,16 @@ namespace DcNoFightRules
     {
         auto const it = std::find_if(memory.marks.begin(), memory.marks.end(),
                                      [guid](Mark const& mark) { return mark.guid == guid; });
+        if (Hidden(seen))
+        {
+            Mark& mark = it == memory.marks.end() ? memory.marks.emplace_back() : *it;
+            mark = Mark{guid};
+            mark.noFight = true;
+            mark.hidden = true;
+            return true;
+        }
+        if (it != memory.marks.end() && it->hidden)
+            *it = Mark{guid};       // it came out
         if (seen.goingHome && !seen.boss)
             return it != memory.marks.end() && it->noFight;
         if (seen.boss || seen.moving)

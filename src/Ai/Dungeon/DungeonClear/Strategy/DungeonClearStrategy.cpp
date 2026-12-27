@@ -41,7 +41,8 @@ void DungeonClearStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
 
     // A server stop (dungeons WD9d): the owner of a run the stop holds pauses
     // where it would begin a pull, an event or the next point; a sequence in
-    // progress runs to its end first. Inert unless a stop is prepared (one flag).
+    // progress runs to its end first. The person's "wait" (groups-3 GC14) pauses
+    // alike. Inert while neither flag is on.
     triggers.push_back(new TriggerNode(
         "dungeon clear drain",
         { NextAction("dungeon clear drain", DcRel::Drain) }));
@@ -183,6 +184,16 @@ void DungeonClearStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
     triggers.push_back(new TriggerNode(
         "dungeon clear door reopened",
         { NextAction("dungeon clear door reopened", DcRel::DoorReopened) }));
+
+    // A party of bots at a door that stays shut: one fresh look, then the run ends (dungeons WJ22).
+    triggers.push_back(new TriggerNode(
+        "dungeon clear stand",
+        { NextAction("dungeon clear stand", DcRel::DoorStand) }));
+
+    // The person's hold is lifted (groups-3 GC14): the run it paused goes on.
+    triggers.push_back(new TriggerNode(
+        "dungeon clear hold lifted",
+        { NextAction("dungeon clear hold lifted", DcRel::HoldLifted) }));
 
     // Room pre-clear OWNER (fix #2). Active for the whole pre-clear window (flagged
     // room-aggro boss, trash still up, tank at the standoff). Relevance 16 — just
@@ -570,13 +581,6 @@ void DungeonClearCombatStrategy::InitTriggers(std::vector<TriggerNode*>& trigger
     triggers.push_back(new TriggerNode(
         "dungeon clear objective engage combat",
         { NextAction("dungeon clear objective engage combat", DcRel::ObjectiveEngageCombat) }));
-
-    // LEADER-only: the at-boss engage's combat side (dungeons WD17-ii round 4). A boss beyond the route's end that
-    // fights the party is fought from the party's stand spot; stock chase finds no route to the boss and would leave
-    // the tank out of its reach. See DungeonClearBossStandSpotTrigger.
-    triggers.push_back(new TriggerNode(
-        "dungeon clear boss stand spot",
-        { NextAction("dungeon clear boss stand spot", DcRel::BossStandSpotCombat) }));
 
     // In-combat regroup for FOLLOWERS (contribution-gated, Option B): reconnect a
     // follower to the fight ONLY when the pure kernel says it can't contribute from

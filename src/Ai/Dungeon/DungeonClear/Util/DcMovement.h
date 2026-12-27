@@ -6,7 +6,6 @@
 #ifndef _PLAYERBOT_DC_MOVEMENT_H
 #define _PLAYERBOT_DC_MOVEMENT_H
 
-#include "G3D/Vector3.h"
 #include "MoveSplineInitArgs.h"
 #include "Ai/Base/Value/LastMovementValue.h"
 
@@ -34,23 +33,6 @@ class PlayerbotAI;
 // method.
 namespace DcMovement
 {
-    // The endpoint of the last escort glide DC itself issued through SplinePath.
-    // mod-playerbots #2747 dispatches every multi-point MoveTo through
-    // MotionMaster::MoveSplinePath — an EscortMovementGenerator, the same generator
-    // DC's glides use — so "an ESCORT generator is running" stopped meaning "my
-    // glide is running". The stop helpers compare the live spline's final point
-    // against this before cancelling anything; stock's splines are left alone.
-    // (Pre-#2747 stock issued MovePoint, a POINT generator, and the check is moot.)
-    struct DcGlideRecord
-    {
-        bool issued = false;
-        G3D::Vector3 end;
-    };
-
-    // Is the ESCORT generator currently driving `bot` one DC issued (SplinePath)
-    // and still in flight? False for stock's own MoveSplinePath glides.
-    bool OwnsRunningEscort(Player* bot);
-
     // Stop strengths, by intent.
     enum class Stop
     {
@@ -74,17 +56,16 @@ namespace DcMovement
         HardPin,
     };
 
-    // Stop the bot at the requested strength.
+    // Stop the bot at the requested strength; none acts while a spell's movement carries it (Steering::Carried).
     void StopBot(Player* bot, Stop strength);
 
     // Drop the "I am still travelling" block recorded by the last movement, WITHOUT
     // stopping the bot or touching any generator.
     //
     // The framework refuses a later move whose priority is not STRICTLY GREATER
-    // than the one on record for as long as that record says the move lasts —
-    // before mod-playerbots #2747 as the delay window every MoveTo armed, after it
-    // as a hold (stock still arms MOVEMENT_FORCED holds from SetNextMovementDelay,
-    // and our own SplinePath records one). Everything the pull issues is
+    // than the one on record while that walk is under way, and while a hold lasts
+    // (stock arms MOVEMENT_FORCED holds from SetNextMovementDelay, and our own
+    // SplinePath records one). Everything the pull issues is
     // MOVEMENT_COMBAT, so one leg's leftover block silently refuses the
     // NEXT leg for the remainder of its budget — the tank stands in the pack it
     // just aggroed instead of turning and running home. Stop::Hold / Stop::HardPin
@@ -101,12 +82,17 @@ namespace DcMovement
     // move it protects is over. Only call it for a bot that is not moving.
     void ReleaseMoveLock(Player* bot);
 
+    // Tells mod-playerbots' door of a glide of DC's own, right after its
+    // MoveSplinePath: the stop helpers know DC's glide by that record. Not an
+    // action's order (Owner::Glide), so by itself it keeps no order waiting.
+    void NoteGlide(PlayerbotAI* botAI, G3D::Vector3 const& end, MovementPriority priority);
+
     // Issue the upcoming polyline as ONE EscortMovementGenerator spline (the
     // continuous glide that replaces per-point stops). Absorbs the issuance
     // ritual that was hand-duplicated at the advance, swim, and pull-maneuver
     // sites: stand up, interrupt any cast, MoveSplinePath, then record a
-    // NORMAL-priority LastMovement sized to the window travel time (a delay window
-    // before mod-playerbots #2747, a hold after it; for priority arbitration only
+    // NORMAL-priority LastMovement with a hold sized to the window travel time (for
+    // priority arbitration only
     // — the re-issue guards key off splineRunning, not this duration). `pts` must
     // hold the live position at [0] and at least one more
     // point. Returns true iff the spline was issued (pts.size() >= 2).
@@ -119,7 +105,7 @@ namespace DcMovement
     bool DcMovementAllowed(PlayerbotAI* botAI);
 
     // Cancel a stale escort-spline glide of DC's OWN. No-op unless one of our
-    // glides is actually in flight (OwnsRunningEscort), so it never perturbs the
+    // glides is actually in flight (by the door's record), so it never perturbs the
     // LastMovement block at sites with no glide — and never touches a stock
     // spline: since mod-playerbots #2747 every multi-point stock MoveTo is an
     // escort glide too, and cancelling that before each DcMoveTo re-issue was a

@@ -20,7 +20,6 @@
 #include "CombatTarget.h"
 #include "Creature.h"
 #include "EventLog.h"
-#include "GameTime.h"
 #include "Group.h"
 #include "Log.h"
 #include "Map.h"
@@ -80,18 +79,30 @@ namespace
         });
     }
 
-    void Look(Player* bot, Memory& memory, Creature* creature, uint32 now)
+    // What the game says of the creature that needs no look over time. Raids keep their rules: nothing is hidden there.
+    Seen SeenOf(Player* bot, Creature* creature)
     {
         PlayerbotAI* const ai = GET_PLAYERBOT_AI(bot);
-        uint64 const guid = creature->GetGUID().GetRawValue();
         Seen seen;
         seen.boss = creature->IsDungeonBoss() || creature->isWorldBoss() ||
                     DcTargeting::IsDungeonBossEntry(ai->GetAiObjectContext(), creature->GetEntry()) ||
                     DcTargeting::IsBossSummon(creature);
+        seen.inCombat = creature->IsInCombat();
+        if (!bot->GetMap()->IsRaid())
+        {
+            seen.invisible = !creature->IsVisible();   // the script's switch, not stealth
+            seen.immune = creature->IsImmuneToPC();
+        }
+        return seen;
+    }
+
+    void Look(Player* bot, Memory& memory, Creature* creature, uint32 now)
+    {
+        uint64 const guid = creature->GetGUID().GetRawValue();
+        Seen seen = SeenOf(bot, creature);
         seen.evading = creature->GetCombatManager().IsInEvadeMode();
         seen.moving = creature->isMoving();
         seen.goingHome = creature->GetCombatManager().GetEvadeState() == EVADE_STATE_HOME;
-        seen.inCombat = creature->IsInCombat();
         bool const before = DcNoFightRules::IsNoFight(memory, guid);
         Route const route =
             DcNoFightRules::RouteDue(memory, guid, seen, now) ? RouteTo(bot, creature) : Route::NotAsked;
@@ -101,7 +112,9 @@ namespace
                      "[DC:{}] {} (entry {}, spawn {}) at {:.1f}yd: {} (evading {}, moving {}, route {})",
                      bot->GetName(), creature->GetName(), creature->GetEntry(), creature->GetSpawnId(),
                      bot->GetExactDist(creature),
-                     after ? "no fight, nobody has a route to it; the party leaves it alone"
+                     after ? (DcNoFightRules::Hidden(seen)
+                                  ? "no fight, it is hidden; the party leaves it alone"
+                                  : "no fight, nobody has a route to it; the party leaves it alone")
                            : "an ordinary fight again",
                      seen.evading, seen.moving,
                      route == Route::NotAsked ? "not asked" : (route == Route::Some ? "some" : "none"));
@@ -192,14 +205,16 @@ void DcNoFight::Tick(Player* bot)
         ctx->GetValue<DcPullContext&>(DcKey::PullContext)->Get().scoutAggroMs = 0;
 }
 
+bool DcNoFight::Hidden(Player* bot, Unit* unit)
+{
+    Creature* const creature = unit ? unit->ToCreature() : nullptr;
+    return creature && GET_PLAYERBOT_AI(bot) && DcNoFightRules::Hidden(SeenOf(bot, creature));
+}
+
 bool DcNoFight::Is(Player* member, Unit const* unit)
 {
     PlayerbotAI* const ai = member && unit ? GET_PLAYERBOT_AI(member) : nullptr;
-    if (!ai)
-        return false;
-    EngineRules::DropMarks const& marks = ai->EngineDropMarks();
-    return !marks.Empty() && marks.Holds(unit->GetGUID().GetRawValue(),
-                                         static_cast<uint64>(GameTime::GetGameTimeMS().count()));
+    return ai && CombatTarget::Marked(ai, unit);
 }
 
 bool DcNoFight::HeldOnly(Player* member)

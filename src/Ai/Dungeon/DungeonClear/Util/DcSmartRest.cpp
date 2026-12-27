@@ -5,6 +5,7 @@
 
 #include "DcSmartRest.h"
 
+#include "GroupPurposeMgr.h"
 #include "DcSmartRestDecision.h"
 #include "DungeonClearTuning.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
@@ -53,12 +54,15 @@ namespace
             return;
         }
 
+        // A dungeon purpose's person rests by its own choice (groups-3 GC16, DungeonCompanyRules::HoldsPull)
+        DungeonCompanyRules::Facts const run = GroupPurposeMgr::Instance().RunFactsOf(group->GetGUID().GetCounter());
         for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
         {
             Player* member = ref->GetSource();
             if (!member)
                 continue;
-            if (member->GetMapId() != leader->GetMapId())
+            if (member->GetMapId() != leader->GetMapId() ||
+                (run.withPerson && member->GetGUID().GetCounter() == run.user))
                 continue;
             if (member->isDead())
                 continue;  // Dead members hold the run via the rez recovery

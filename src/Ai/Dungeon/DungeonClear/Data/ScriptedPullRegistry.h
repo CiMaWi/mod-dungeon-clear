@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "Ai/Dungeon/DungeonClear/Util/DcClock.h"
 #include "Define.h"
 
 class Player;
@@ -599,7 +600,7 @@ inline constexpr uint32 DC_SCRIPTED_PULL_ENGAGE_STALL_MS = 45000;
 // changed; 0 means "not sampled yet", which can never be stale.
 inline constexpr bool ScriptedPullEngageStalled(uint32 since, uint32 nowMs)
 {
-    return since != 0 && nowMs > since &&
+    return since != 0 && DcStampReached(since, nowMs) &&
            (nowMs - since) > DC_SCRIPTED_PULL_ENGAGE_STALL_MS;
 }
 
@@ -662,7 +663,7 @@ inline constexpr uint32 DC_SCRIPTED_PULL_STANDOFF_MS = 8000;
 // Same `since` contract as ScriptedPullEngageStalled.
 inline constexpr bool ScriptedPullStandoffStalled(uint32 since, uint32 nowMs)
 {
-    return since != 0 && nowMs > since &&
+    return since != 0 && DcStampReached(since, nowMs) &&
            (nowMs - since) > DC_SCRIPTED_PULL_STANDOFF_MS;
 }
 

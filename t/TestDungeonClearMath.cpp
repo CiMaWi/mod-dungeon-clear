@@ -1517,6 +1517,30 @@ TEST(DungeonClearWalkTrailBackTest, VisitReturningFalseStopsEarly)
     EXPECT_EQ(accepted, 3u);
 }
 
+// The tank walked into a dead end (x 0 -> 40) and back out beside its own trail (y 0.5). The follower stands exactly on a
+// crumb of the way IN; its glide must still start on the way out, not lead it into the dead end again.
+TEST(DungeonClearWalkTrailBackTest, WindowStartsOnTheNewestPass)
+{
+    std::vector<Position> trail = MakeLine(11);  // x = 0..40, the way in
+    for (int x = 36; x >= 0; x -= 4)
+        trail.emplace_back(static_cast<float>(x), 0.5f, 0.0f, 0.0f);  // indices 11..20, the way out
+    Position const tank(0.0f, 0.5f, 0.0f, 0.0f);
+    DungeonClearMath::TrailWindow const w =
+        DungeonClearMath::FindTrailWindow(trail, tank, Position(24.0f, 0.0f, 0.0f, 0.0f), 6.0f);
+    EXPECT_EQ(w.lagIdx, 18);   // x = 8, the first crumb at least 6yd behind the tank
+    EXPECT_EQ(w.nearIdx, 14);  // x = 24 on the way out, not index 6
+}
+
+TEST(DungeonClearWalkTrailBackTest, WindowOfAFollowerFarBehindReachesToIt)
+{
+    std::vector<Position> const trail = MakeLine(11);
+    DungeonClearMath::TrailWindow const w = DungeonClearMath::FindTrailWindow(
+        trail, Position(40.0f, 0.0f, 0.0f, 0.0f), Position(1.0f, 5.0f, 0.0f, 0.0f), 9.0f);
+    EXPECT_EQ(w.lagIdx, 7);
+    EXPECT_EQ(w.nearIdx, 0);
+    EXPECT_GT(w.nearDist, DungeonClearMath::TrailOnPass);
+}
+
 // Named regression: dc-scout-lag-trail-dance / dc-multihop — INTERPOLATE the
 // exact-lag point instead of snapping to the next crumb. Snapping to the first
 // crumb past lag overshoots by up to one crumb spacing (~4yd), which parked

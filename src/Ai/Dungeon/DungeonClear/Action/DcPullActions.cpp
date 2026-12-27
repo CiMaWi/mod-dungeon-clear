@@ -5,6 +5,8 @@
 
 #include "DungeonClearActions.h"
 
+#include "Ai/Dungeon/DungeonClear/Util/DcClock.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -50,6 +52,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
 #include "Ai/Dungeon/DungeonClear/Util/NavmeshSnap.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTankForm.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSocialQuarantine.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTickMemo.h"
@@ -138,10 +141,10 @@ namespace
                                    float* hpSum = nullptr);
 
     // Unlatch a scripted stage on an ABORT path — the two places that give a pack up
-    // to the normal walk-in engage (the tag watchdog and the navmesh wedge) rather
-    // than finishing it. EndCampFight is the success-side teardown and does much more
-    // (the fizzle latch, the pull-back flag); all an abort needs is to stop the plan
-    // owning the run.
+    // to the normal walk-in engage (the tag watchdog and the navmesh wedge) and the
+    // one where the pack is gone before the tag — rather than finishing it. EndCampFight
+    // is the success-side teardown and does much more (the fizzle latch, the pull-back
+    // flag); all an abort needs is to stop the plan owning the run.
     //
     // Skipping it is what turned a bounded, recoverable abort into a permanent freeze.
     // A latched stage short-circuits every gate above it: ScriptedPullRegistry::Find
@@ -660,6 +663,10 @@ bool DungeonClearPullAction::Execute(Event /*event*/)
     uint32 const since = pull.phaseSince;
     uint32 const now = getMSTime();
     DcPullPhase const phase = pull.phase;
+    // Queued on the tick the run paused (as advance, DcAdvanceAction.cpp): the pause has just reset the pull, and a new
+    // one would keep the party at its camp through the whole pause, away from the person it is to walk behind
+    if (phase == DcPullPhase::Idle && DcRun::Of(context).paused)
+        return false;
     DcLatchRoomCampFight(bot, context, pull);
 
     std::optional<DungeonBossInfo> next = AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);
@@ -794,7 +801,7 @@ bool DungeonClearPullAction::Execute(Event /*event*/)
                 // stage is never going to cast, which is exactly the kind of log that
                 // sends the next reader looking for a cooldown or an ammo slot.
                 std::optional<ResolvedPullSpell> const opener =
-                    stage->bodyPull ? std::nullopt : ResolvePullSpell(botAI, bot);
+                    stage->bodyPull ? std::nullopt : ResolvePullSpell(botAI, bot, trash);
                 DC_PULL_INFO("[DC:{}] scripted-pull plan [{}]: target {} at {:.1f}yd | "
                              "camp ({:.1f},{:.1f},{:.1f}) | stand "
                              "({:.1f},{:.1f},{:.1f}) | opener {} -> forming, waiting "
@@ -1078,8 +1085,11 @@ bool DungeonClearPullAction::Execute(Event /*event*/)
             // Record whether this is a line-of-sight pull (ranged pack, camp placed
             // to break LOS) so the addon status line can announce it. Mirrors the
             // gate inside ComputeSafeCamp.
-            pull.losPull = DcSettings::GetBool(bot, "PullRangedLosBreak") &&
-                           DcEngageGeometry::IsRangedAttacker(bot, trash);
+            std::vector<Unit*> const shooters = DcPullPlanner::PackShooters(botAI, trash);
+            pull.losPull = DcSettings::GetBool(bot, "PullRangedLosBreak") && !shooters.empty();
+            pull.packMembers.clear();
+            for (Unit* member : DcPullPlanner::PackShooters(botAI, trash, /*everyMember*/ true))
+                pull.packMembers.push_back(member->GetGUID());
 
             // The pack this pull is about. Survives EnterEngage so the Engage
             // cleanup can detect a fizzled drag (target alive + idle after the
@@ -1186,6 +1196,9 @@ bool DungeonClearPullAction::Execute(Event /*event*/)
                 // toward a pack nobody is pulling any more.
                 DcMovement::StopBot(bot, DcMovement::Stop::HardPin);
                 DcMovement::ClearMovementWait(bot);
+                // A scripted stage goes with its pack: left latched, it stands the advance and boss rungs down with
+                // no target left to pull, so nothing would drive the tank any more (see AbandonScriptedStage).
+                AbandonScriptedStage(pull);
                 DcSetPullPhase(context, DcPullPhase::Idle);
                 DC_PULL_DEBUG("[DC:{}] pull advancing: target gone -> idle",
                               bot->GetName());
@@ -1465,7 +1478,7 @@ bool DungeonClearPullAction::Execute(Event /*event*/)
             // takes; the row is choosing it rather than discovering it.
             bool const bodyPullStage = ScriptedStageIsBodyPull(bot, pull);
             std::optional<ResolvedPullSpell> const opener =
-                (DC_TRY_PULL_SPELL && !bodyPullStage) ? ResolvePullSpell(botAI, bot)
+                (DC_TRY_PULL_SPELL && !bodyPullStage) ? ResolvePullSpell(botAI, bot, trash)
                                                       : std::nullopt;
 
             ObjectGuid const lastPull = pull.tagTarget;
@@ -1632,7 +1645,7 @@ bool DungeonClearPullAction::Execute(Event /*event*/)
 
                 tagStop = DungeonClearMath::PullTagStopDistance(
                     aggroRange, meleeReach,
-                    now > closingSince ? now - closingSince : 0,
+                    DcStampReached(closingSince, now) ? now - closingSince : 0,
                     DC_PULL_TAG_CREEP_GRACE_MS, DC_PULL_TAG_CREEP_YARDS_PER_SEC,
                     creepFloor, forceTag);
             }
@@ -2078,6 +2091,14 @@ namespace
             else
                 pull.fizzleTarget = ObjectGuid::Empty;  // count cleared by the kernel
             pull.pullTarget = ObjectGuid::Empty;
+
+            // Where the pack ended: a corpse lies where it fell.
+            for (ObjectGuid const guid : pull.packMembers)
+                if (Unit* const member = ObjectAccessor::GetUnit(*bot, guid))
+                    DC_PULL_INFO("[DC:{}] advanced-pull: pack member {} {} {} {:.1f}yd from camp", bot->GetName(),
+                                 guid.ToString(), DcEngageGeometry::IsRangedAttacker(bot, member) ? "ranged" : "melee",
+                                 member->IsAlive() ? "alive" : "dead", member->GetExactDist2d(&pull.camp));
+            pull.packMembers.clear();
 
             // End the pull-back session with the maneuver that opened it. The flag
             // is otherwise cleared only by Reset() — which runs on run teardown, not
@@ -2759,11 +2780,11 @@ bool DungeonClearPullManeuverAction::Execute(Event /*event*/)
     uint32 const since = pull.phaseSince;
     // `since` is stamped by DcSetPullPhase via its OWN getMSTime() call, which can
     // read a millisecond LATER than the `now` captured at the top of Execute. So on
-    // the very tick we transition into Returning (above), now < since and a raw
+    // the very tick we transition into Returning (above), now is before since and a raw
     // `now - since` underflows to ~4.29e9 — instantly tripping the leg-timeout and
     // dumping the tank into "fight in place", which is why the pull-back to camp
     // worked or failed at random (a millisecond-boundary race). Clamp the elapsed.
-    uint32 const legElapsed = now > since ? now - since : 0u;
+    uint32 const legElapsed = DcStampReached(since, now) ? now - since : 0u;
     float const dist = bot->GetExactDist(&camp);
 
     if (dist <= DC_PULL_CAMP_ARRIVE)
@@ -2961,7 +2982,7 @@ bool DungeonClearPullManeuverAction::Execute(Event /*event*/)
             // Report the MEASURED hold, not the threshold — when this fires late
             // (a mob that toggled a few times before settling) the difference is
             // the whole diagnostic.
-            uint32 const plantedFor = now > pull.packPlantedSince
+            uint32 const plantedFor = DcStampReached(pull.packPlantedSince, now)
                 ? now - pull.packPlantedSince : 0u;
 
             DcSetPullPhase(context, DcPullPhase::Engage);

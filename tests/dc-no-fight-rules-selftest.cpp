@@ -127,6 +127,35 @@ int main()
         boss.boss = true;
         Check(!RouteDue(memory, G, boss, 1000) && !Look(memory, boss, false, 1000), "a boss is never judged");
     }
+    // Hidden: a boss or creature the party cannot see or that is immune holds nobody, and is a fight as soon as it
+    // comes out.
+    for (bool const boss : {false, true})
+    {
+        Memory memory;
+        Seen hidden;
+        hidden.boss = boss;
+        hidden.immune = true;
+        Check(!RouteDue(memory, G, hidden, 1000) && Look(memory, hidden, true, 1000) && IsNoFight(memory, G),
+              "immune: no fight at once, no route asked");
+        hidden.immune = false;
+        hidden.invisible = true;
+        hidden.goingHome = true;
+        Check(Look(memory, hidden, true, 1500), "invisible: no fight");
+        Seen out;
+        out.boss = boss;
+        Check(!Look(memory, out, false, 2000) && !IsNoFight(memory, G), "it comes out: a fight in that look");
+        Check(!Look(memory, out, false, 30000), "and stays one");
+    }
+    {
+        Memory memory;
+        Seen phase;
+        phase.boss = true;
+        phase.inCombat = true;
+        phase.immune = true;
+        Check(!Look(memory, phase, false, 1000), "a boss that fights is immune for a phase: left to its script");
+        phase.boss = false;
+        Check(Look(memory, phase, false, 1500), "a creature immune in the fight holds nobody");
+    }
     // The wait for rest.
     {
         Wait wait;

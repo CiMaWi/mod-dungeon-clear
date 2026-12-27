@@ -134,8 +134,8 @@ namespace DcNavHarness
         // PathGenerator's floor for a bot (CreateFilter)
         void SetBotFloor(dtQueryFilter& filter)
         {
-            filter.setIncludeFlags(NAV_GROUND | NAV_WATER | MMAP::NAV_MOVING_FLOORS);
-            filter.setExcludeFlags(NAV_MAGMA | NAV_SLIME | NAV_GROUND_STEEP);
+            filter.setIncludeFlags(MMAP::CORNER_FLOOR_INCLUDE);
+            filter.setExcludeFlags(MMAP::CORNER_FLOOR_EXCLUDE);
         }
 
         // PathGenerator's place rule: the low box first, then the high one, at most CORNER_PATH_PLACE_YARDS off
@@ -240,22 +240,12 @@ namespace DcNavHarness
         settings.waterRule = CP::WaterRule::FLAT;
         settings.maxNodes = CORNER_PATH_MAX_NODES;
 
-        // The no-go volumes as walls, magma the last ask's, as a bot's route has them (no run wing)
+        // The no-go volumes as walls, as a bot's route has them (no run wing)
         CP::Walls walls;
-        CP::Pieces magmaPieces;
         if (DcNavPenaltyRegistry::HasVolumes(mapId, ""))
         {
             walls.wall = [mapId](float const* c)
             { return DcNavPenaltyRegistry::IsInsideRegion(mapId, c[2], c[0], c[1], ""); };
-            walls.spare = NAV_MAGMA;
-            walls.sparePieces = [mesh, &floor, &magmaPieces]
-            {
-                dtQueryFilter spared = floor;
-                spared.setExcludeFlags(NAV_SLIME | NAV_GROUND_STEEP);
-                spared.setIncludeFlags(floor.getIncludeFlags() | NAV_MAGMA);
-                magmaPieces = CP::BuildPieces(*mesh, spared);
-                return &magmaPieces;
-            };
         }
 
         CP::Place from;

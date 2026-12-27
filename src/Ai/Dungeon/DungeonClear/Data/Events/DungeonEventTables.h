@@ -4968,14 +4968,14 @@ namespace DcTrialOfTheChampion
 
     // --- instance data (enum eData) ------------------------------------------
     //
-    // GetData answers ONLY slots 4 and 14; every other slot reads 0.
-    // GetGuidData answers only 5 and 15.
+    // GetData answers ONLY slots 4 and 13; every other slot reads 0.
+    // Of the slots here, GetGuidData answers 5 and 14.
     constexpr uint32 DATA_INSTANCE_PROGRESS  = 4;
     constexpr uint32 DATA_ANNOUNCER          = 5;   // GetGuidData — the announcer
-    constexpr uint32 DATA_TEAMID_IN_INSTANCE = 14;
+    constexpr uint32 DATA_TEAMID_IN_INSTANCE = 13;
     // DATA_PALETRESS in the core, but it holds whichever Argent champion the click
     // at progress 6 rolled — Eadric OR Paletress.
-    constexpr uint32 DATA_ARGENT_CHAMPION    = 15;  // GetGuidData
+    constexpr uint32 DATA_ARGENT_CHAMPION    = 14;  // GetGuidData
 
     // --- DATA_INSTANCE_PROGRESS values (enum eProgress) ------------------------
     constexpr uint32 PROGRESS_INITIAL               = 0;  // announcer gossip up (mounted clicker)

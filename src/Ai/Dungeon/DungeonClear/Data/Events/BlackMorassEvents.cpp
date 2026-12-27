@@ -230,16 +230,9 @@ namespace
     // The ford between P4 and P2: the two banks of the shallow channel that
     // cuts the arena east-west, from DC's own corridor (LongRangePathfinder).
     //
-    // P4 -> P2 can NOT be one MoveTo hop. The step's HopTo is a core MovePoint,
-    // and core prices water at 20x for a bot (PathGenerator::CreateFilter), so
-    // across this 157yd leg its A* exhausts the 1024-node query pool before it
-    // finds the ford and returns a partial corridor west around the channel.
-    // StopBot(Hold) then re-plans that from wherever the tank stands, every
-    // tick, and at (-1988, 7154) the smoothed path opens with an in-place
-    // zig-zag — the tank ping-pongs a yard for good. Soak sk-20261003-174711:
-    // 6 of 15 runs, all frozen at that spot. Short legs through the ford keep
-    // every re-plan inside the node budget; t/TestBlackMorassRouteProbe.cpp
-    // replays the per-tick loop against the live mesh for every hop.
+    // The sweep walks them as two hops of the MoveTo step, so the way from P4 to
+    // P2 goes through these banks; t/TestBlackMorassRouteProbe.cpp asks the
+    // server's search that every hop of the sweep arrives.
     constexpr float BM_FORD_N_X = -1951.77f, BM_FORD_N_Y = 7114.77f, BM_FORD_N_Z = 19.27f;
     constexpr float BM_FORD_S_X = -1954.31f, BM_FORD_S_Y = 7082.87f, BM_FORD_S_Z = 19.68f;
     constexpr float BM_FORD_RADIUS = 5.0f;

@@ -265,6 +265,61 @@ int main()
         Check(!DcPartyWideChain::TakeStall(st, now), "no stall is left over");
     }
 
+    // A wait the drive path hands over (dungeons WJ10): however long the path held the tick, the failure belongs to the
+    // step it waited in, the retry clears the path's clocks, and the second one ends the event. RunStep's part (the
+    // step reports Failed for the handed reason) is played here.
+    for (EventStepKind const kind : {EventStepKind::EscortCreature, EventStepKind::KillCreature})
+    {
+        DungeonEvent const ev = Event(true, 30000, 3, kind);
+        DungeonEventProgress p = Started(0);
+        p.stepIndex = p.maxStepIndex = 1;
+        using DcEventStallRules::Reason;
+        for (int attempt = 1; attempt <= 2; ++attempt)
+        {
+            uint32 const now = 1000000u * attempt;
+            p.killWait = {true, now, 30000};
+            p.escort.lost = {true, now, 15000};
+            DungeonEventExecutor::HandFailure(p, Reason::NoTarget, now);
+            Check(p.lastDriveMs == now && p.handedReason == Reason::NoTarget, "the hand-over is no lapse");
+            p.stepReason = p.handedReason;
+            p.handedReason = Reason::None;
+            Out const out = DungeonEventExecutor::Advance(ev, p, R::Failed, now, 30000);
+            Check(out == (attempt == 1 ? Out::Running : Out::Failed), "handed over: one retry, then the event fails");
+            Check(p.failReason == Reason::NoTarget && p.stepIndex == 1, "the failure names its reason and its step");
+            if (attempt == 1)
+                Check(!p.killWait.started && !p.escort.lost.started, "the retry starts the waits anew");
+        }
+    }
+
+    // A walk of a party-wide chain that never arrives: its bound, the retry, the end. A fight in between starts the
+    // bound anew.
+    {
+        DungeonEvent const ev = Event(true, 0, 1, EventStepKind::MoveTo);
+        DungeonEventProgress p = Started(0);
+        DcChainState st;
+        st.BeginStep(0);
+        Out out = Out::Running;
+        uint32 now = 0;
+        bool fought = false;
+        for (; out == Out::Running && now < 600000; now += 250)
+        {
+            if (now == 50000 && !fought)
+            {
+                fought = true;
+                now += 40000;
+            }
+            if (DcPartyWideChain::CheckStepBound(st, DcEventStallRules::kWalkBoundMs, now, 6000) !=
+                DcPartyWideChain::StepOutcome::Stalled)
+                continue;
+            st.stalled = true;
+            p.stepStartMs = p.progressMs = now;  // Drive's rebase after a gap
+            out = DungeonEventExecutor::Advance(
+                ev, p, DcPartyWideChain::TakeStall(st, now) ? R::Blocked : R::Running, now, 30000);
+        }
+        Check(out == Out::Failed && now == 210250,
+              "a walk that never arrives: two bounds after the fight, then the end");
+    }
+
     std::cout << "dc-event-advance: " << passed << " passed, " << failed << " failed\n";
     return failed ? 1 : 0;
 }

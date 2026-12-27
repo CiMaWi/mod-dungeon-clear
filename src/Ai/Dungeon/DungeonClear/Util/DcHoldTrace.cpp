@@ -5,6 +5,7 @@
 
 #include "DcHoldTrace.h"
 
+#include "DcClock.h"
 #include "Ai/Dungeon/DungeonClear/DcApproachState.h"
 #include "Ai/Dungeon/DungeonClear/DcPullContext.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
@@ -122,7 +123,7 @@ void DcHoldTrace::Note(Player* leader)
     DcApproachState const& appr = ctx->GetValue<DcApproachState&>(DcKey::ApproachState)->Get();
     auto const graceOver = [now](uint32 since)
     {
-        return since && now >= since && now - since >= DC_FLAGGED_NO_ENGAGE_GRACE_MS;
+        return since && DcStampReached(since, now) && now - since >= DC_FLAGGED_NO_ENGAGE_GRACE_MS;
     };
     DcPullContext const& pull = ctx->GetValue<DcPullContext&>(DcKey::PullContext)->Get();
     bool const engaged = DcCombatFlag::AnyPartyEngagement(leader);
@@ -149,6 +150,7 @@ void DcHoldTrace::Note(Player* leader)
     in.partyReady =
         DcPartyState::IsPartyReady(leader, minHp, minMp, spread.maxSpread, spread.anchor, spread.maxTankGap) &&
         !(smartRest && DcSmartRest::IsLatched(leader));
+    in.away = DcRun::Of(ctx).awayAnswer == DcWipeRules::Answer::Wait;
     Gate const gate = DcHoldTraceRules::GateOf(in);
 
     uint64 digest = DcHoldTraceRules::Mix(DcHoldTraceRules::kDigestSeed, Held::Clear, 0);
@@ -175,6 +177,11 @@ void DcHoldTrace::Note(Player* leader)
                                             spread.anchor, spread.maxTankGap);
     if (smartRest && DcSmartRest::IsLatched(leader))
         waits += (waits.empty() ? "" : "; ") + DcSmartRest::DescribeWait(leader);
+    if (gate == Gate::Loot)
+    {
+        std::string const who = DcPartyState::DescribePartyLooting(leader);
+        waits = (who.empty() ? "own loot" : who) + (waits.empty() ? "" : "; ") + waits;
+    }
     Engine* const engine = ai->GetCurrentEngine();
     LOG_INFO("playerbots.dungeonclear",
              "[DC:{}] hold: gate {} for {:.1f}s (before: {} for {:.1f}s), at ({:.1f},{:.1f},{:.1f}), engine {} last "

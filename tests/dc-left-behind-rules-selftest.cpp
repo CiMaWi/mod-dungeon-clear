@@ -218,6 +218,23 @@ int main()
         Check(!stale(false, false, false, false).Any(), "an idle member with nothing stale: nothing to end");
     }
 
+    // WJ7c's review: the leader's gate to a member at its meal.
+    {
+        using DcLeftBehindRules::GateFor;
+        // Walks at 7 yd/s away from a member that sits, asked every 500 ms; a glide halts three ticks after the gate.
+        auto const endsAt = [](bool atMeal)
+        {
+            float d = 10.0f;
+            while (d <= GateFor(25.0f, atMeal, false))
+                d += 3.5f;
+            return d;
+        };
+        Check(endsAt(true) <= 25.0f, "the leader stops inside the gate of a member at its meal");
+        Check(endsAt(false) > 25.0f, "a member on its feet keeps the plain gate");
+        Check(GateFor(25.0f, true, true) == 25.0f, "measured from a camp: the plain gate");
+        Check(GateFor(4.0f, true, false) == 2.0f, "a tight gate never closes for good: half of it at least");
+    }
+
     std::cout << "dc-left-behind-rules: " << passed << " passed, " << failed << " failed\n";
     return failed ? 1 : 0;
 }

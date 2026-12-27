@@ -231,13 +231,18 @@ void DcLabManager::Launch(std::string const& key, Player* gm)
 
     DcTestGearTiers::Spec gear;
     gear.ilvl = sc.gearIlvl;
+    // Next takes the head out of the queue and frees it, so what the launch still
+    // needs of it is copied first.
+    uint32 const levelOverride = sc.level;
+    uint32 const seed = head.seed;
+    bool const heroic = sc.heroic;
     auto driver = std::make_shared<DcLabJob>(key);
     driver->Prime(*Next(key));
 
     std::string msg;
     std::string hostRunId;
     DcTestRunManager::StartErr kind = DcTestRunManager::StartErr::None;
-    if (!DcTestRunManager::Instance().StartLab(gm, token, sc.level, head.seed, sc.heroic, gear, comp, driver, &msg,
+    if (!DcTestRunManager::Instance().StartLab(gm, token, levelOverride, seed, heroic, gear, comp, driver, &msg,
                                                &kind, &hostRunId))
     {
         // Give the primed run back untouched — a refused launch never ran it,
@@ -468,7 +473,6 @@ void DcLabManager::Stop(std::string* msg)
     std::size_t queued = 0;
     for (auto const& kv : _queues)
         queued += kv.second.size();
-    _queues.clear();
     std::size_t stopped = 0;
     for (Party const& p : _parties)
     {
@@ -476,6 +480,8 @@ void DcLabManager::Stop(std::string* msg)
         if (DcTestRunManager::Instance().Stop(p.hostRunId, &m))
             ++stopped;
     }
+    // After the parties: one stopped while still logging in hands its run back.
+    _queues.clear();
     _batches.clear();
     *msg = Acore::StringFormat("Lab stopped: {} queued run(s) dropped, {} party(ies) stopping", queued, stopped);
 }

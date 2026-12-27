@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <string_view>
 #include <vector>
 
 // The game-free half of a wipe in a 5-man run (dungeons WD3b, PLAN §3.7): the whole party is dead, its members
@@ -17,9 +18,51 @@
 // checkpoints exist, so the trash before the next boss is one place.
 namespace DcWipeRules
 {
+    // === Whose party it is (groups-3 GC17) ===
+    enum class Party : uint8_t
+    {
+        Bots,    // bots alone: they run back, try again and leave by their own rules
+        Person,  // a dungeon purpose with a person: the bots run back too, and nothing starts again or ends unasked
+        Other,   // a player's group without such a purpose: the stock release and the old ends
+    };
+
+    // personsDungeon: the group's purpose is a dungeon with a person (DungeonCompanyRules::Facts::withPerson). Asked
+    // first, so a person that has logged out does not make its party one of bots
+    inline Party PartyOf(bool allBots, bool personsDungeon)
+    {
+        if (personsDungeon)
+            return Party::Person;
+        return allBots ? Party::Bots : Party::Other;
+    }
+
+    // Whether the dead bots of a 5-man party run back in, instead of the spirit healer
+    inline bool BotsRunBack(Party party) { return party != Party::Other; }
+
+    // Whether a run is there for a body to come back to. A person's party has its dungeon without one too: before the
+    // start, and behind a person that goes first
+    inline bool RunLive(Party party, bool ownerHere, bool awayLive)
+    {
+        return party == Party::Person || ownerHere || awayLive;
+    }
+
+    // Whether the regroup's hold waits for a member: beside a person only for the bots that go in. The person itself
+    // is waited for by its purpose (DungeonCompanyRules::WaitsFor), and one that stays outside never comes
+    inline bool HoldCounts(Party party, bool isBot, bool goes) { return party != Party::Person || (isBot && goes); }
+
+    // Whether the party lived on while its owner was on its own way back. A person carries no marker and may come back
+    // first, so its party is read by its purpose's count of wipes, at the owner's death and now. vouched: AliveInside
+    // of those that can vouch
+    inline bool LivedOn(Party party, bool vouched, uint32_t wipesAtDeath, uint32_t wipesNow)
+    {
+        return party == Party::Person ? wipesAtDeath == wipesNow : vouched;
+    }
+
+    // Whether a member inside stops waiting for the run's owner and leaves. A person's party never does by itself
+    inline bool AwayWaitEnds(Party party, bool awayLive) { return party != Party::Person && !awayLive; }
+
     // How long a wiped party has to be back inside, alive, counted from the wipe: the ghost's walk from the
     // graveyard to the entrance plus the wait for the slowest member. Past it the ghost takes the spirit healer and
-    // the run ends. A safety bound, never a pace.
+    // the run ends. A safety bound, never a pace. DungeonClear.WipeRecoverSeconds sets it (DcWipe::RecoveryMs).
     inline constexpr uint32_t kRecoveryMs = 10u * 60u * 1000u;
 
     // A refused zone-line report is repeated this often (the walk-out's own resend).
@@ -206,6 +249,7 @@ namespace DcWipeRules
                       // its bound)
         EndWipedOut,  // the owner after a wipe, or its own way back with nobody inside: wiped out (WD3b, WF.13)
         EndFailed,    // the owner's own way back with members inside: the run fails and they leave (WD.23's walk out)
+        Hold,         // the owner beside a person: the spirit healer; the run holds (DcWipeHold) until it is back
     };
 
     // `memberInside`: another member online is on the run's map, alive or not.
@@ -214,6 +258,11 @@ namespace DcWipeRules
         if (!owner)
             return GiveUp::Healer;
         return alone && memberInside ? GiveUp::EndFailed : GiveUp::EndWipedOut;
+    }
+
+    inline GiveUp OnGiveUp(Party party, bool owner, bool alone, bool memberInside)
+    {
+        return party == Party::Person && owner ? GiveUp::Hold : OnGiveUp(owner, alone, memberInside);
     }
 
     // The `wipe all` row an ending own way back still owes; after a wipe the row is already written.
@@ -258,12 +307,165 @@ namespace DcWipeRules
     // marker cleared) and by a member's rise (rejoin the owner, or wait and learn whether the party died).
     // `ownerWayOpen`: the owner's DcWipeRecovery is still active.
     inline bool OwnerBackInside(bool ownerAliveInside, bool ownerWayOpen) { return ownerAliveInside && !ownerWayOpen; }
+
+    // === Who is away from the instance (dungeons-4 WJ1a, WJ.2) ===
+    // One record per instance (Util/DcAwayTable.h). A member's row begins with its way back and is settled where that
+    // ends; each member writes its own on whatever thread it is, or a body for the bodies beside it. A body a raiser
+    // can still reach has no row: it is not away.
+    enum class Away : uint8_t
+    {
+        OnItsWay,
+        GaveUp,  // it is not coming: the spirit healer, another instance, out of the group
+        Back,
+    };
+
+    struct AwayRow
+    {
+        uint32_t member = 0;   // GUID counter
+        uint32_t sinceMs = 0;  // getMSTime() its way back began
+        Away state = Away::OnItsWay;
+        bool owner = false;  // the run's owner; one row at most
+    };
+
+    struct AwayRecord
+    {
+        uint32_t group = 0;  // the party's group (GUID counter)
+        bool over = false;   // the run ended
+        uint32_t ownerLeftMs = 0;  // getMSTime() the run ended because its owner left the instance (0: another end)
+        std::vector<AwayRow> rows;
+    };
+
+    // The member begins a way back, its first or another one
+    inline void SetsOut(AwayRecord& record, uint32_t member, bool owner, uint32_t nowMs)
+    {
+        std::erase_if(record.rows, [member](AwayRow const& row) { return row.member == member; });
+        if (owner)
+            for (AwayRow& row : record.rows)
+                row.owner = false;
+        record.rows.push_back(AwayRow{member, nowMs, Away::OnItsWay, owner});
+    }
+
+    // Its way back ended; a member that never began one has no row
+    inline void Settle(AwayRecord& record, uint32_t member, Away state)
+    {
+        for (AwayRow& row : record.rows)
+            if (row.member == member)
+                row.state = state;
+    }
+
+    // A member out of the group on its way is not coming; the row stays, the party is short of it
+    inline void LeavesGroup(AwayRecord& record, uint32_t member)
+    {
+        for (AwayRow& row : record.rows)
+            if (row.member == member && row.state == Away::OnItsWay)
+                row.state = Away::GaveUp;
+    }
+
+    // A run begins in the instance, or moves to another tank. After an ended one it starts with the members it has:
+    // only those still on their way are missed
+    inline void RunBegins(AwayRecord& record)
+    {
+        if (record.over)
+            std::erase_if(record.rows, [](AwayRow const& row) { return row.state != Away::OnItsWay; });
+        record.over = false;
+        record.ownerLeftMs = 0;
+        for (AwayRow& row : record.rows)
+            row.owner = false;
+    }
+
+    // How long the members inside read that their owner left. They ask every second out of a fight; past it a party
+    // that comes to the same instance once more is not sent out by an old mark
+    inline constexpr uint32_t kOwnerLeftMs = 120000;
+
+    // Whether a member inside leaves because its run's owner left the instance, alive or for the spirit healer, and
+    // so ended the run (dungeons-4 WJ1b)
+    inline bool OwnerLeft(Party party, AwayRecord const& record, uint32_t nowMs)
+    {
+        return party == Party::Bots && record.over && record.ownerLeftMs &&
+               static_cast<int32_t>(nowMs - record.ownerLeftMs) < static_cast<int32_t>(kOwnerLeftMs);
+    }
+
+    // The run's owner is not coming: nobody waits for it any more. Beside a person it walks in again (GiveUp::Hold)
+    inline bool OwnerGone(Party party, AwayRecord const& record)
+    {
+        if (party == Party::Person)
+            return false;
+        for (AwayRow const& row : record.rows)
+            if (row.owner && row.state == Away::GaveUp)
+                return true;
+        return record.over;
+    }
+
+    // Whether a ghost on its way back turns to the spirit healer: its run is over, or it has no party any more. A
+    // person's party has its dungeon without a run too (RunLive)
+    inline bool TurnsBack(Party party, bool grouped, bool over) { return party != Party::Person && (!grouped || over); }
+
+    // Whether the row's member can still arrive. One that logged out never settles its row, so the bound does. The
+    // difference is signed: the row may be younger than the reader's look at the clock (another thread wrote it)
+    inline bool StillOnItsWay(AwayRow const& row, uint32_t nowMs, uint32_t recoveryMs = kRecoveryMs)
+    {
+        return row.state == Away::OnItsWay &&
+               static_cast<int32_t>(nowMs - row.sinceMs) < static_cast<int32_t>(recoveryMs);
+    }
+
+    // A member on the run's map, alive or a body
+    struct Standing
+    {
+        uint32_t member = 0;
+        bool alive = false;
+        bool tank = false;
+        bool healer = false;
+    };
+
+    // What the party inside does about its missing members (WJ.2)
+    enum class Answer : uint8_t
+    {
+        GoOn,
+        Wait,   // no new fight; one that comes is fought, rest and loot go on
+        Leave,  // together; the run failed
+    };
+
+    // With one member gone the others go on when the tank and the healer are among them
+    inline constexpr std::size_t kEnoughInside = 4;
+
+    // Wait for whoever is on its way. When nobody is: go on, but short of a member that is not coming only with enough
+    // inside. A party without a row was never short of anybody, whatever its size. A body inside counts as inside: the
+    // party raises it, or it releases and gets its row. Only a party of bots leaves by itself
+    inline Answer PartyAnswer(Party party, AwayRecord const& record, std::vector<Standing> const& inside,
+                              uint32_t nowMs, uint32_t recoveryMs = kRecoveryMs)
+    {
+        bool gone = false;
+        for (AwayRow const& row : record.rows)
+        {
+            auto const here = std::find_if(inside.begin(), inside.end(),
+                                           [&row](Standing const& other) { return other.member == row.member; });
+            if (row.state == Away::Back || (here != inside.end() && here->alive))
+                continue;
+            if (StillOnItsWay(row, nowMs, recoveryMs))
+                return Answer::Wait;
+            gone = gone || here == inside.end();
+        }
+        if (!gone || party != Party::Bots)
+            return Answer::GoOn;
+        bool const tank = std::any_of(inside.begin(), inside.end(), [](Standing const& x) { return x.tank; });
+        bool const healer = std::any_of(inside.begin(), inside.end(), [](Standing const& x) { return x.healer; });
+        return tank && healer && inside.size() >= kEnoughInside ? Answer::GoOn : Answer::Leave;
+    }
+
+    // The leader's rungs that begin a fight or walk on to one (DungeonClearStrategy): what Answer::Wait holds. Asked
+    // for every action of every bot, so the shared prefix goes first
+    inline bool GoesToFight(std::string_view action)
+    {
+        constexpr std::string_view kPrefix = "dungeon clear ";
+        if (!action.starts_with(kPrefix))
+            return false;
+        action.remove_prefix(kPrefix.size());
+        return action == "pull" || action == "advance" || action == "engage trash" || action == "engage boss" ||
+               action == "room clear" || action == "run event" || action == "objective arrive" ||
+               action == "clear stalled";
+    }
 }
 
-// The run's owner away on its own way back (a death short of a wipe), on each member's own run state: set by the
-// owner's body before it releases, for every member on its map (the same thread); cleared by the owner when it rises
-// inside, or past the recovery's bound. It tells a member's body and a risen member that the run is live though no
-// owner stands on their map.
 // A boss the members kill meanwhile has no owner on the map to write its `boss` and `section` rows (review of
 // WD17/19/20): the map's thread keeps the credit on the members' markers, and the owner writes the missed rows when it
 // is back inside (its Rise::Rejoin or Rise::Wipe), from the members on its map: no write across maps.
@@ -273,6 +475,11 @@ struct DcAwayCredit
     uint32_t bits = 0;           // the encounter bits the credit set
 };
 
+// The run's owner away on its way back, on each member's own run state. Two write it: the owner's body before it
+// releases, for every member on its map (the same thread), and a member that rises inside without the owner, for itself
+// (WaitForOwner). Over when the owner stands inside again, when the instance's record says that it is not coming
+// (OwnerGone), or, the bound below both, past the recovery's time. It tells a member's body and a risen member that the
+// run is live though no owner stands on their map.
 struct DcAwayOwner
 {
     DcAwayOwner() = default;
@@ -282,7 +489,8 @@ struct DcAwayOwner
     }
 
     uint32_t instanceId = 0;  // the run's instance
-    uint32_t sinceMs = 0;     // getMSTime() of the owner's release (0: no owner away)
+    uint32_t sinceMs = 0;     // getMSTime() the wait counts from (0: no owner away): the owner's release, or for a
+                              // riser the latest stamp it can tell, which may be its own death's
     bool wiped = false;       // the party died inside while the owner was away (set on the member by the last body,
                               // or by a member risen alone that finds nobody alive inside): the owner's Rise::Wipe
     std::vector<DcAwayCredit> credits;  // the bosses credited while the owner was away, in the order they fell
@@ -296,6 +504,52 @@ namespace DcWipeRules
     {
         return away.sinceMs != 0 && away.instanceId == instanceId && !Overdue(away.sinceMs, nowMs, recoveryMs);
     }
+
+    // The owner may still come: the marker holds and no row says that the owner is not coming (`ownerGone`: OwnerGone).
+    inline bool OwnerMayCome(DcAwayOwner const& away, bool ownerGone, uint32_t instanceId, uint32_t nowMs,
+                             uint32_t recoveryMs = kRecoveryMs)
+    {
+        return !ownerGone && AwayOwnerLive(away, instanceId, nowMs, recoveryMs);
+    }
+
+    // The stamp a marker that ended goes on with (0: the wait is over, the member leaves). An owner on the map with its
+    // run on, alive or a body, has not given up; one that is gone for certain ends every wait; else a living member
+    // there that waits for a later death of the owner knows better. Stamps are taken over, never made, so the wait for
+    // an owner elsewhere stays bounded.
+    inline uint32_t AwayGoesOn(bool ownerOnMap, bool ownerGone, std::vector<DcAwayOwner const*> const& living,
+                               uint32_t instanceId, uint32_t nowMs, uint32_t recoveryMs = kRecoveryMs)
+    {
+        if (ownerOnMap)
+            return nowMs;
+        if (ownerGone)
+            return 0;
+        DcAwayOwner const* latest = nullptr;
+        for (DcAwayOwner const* const other : living)
+            if (AwayOwnerLive(*other, instanceId, nowMs, recoveryMs) &&
+                (!latest || nowMs - other->sinceMs < nowMs - latest->sinceMs))
+                latest = other;
+        return latest ? latest->sinceMs : 0;
+    }
+
+    // A member risen inside without the run's owner waits for it (dungeons WJ1c), from the latest stamp it can tell:
+    // its own way back's start, what its map knows (`known`: AwayGoesOn, 0: nothing) or the marker it has. An older one
+    // would run out over an owner that died after the member and is still on its way. `diedMeanwhile`:
+    // PartyDiedMeanwhile of the others as it rises. It decides alone: a mark from an owner's earlier absence says
+    // nothing about this one.
+    inline void WaitForOwner(DcAwayOwner& away, uint32_t instanceId, uint32_t known, uint32_t wayMs, uint32_t nowMs,
+                             bool diedMeanwhile)
+    {
+        uint32_t const since = known && nowMs - known < nowMs - wayMs ? known : wayMs;
+        if (!away.sinceMs || away.instanceId != instanceId)
+            away = DcAwayOwner{instanceId, since, false};
+        else if (nowMs - since < nowMs - away.sinceMs)
+            away.sinceMs = since;
+        away.wiped = diedMeanwhile;
+    }
+
+    // Whether a member risen in another copy of the dungeon than its run's walks out of it by itself. Its party is not
+    // there, and it may have none any more; a player's party keeps its bots.
+    inline bool LeavesOtherCopy(Party party, bool grouped) { return party == Party::Bots || !grouped; }
 
     inline uint32_t BitCount(uint32_t mask)
     {
@@ -368,6 +622,7 @@ struct DcWipeRecovery
     uint32_t map = 0;          // the run's map: the ghost walks to the zone line that leads there
     uint32_t instanceId = 0;   // the run's instance
     uint32_t point = 0;        // the owner's own way back: the run's place at its death, for a late `wipe all` row
+    uint32_t wipes = 0;        // the same beside a person: its purpose's count of wipes at that death (LivedOn)
     uint32_t sinceMs = 0;      // getMSTime() of the wipe (never 0)
     uint32_t triggerId = 0;    // the entrance zone line the ghost walks to (0: not chosen yet)
     uint32_t triggerSentMs = 0;
@@ -381,6 +636,62 @@ struct DcWipeHold
     uint32_t sinceMs = 0;         // getMSTime() of the wipe (never 0)
     uint32_t allBackSinceMs = 0;  // getMSTime() when all members first stood alive inside (0: not yet)
     bool endsRun = false;         // the wipe ended the run: the party leaves together after it (DcWalkOutRules)
+    bool riser = false;           // the bodies lie for one that raises itself and then the others (OnRiserHold)
+    bool raised = false;          // the same: somebody else than the risers has stood alive inside since the wipe
+    std::vector<uint32_t> risers;  // the bodies that could raise themselves at the wipe (GUID counters)
 };
+
+namespace DcWipeRules
+{
+    // === After a full wipe the bodies wait for one that raises itself (dungeons-4 WJ20b) ===
+    // A bot's body with a self-resurrection and a resurrection of its own: the wipe is counted and the run rests as
+    // after any wipe, but nobody gets a way back. All bodies lie until it has risen and raised them; the regroup's
+    // hold then sees all back. When nobody is left to raise, or past kBodyHoldMs, those still dead run back with the
+    // wipe's stamp, so the recovery's bound stays the wipe's.
+
+    // The longest a body waits for a resurrection (awareness AW29), from its death; after a wipe, from the wipe
+    inline constexpr uint32_t kBodyHoldMs = 300u * 1000u;
+
+    // What the map shows of the hold
+    struct RiserFacts
+    {
+        bool aliveInside = false;  // a member stands alive in the instance
+        bool raiserAlive = false;  // one of them can raise
+        bool riserLies = false;    // a body can still raise itself and then the others
+        bool raised = false;       // DcWipeHold::raised
+    };
+
+    enum class RiserHold : uint8_t
+    {
+        Held,     // the bodies go on lying
+        RunBack,  // the hold is over: everybody still dead runs back
+        Wipe,     // the party stood again and died again: a wipe of its own (OnWipe)
+    };
+
+    // A riser that dies before it raised anybody saved nothing, but costs nothing either: no second wipe is counted
+    inline RiserHold OnRiserHold(RiserFacts const& facts, uint32_t wipeMs, uint32_t nowMs)
+    {
+        if (facts.raised && !facts.aliveInside)
+            return RiserHold::Wipe;
+        if (Overdue(wipeMs, nowMs, kBodyHoldMs))
+            return RiserHold::RunBack;
+        return facts.raiserAlive || facts.riserLies ? RiserHold::Held : RiserHold::RunBack;
+    }
+
+    // A member seen alive inside while the hold goes on
+    inline void NoteStanding(DcWipeHold& hold, uint32_t member)
+    {
+        if (std::find(hold.risers.begin(), hold.risers.end(), member) == hold.risers.end())
+            hold.raised = true;
+    }
+
+    // The owner back from its own way: whether a hold it died in goes on. The run then rests on, and the wait for all
+    // counts anew; the wipe's stamp, its place and its end stay.
+    inline bool HoldGoesOn(DcWipeHold& hold)
+    {
+        hold.allBackSinceMs = 0;
+        return hold.active;
+    }
+}
 
 #endif

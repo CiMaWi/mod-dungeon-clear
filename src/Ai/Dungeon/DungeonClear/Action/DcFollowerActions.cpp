@@ -16,8 +16,11 @@
 #include <utility>
 #include <vector>
 
+#include "CombatTarget.h"
 #include "Creature.h"
+#include "CreatureTargets.h"
 #include "DBCStores.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcAssistPickRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFormation.h"
 #include "GameObject.h"
 #include "Group.h"
@@ -78,6 +81,9 @@ using namespace DcActionShared;
 
 namespace
 {
+    // The close follow's distance, at most
+    constexpr float FOLLOW_FAN_YARDS = 6.0f;
+
     // Trail-arrival tolerance. A follower gliding up the tank's breadcrumb trail
     // stops HOLDING once it is within this many yards of its target crumb, so its
     // true rest distance from the tank is the lag PLUS up to this slack. The
@@ -219,7 +225,8 @@ bool DungeonClearFollowTankAction::Execute(Event /*event*/)
     ObjectGuid& followedTank =
         context->GetValue<ObjectGuid>(DcKey::FollowedTank)->RefGet();
 
-    Player* tank = AI_VALUE(Player*, DcKey::PartyTank);
+    DcLeaderSignal::WayAhead const ahead = DcLeaderSignal::WayLeader(bot);
+    Player* const tank = ahead.leader;
     if (!tank || tank == bot)
     {
         // No DC tank: tear down the leftover continuous MoveFollow we
@@ -244,6 +251,11 @@ bool DungeonClearFollowTankAction::Execute(Event /*event*/)
         }
         return false;
     }
+
+    // Behind a person nothing of the run applies: it leads no transit, records no breadcrumbs, and the tank bot's old
+    // trail leads elsewhere. The follow finds its own way over the navmesh.
+    if (ahead.person)
+        return !bot->GetVehicle() && !YieldsToLoot() && FollowFan(tank);
 
     // Leader is dropping down a narrow one-way hole the followers can't path
     // (Wailing Caverns' return-fall off Verdan's shelf). HOLD here at the ledge
@@ -279,6 +291,11 @@ bool DungeonClearFollowTankAction::Execute(Event /*event*/)
         return true;
     }
 
+    return !YieldsToLoot() && FollowRun(tank);
+}
+
+bool DungeonClearFollowTankAction::YieldsToLoot()
+{
     // Loot yield (with commit-timeout). Followers run ONLY this action while DC
     // is active (their own DC is never enabled — `dc on` is tank-only — so the
     // advance/engage triggers are all inactive for them; follow-tank, relevance
@@ -320,7 +337,7 @@ bool DungeonClearFollowTankAction::Execute(Event /*event*/)
     // IsAnyPartyMemberLooting true, stalling the whole party on it.
     DcLootPolicy::MaybeGiveUpCampedLoot(botAI, DC_LOOT_CAMP_TIMEOUT_MS, DC_LOOT_GIVEUP_TTL_MS);
     DcLootClockRules::Clock& lootClock = context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get().lootClock;
-    bool const lootYield = AI_VALUE(bool, DcKey::Stock::HasAvailableLoot) || AI_VALUE(bool, DcKey::Stock::CanLoot);
+    bool const lootYield = DcPartyState::YieldsToOwnLoot(bot, lootClock.armed);
     uint32 const lootNow = getMSTime();
     DcLootClockRules::Result const lootClockResult =
         DcLootClockRules::Step(lootClock, lootNow, lootYield, DC_LOOT_YIELD_TIMEOUT_MS);
@@ -330,7 +347,7 @@ bool DungeonClearFollowTankAction::Execute(Event /*event*/)
         // move that would drag the bot off the corpse.
         LOG_DEBUG("playerbots.dungeonclear", "[DC:{}] follow-tank yielding: loot in progress ({}ms)", bot->GetName(),
                   DcLootClockRules::Age(lootClock, lootNow));
-        return false;
+        return true;
     }
     if (lootClockResult == DcLootClockRules::Result::TimedOut || lootClockResult == DcLootClockRules::Result::Expired)
     {
@@ -344,6 +361,12 @@ bool DungeonClearFollowTankAction::Execute(Event /*event*/)
                      "[DC:{}] follow-tank loot-yield timed out after {}ms -> giving up on corpse, following",
                      bot->GetName(), DcLootClockRules::Age(lootClock, lootNow));
     }
+    return false;
+}
+
+bool DungeonClearFollowTankAction::FollowRun(Player* tank)
+{
+    ObjectGuid& followedTank = context->GetValue<ObjectGuid>(DcKey::FollowedTank)->RefGet();
 
     // A transit is driving the column to a published cursor: every branch below
     // positions against the TANK instead, and while the tank is snared behind its
@@ -636,10 +659,8 @@ bool DungeonClearFollowTankAction::Execute(Event /*event*/)
         }
     }
 
-    // Tighter cluster than default. Keeps followers in healer LOS and out
-    // of mob aggro-radius arcs during the advance. Default followDistance
-    // (~10yd) had them strung out by the time the tank engaged.
-    float const dist = std::min<float>(DC_PB_CONFIG(FollowDistance, followDistance), 6.0f);
+    // The fan's distance (FollowFan)
+    float const dist = std::min<float>(DC_PB_CONFIG(FollowDistance, followDistance), FOLLOW_FAN_YARDS);
 
     // Trail-follow. Stock Follow() / MoveFollow re-paths to the follow slot through
     // the core PathGenerator, so followers would each derive a parallel path of
@@ -734,9 +755,19 @@ bool DungeonClearFollowTankAction::Execute(Event /*event*/)
         }
     }
 
+    return FollowFan(tank);
+}
+
+bool DungeonClearFollowTankAction::FollowFan(Player* leader)
+{
+    // Tighter cluster than default. Keeps followers in healer LOS and out
+    // of mob aggro-radius arcs during the advance. Default followDistance
+    // (~10yd) had them strung out by the time the tank engaged.
+    float const dist = std::min<float>(DC_PB_CONFIG(FollowDistance, followDistance), FOLLOW_FAN_YARDS);
+
     // Remember who we're chasing so the teardown branch above can cancel this
     // continuous MoveFollow once the DC tank goes away.
-    followedTank = tank->GetGUID();
+    context->GetValue<ObjectGuid>(DcKey::FollowedTank)->RefGet() = leader->GetGUID();
     // Record that this player now carries a follow generator so the world-tick
     // orphan reaper can cancel it if the AI is deleted out from under us — a
     // self-bot leaving bot mode never runs the teardown branch above.
@@ -767,7 +798,7 @@ bool DungeonClearFollowTankAction::Execute(Event /*event*/)
                     ++sameMap;
         followDist = std::max(followDist, DcFormation::RingRadius(sameMap, followDist));
     }
-    return Follow(tank, followDist, angle);
+    return Follow(leader, followDist, angle);
 }
 
 bool DungeonClearFilterLootAction::Execute(Event /*event*/)
@@ -845,7 +876,7 @@ bool DungeonClearCampHoldActionBase::Execute(Event /*event*/)
         DcLootPolicy::MaybeSkipUnworthyLoot(botAI);
         DcLootPolicy::MaybeGiveUpCampedLoot(botAI, DC_LOOT_CAMP_TIMEOUT_MS, DC_LOOT_GIVEUP_TTL_MS);
         DcLootClockRules::Clock& lootClock = context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get().lootClock;
-        bool const lootYield = AI_VALUE(bool, DcKey::Stock::HasAvailableLoot) || AI_VALUE(bool, DcKey::Stock::CanLoot);
+        bool const lootYield = DcPartyState::YieldsToOwnLoot(bot, lootClock.armed);
         uint32 const nowMs = getMSTime();
         DcLootClockRules::Result const lootClockResult =
             DcLootClockRules::Step(lootClock, nowMs, lootYield, DC_LOOT_YIELD_TIMEOUT_MS);
@@ -1224,11 +1255,15 @@ namespace
     // nothing (proven live: `target=leader` at 0.0yd while assistWanted=1). Resolve
     // from the WHOLE fight instead:
     //   1. anything attacking the leader / the leader's own victim (the held pack), then
-    //   2. the nearest hostile any NEARBY in-combat groupmate is fighting (their
+    //   2. a hostile any NEARBY in-combat groupmate is fighting (their
     //      attackers + victim) — the mobs that fixated the DPS.
-    // Returns the nearest valid, reachable such hostile, or nullptr → the caller
+    // Returns the first valid, reachable such hostile, or nullptr → the caller
     // STANDS DOWN (never orbits the leader). Members are gated within 1.5x
     // PartyMaxSpread of the tank so this stays "the tank's fight", not a far skirmish.
+    // First is the one the kill order for creatures names (CreatureTargetRules.h), as
+    // for every damage dealer; of those out of sight the nearest
+    // (DcAssistPickRules.h). One held by a control comes last of all, and the one marked
+    // with the moon is left for control.
     //
     // "REACHABLE" was a promise this comment made and the code did not keep: there
     // was no level test at all. While the party's own pack is alive that costs
@@ -1257,21 +1292,19 @@ namespace
         DcApproachState const& approach =
             context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get();
         uint32 const now = getMSTime();
+        constexpr uint8 MOON_ICON = 4;
+        ObjectGuid const moon = bot->GetGroup() ? bot->GetGroup()->GetTargetIcon(MOON_ICON) : ObjectGuid::Empty;
         Unit* best = nullptr;
-        float bestDist = 0.0f;
-        auto consider = [&](Unit* u)
+        DcAssistPickRules::Place bestPlace;
+        CreatureTargetRules::Facts bestFacts;
+        std::optional<CreatureTargetReader> reader;  // made for the first candidate
+        PlayerbotAI* const botAI = GET_PLAYERBOT_AI(bot);
+        auto const joinable = [&](Unit* u)
         {
-            if (!u || !u->IsAlive() || u->GetMapId() != bot->GetMapId())
-                return;
-            if (!bot->IsValidAttackTarget(u))
-                return;
-            float const d = bot->GetExactDist2d(u);
-            if (best && d >= bestDist)
-                return;
             // A holder this bot was refused every route to (the assist camp's
             // no-LOS close-in, AssistCloseGivenUp) is no fight it can join.
             if (approach.AssistGivenUp(u->GetGUID(), now))
-                return;
+                return false;
             // CHEAPEST LAST: only a candidate that would actually WIN the rank pays
             // for the probe, and the same-level answer is one float compare — so a
             // fight on one floor, which is nearly every fight in nearly every
@@ -1283,10 +1316,36 @@ namespace
             // formation overhead flagging a forty-man through the floor — that is a
             // dozen Detour queries, on every follower, on every tick, for the same
             // dozen candidates. The answer cannot change inside one tick.
-            if (!DcTickMemoAccess::LevelReachable(bot, context, u))
+            return DcTickMemoAccess::LevelReachable(bot, context, u);
+        };
+        auto consider = [&](Unit* u)
+        {
+            // several members can have the same holder
+            if (!u || u == best || !u->IsAlive() || u->GetMapId() != bot->GetMapId())
+                return;
+            if (moon && u->GetGUID() == moon)
+                return;
+            if (!bot->IsValidAttackTarget(u))
+                return;
+            // The first candidate is asked before anything is read of it: while none passes, as with a
+            // formation on another floor, a tick costs this memoised answer and no sight test per holder.
+            if (!best && !joinable(u))
+                return;
+            if (!reader)
+                reader.emplace(botAI);
+            bool const held = CombatTarget::RefusedForControl(botAI, u) || CombatTarget::BreakableControl(botAI, u);
+            DcAssistPickRules::Place const place{bot->IsWithinLOSInMap(u), bot->GetExactDist2d(u), held};
+            CreatureTargetRules::Facts const facts = reader->Read(u);
+            if (best &&
+                !DcAssistPickRules::Sooner(
+                    place, bestPlace,
+                    [&] { return CreatureTargetRules::Before(facts, bestFacts, reader->TankInReach()); }))
+                return;
+            if (best && !joinable(u))
                 return;
             best = u;
-            bestDist = d;
+            bestPlace = place;
+            bestFacts = facts;
         };
         // EVERY HOLDER, NOT JUST THE MELEE ONES. getAttackers() lists units whose
         // CURRENT VICTIM is `src`; a mob that tagged the party from range and then
@@ -1388,7 +1447,9 @@ bool DungeonClearAssistCampActionBase::Execute(Event /*event*/)
         bot->SetSelection(target->GetGUID());
         context->GetValue<Unit*>(DcKey::Stock::CurrentTarget)->Set(target);
     }
-    if (!bot->IsInCombat())
+    // With the target itself: a fight with something else leaves a far target one the engine drops, seeded again each
+    // tick
+    if (!bot->IsInCombatWith(target))
         bot->SetInCombatWith(target);
 
     // This action is registered under two names — "...assist camp combat" runs in the
@@ -2348,10 +2409,21 @@ bool DungeonClearRezPartyAction::Execute(Event /*event*/)
         if (!bot->isMoving())
             DcMovement::ClearMovementWait(bot);
 
-        DcMoveTo(target->GetMapId(), target->GetPositionX(), target->GetPositionY(),
-                 target->GetPositionZ(), /*idle*/ false, /*react*/ false,
-                 /*normal_only*/ false, /*exact_waypoint*/ false,
-                 MovementPriority::MOVEMENT_COMBAT);
+        // The run's owner rests its own run during a riser's hold, and DcMoveTo refuses every move of a paused run:
+        // the raise is the one walk that goes on through this pause. The class's own raise walks only to a body in
+        // sight within twice the spell distance (dungeons-4 WJ20b).
+        if (plan.riserHold && !DcMovement::DcMovementAllowed(botAI))
+        {
+            DcMovement::ResolveEscortConflict(bot);
+            MoveTo(target->GetMapId(), target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(),
+                   /*idle*/ false, /*react*/ false, /*normal_only*/ false, /*exact_waypoint*/ false,
+                   MovementPriority::MOVEMENT_COMBAT);
+        }
+        else
+            DcMoveTo(target->GetMapId(), target->GetPositionX(), target->GetPositionY(),
+                     target->GetPositionZ(), /*idle*/ false, /*react*/ false,
+                     /*normal_only*/ false, /*exact_waypoint*/ false,
+                     MovementPriority::MOVEMENT_COMBAT);
 
         // OWN THE TICK whatever MoveTo returned — a duplicate-destination refusal
         // means the glide we want is already running, not that we have nothing to

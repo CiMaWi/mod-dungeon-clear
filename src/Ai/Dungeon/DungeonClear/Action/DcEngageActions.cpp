@@ -33,7 +33,10 @@
 #include "LootMgr.h"
 #include "Map.h"
 #include "MotionMaster.h"
+#include "MoveSpline.h"
+#include "MoveSplineInit.h"
 #include "MoveSplineInitArgs.h"
+#include "GameTime.h"
 #include "ObjectAccessor.h"
 #include "PathGenerator.h"
 #include "Player.h"
@@ -52,11 +55,13 @@
 #include "Ai/Dungeon/DungeonClear/Data/DungeonClearRouteRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonEventRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcEngageGeometry.h"
 #include "Ai/Dungeon/DungeonClear/Data/RoomAggroRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Overrides/ObjectiveHookRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
 #include "Ai/Dungeon/DungeonClear/Trigger/DungeonClearTriggers.h"
 #include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcCombatFlag.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcDoorPolicy.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
@@ -352,8 +357,14 @@ bool DungeonClearEngageActionBase::EngageDirect(Unit* target)
 
     // The walk-in is ours: the movement layer takes its target by name, and what blocked the way to it is fought or
     // passed. Here and not in Advance alone: a walk-in rung outranks Advance for as long as it owns the tick
-    DcWalkGoal::Note(botAI, target->GetGUID());
     DcWayPull::Step(botAI, context);
+    if (EndsGrownWalk(target))
+        return true;
+    // Set aside, and its picker knows no other (a boss, an event's creature): what stands in the way comes first
+    if (!bot->IsInCombat() && DcWayPull::IsSetAside(bot, context, target->GetGUID()))
+        if (Unit* const way = DcTargeting::WayPullTarget(bot, context))
+            target = way;
+    DcWalkGoal::Note(botAI, target->GetGUID());
 
     bool const melee = botAI->IsMelee(bot);
     float const attackRange = melee
@@ -415,7 +426,10 @@ bool DungeonClearEngageActionBase::EngageDirect(Unit* target)
                                       MovementPriority::MOVEMENT_NORMAL);
             if (moved || bot->isMoving() ||
                 DcMoveDeferred(MovementPriority::MOVEMENT_NORMAL))
+            {
+                NoteWalkIn(target);
                 return true;
+            }
             // else: detour unwalkable — fall through to the direct approach.
         }
 
@@ -431,7 +445,7 @@ bool DungeonClearEngageActionBase::EngageDirect(Unit* target)
                 AI_VALUE(DcPullContext&, DcKey::PullContext).tagTarget;
             if (lastPullTarget != target->GetGUID())
             {
-                if (auto pick = ResolvePullSpell(botAI, bot))
+                if (auto pick = ResolvePullSpell(botAI, bot, target))
                 {
                     if (distance >= pick->minRange && distance <= pick->maxRange &&
                         bot->IsWithinLOSInMap(target))
@@ -442,6 +456,8 @@ bool DungeonClearEngageActionBase::EngageDirect(Unit* target)
                             context->GetValue<DcPullContext&>(DcKey::PullContext)
                                 ->Get().tagTarget = target->GetGUID();
                             context->GetValue<Unit*>(DcKey::Stock::CurrentTarget)->Set(target);
+                            DC_PULL_INFO("[DC:{}] engage: ranged tag spell {} at {:.1f}yd", bot->GetName(),
+                                         pick->spellId, distance);
                             // Don't change engine state yet — let combat
                             // get tagged naturally when the pull lands.
                         }
@@ -470,6 +486,8 @@ bool DungeonClearEngageActionBase::EngageDirect(Unit* target)
                                   target->GetPositionZ(),
                                   /*idle*/ false, /*react*/ false, /*normal_only*/ false,
                                   /*exact_waypoint*/ false, prio);
+        if (moved)
+            DcWalkGoal::NoteEnd(botAI, target->GetPosition());
 
         // Decisive approach: commit to one continuous run into range instead of
         // the old stutter-creep. MoveTo returns false on a DUPLICATE move (same
@@ -484,11 +502,21 @@ bool DungeonClearEngageActionBase::EngageDirect(Unit* target)
         // stall escalation can still catch a real wedge. Mirrors the direct-
         // pursuit branch in DungeonClearAdvanceAction.
         if (moved || bot->isMoving() || DcMoveDeferred(prio))
+        {
+            NoteWalkIn(target);
             return true;
+        }
         return false;
     }
 
     DcMovement::StopBot(bot, DcMovement::Stop::Soft);
+
+    // Arrived at one that is hidden: wait beside it until it comes out, and do not touch it.
+    if (DcNoFight::Hidden(bot, target))
+    {
+        SetPhase(context, "waiting for " + std::string(target->GetName()) + " to come out");
+        return true;
+    }
 
     bot->SetSelection(target->GetGUID());
     if (!bot->HasInArc(CAST_ANGLE_IN_FRONT, target))
@@ -510,6 +538,25 @@ bool DungeonClearEngageActionBase::EngageDirect(Unit* target)
     botAI->ChangeEngine(BOT_STATE_COMBAT);
     botAI->SetNextCheckDelay(DC_PB_CONFIG(ReactDelay, reactDelay));
     return true;
+}
+
+// The end rule of every walk-in, whichever rung orders it (DcWalkHoldRules)
+bool DungeonClearEngageActionBase::EndsGrownWalk(Unit* target)
+{
+    return !bot->IsInCombat() && DcWayPull::EndGrownWalk(botAI, context, target);
+}
+
+// Stamp a live walk-in so Advance leaves it alone on the ticks its rung does not win
+// (DungeonClearMath::ShouldYieldToEngageWalk), and a blocked one knows its target. Only while out of combat (once the
+// fight is on the combat engine owns the tank anyway), and only for one that is fought (DcWayPull::LedTarget).
+void DungeonClearEngageActionBase::NoteWalkIn(Unit* target)
+{
+    if (bot->IsInCombat() || !bot->IsHostileTo(target))
+        return;
+    DcApproachState& appr = context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get();
+    appr.engageWalkTarget = target->GetGUID();
+    uint32 const nowMs = getMSTime();
+    appr.engageWalkMs = nowMs ? nowMs : 1;
 }
 
 bool DungeonClearEngageActionBase::DriveObjectiveEngage()
@@ -620,6 +667,8 @@ bool DungeonClearEngageActionBase::MoveToSkirtingRoomAggro(Unit* target,
 {
     if (!target)
         return false;
+    if (EndsGrownWalk(target))
+        return true;
 
     float dx = target->GetPositionX();
     float dy = target->GetPositionY();
@@ -644,7 +693,10 @@ bool DungeonClearEngageActionBase::MoveToSkirtingRoomAggro(Unit* target,
                               /*normal_only*/ false, /*exact_waypoint*/ false, prio);
     // Own the tick while the move is in flight (a duplicate-move returns false but
     // the bot is still gliding) — mirrors EngageDirect's walk-branch semantics.
-    return moved || bot->isMoving() || DcMoveDeferred(prio);
+    if (!moved && !bot->isMoving() && !DcMoveDeferred(prio))
+        return false;
+    NoteWalkIn(target);
+    return true;
 }
 
 bool DungeonClearEngageActionBase::MoveToStandSkirtingRoomAggro(Unit* pack,
@@ -654,6 +706,8 @@ bool DungeonClearEngageActionBase::MoveToStandSkirtingRoomAggro(Unit* pack,
 {
     if (!pack)
         return false;
+    if (EndsGrownWalk(pack))
+        return true;
 
     // Boss sphere first, as in MoveToSkirtingRoomAggro. Then the pack itself:
     // the stand spot is on its commit ring, and the tank may be starting from
@@ -681,7 +735,10 @@ bool DungeonClearEngageActionBase::MoveToStandSkirtingRoomAggro(Unit* pack,
     bool const moved = DcMoveTo(pack->GetMapId(), to.GetPositionX(), to.GetPositionY(),
                                 to.GetPositionZ(), /*idle*/ false, /*react*/ false,
                                 /*normal_only*/ false, /*exact_waypoint*/ false, prio);
-    return moved || bot->isMoving() || DcMoveDeferred(prio);
+    if (!moved && !bot->isMoving() && !DcMoveDeferred(prio))
+        return false;
+    NoteWalkIn(pack);
+    return true;
 }
 
 // At the boss (close, on its floor) AND no anchored intermediate hops remain
@@ -699,6 +756,11 @@ bool DungeonClearEngageTrashAction::Execute(Event /*event*/)
     std::optional<DungeonBossInfo> next = AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);
     if (!next.has_value())
         return false;
+
+    // A blocked walk's answer first: it may set the old target aside and name the next
+    DcWayPull::Step(botAI, context);
+    // The movement layer leads the walk to a target: it stays the target (DcWalkHoldRules)
+    Unit* const led = DcWayPull::LedTarget(botAI, context);
 
     ObjectGuid const stickyGuid =
         AI_VALUE(ObjectGuid, DcKey::EngageTrashTarget);
@@ -769,12 +831,12 @@ bool DungeonClearEngageTrashAction::Execute(Event /*event*/)
     //     (healer/DPS pulled aggro) beats a quiet sticky — "more reason to
     //     engage, not less" — so the tank doesn't wander toward a quiet mob
     //     while the healer gets clawed.
-    Unit* target = nullptr;
-    if (sticky && bot->GetDistance(sticky) <= DC_PROXIMITY_ENGAGE_RANGE)
+    Unit* target = led;
+    if (!target && sticky && bot->GetDistance(sticky) <= DC_PROXIMITY_ENGAGE_RANGE)
         target = sticky;
-    else if (nearestThreat)
+    else if (!target && nearestThreat)
         target = nearestThreat;
-    else
+    else if (!target)
         target = DcTargeting::WayPullTarget(bot, context);
 
     if (!target)
@@ -820,11 +882,11 @@ bool DungeonClearEngageTrashAction::Execute(Event /*event*/)
             target = fresh;
     }
 
-    // A target whose walk-in was given up (EngageWalkGivenUp below) is left to
-    // Advance until the give-up lapses; the trigger may well keep naming it.
+    // A target set aside (DcWalkHoldRules::Asides) is left to Advance until that
+    // lapses; the trigger may well keep naming it.
     DcApproachState& appr =
         context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get();
-    if (target && appr.engageWalkGivenUp.Has(target->GetGUID(), getMSTime()))
+    if (target && DcWayPull::IsSetAside(bot, context, target->GetGUID()))
         target = nullptr;
 
     if (!target)
@@ -869,7 +931,7 @@ bool DungeonClearEngageTrashAction::Execute(Event /*event*/)
     // CHUNKED router says is reachable, so a genuinely unreachable pack (across a gap,
     // behind a gate) still falls through to Advance rather than grinding at it.
     float const targetDist = bot->GetDistance(target);
-    if (targetDist > DC_ENGAGE_RANGE && !IsDirectlyReachable(bot, target))
+    if (!led && targetDist > DC_ENGAGE_RANGE && !IsDirectlyReachable(bot, target))
     {
         if (appr.longRouteDeferTarget != target->GetGUID())
         {
@@ -921,7 +983,8 @@ bool DungeonClearEngageTrashAction::Execute(Event /*event*/)
     // a patrol is a loop. Own the tick while holding so Advance can't glide the
     // tank past the very pack we are waiting on. GiveUp re-anchors and walks, so
     // this can only ever pace a chase, never refuse one.
-    switch (DcEngageGeometry::ChaseLeash(bot, context, target))
+    // A walk the movement layer leads is not held: its way round has its own bound.
+    switch (led ? DungeonClearMath::ChaseVerdict::Follow : DcEngageGeometry::ChaseLeash(bot, context, target))
     {
         case DungeonClearMath::ChaseVerdict::Hold:
             DcMovement::StopBot(bot, DcMovement::Stop::Hold);
@@ -939,7 +1002,8 @@ bool DungeonClearEngageTrashAction::Execute(Event /*event*/)
     // A walk-in that is not getting any nearer is given up and the tick handed to
     // Advance (DungeonClearMath::EngageWalkGivenUp). Out of combat only: in a
     // fight the combat engine owns the tank and the gap is no measure of anything.
-    if (!bot->IsInCombat())
+    // On a way round the straight gap may grow for a while: the way is measured (EndsGrownWalk).
+    if (!bot->IsInCombat() && !(led && bot->isMoving()))
     {
         uint32 const nowMs = getMSTime();
         if (appr.engageWalkWatchTarget != target->GetGUID())
@@ -954,32 +1018,17 @@ bool DungeonClearEngageTrashAction::Execute(Event /*event*/)
         {
             LOG_INFO("playerbots.dungeonclear",
                      "[DC:{}] engage trash: walk-in on {} {} made no ground for {} ms "
-                     "({:.1f}yd, best {:.1f}yd) -> given up for {}s, advance resumes",
+                     "({:.1f}yd, best {:.1f}yd) -> set aside, advance resumes",
                      bot->GetName(), target->GetName(), target->GetGUID().ToString(),
                      nowMs - appr.engageWalkWatch.progressMs, bot->GetExactDist(target),
-                     appr.engageWalkWatch.bestDist, DC_ENGAGE_WALK_GIVEN_UP_MS / 1000);
-            appr.engageWalkGivenUp.Add(target->GetGUID(), nowMs, DC_ENGAGE_WALK_GIVEN_UP_MS);
-            appr.engageWalkWatchTarget.Clear();
-            appr.engageWalkWatch = DungeonClearMath::WalkInWatch{};
-            appr.engageWalkTarget.Clear();
-            appr.engageWalkMs = 0;
+                     appr.engageWalkWatch.bestDist);
+            DcWayPull::SetAside(botAI, context, target->GetGUID());
             appr.stuckCount = 0;  // the frozen walk-in was never Advance's own failure
-            context->GetValue<ObjectGuid>(DcKey::EngageTrashTarget)->Set(ObjectGuid::Empty);
             return false;
         }
     }
 
-    // Stamp a live walk-in so Advance leaves it alone on the ticks this action
-    // does not win (DungeonClearMath::ShouldYieldToEngageWalk). Only while out of
-    // combat — once the fight is on the combat engine owns the tank anyway.
-    bool const engaged = EngageDirect(target);
-    if (engaged && !bot->IsInCombat())
-    {
-        appr.engageWalkTarget = target->GetGUID();
-        uint32 const nowMs = getMSTime();
-        appr.engageWalkMs = nowMs ? nowMs : 1;
-    }
-    return engaged;
+    return EngageDirect(target);
 }
 
 bool DungeonClearEngageBossAction::Execute(Event event)
@@ -1036,11 +1085,14 @@ bool DungeonClearEngageBossAction::Execute(Event event)
         return false;
     }
 
+    // A boss that already fights the party passes both gates below: there is no pull left to hold back
+    bool const bossFights = DcEngageGeometry::FightsParty(bot, boss);
+
     // RAID MUSTER (Plan C): the full-stop stage/top-off/rebuff gate, ahead of
     // Wait-at-Boss so a human's resume finds the raid already staged and
     // buffed. Holds the tick (Soft stop keeps the tank parked at the standoff)
     // until the muster kernel reads Ready.
-    if (DcRaidMuster::Holds(bot, botAI, context, *next))
+    if (!bossFights && DcRaidMuster::Holds(bot, botAI, context, *next))
     {
         DcMovement::StopBot(bot, DcMovement::Stop::Soft);
         return true;
@@ -1059,7 +1111,7 @@ bool DungeonClearEngageBossAction::Execute(Event event)
         in.enabled = DcSettings::GetBool(bot, "WaitAtBoss");
         in.nextIsBoss = next->kind == DungeonAnchorKind::Boss;
         in.paused = DcRun::Of(context).paused;
-        in.inCombat = bot->IsInCombat();
+        in.inCombat = bossFights || bot->IsInCombat();
         in.bossGuid = boss->GetGUID().GetRawValue();
         in.lastWaitedGuid = DcRun::Of(context).waitedBossGuid.GetRawValue();
         if (DcWaitAtBossDecision::Decide(in).shouldAutoPause)
@@ -1179,10 +1231,11 @@ bool DungeonClearEngageBossAction::Execute(Event event)
     // route's walkable end and engages from there; the ranged reach it, melee where the step allows.
     {
         Position standAt;
-        if (DcEngageGeometry::ReachForFight(bot, boss, &standAt, nullptr, /*searchSpot*/ true) ==
-            DcStuckCombatRules::Reach::FromRouteEnd)
+        if (!DcNoFight::Hidden(bot, boss) &&
+            DcEngageGeometry::ReachForFight(bot, boss, &standAt) ==
+                DcStuckCombatRules::Reach::FromRouteEnd)
         {
-            if (bot->GetExactDist(standAt) > DcStuckCombatRules::kAtStandSpot)
+            if (bot->GetExactDist(standAt) > DcStuckCombatRules::kAtRouteEnd)
             {
                 bool const moved = DcMoveTo(bot->GetMapId(), standAt.GetPositionX(), standAt.GetPositionY(),
                                             standAt.GetPositionZ(), /*idle*/ false, /*react*/ false,
@@ -1227,7 +1280,7 @@ bool DungeonClearEngageBossAction::Execute(Event event)
         }
         appr.bossWalkRefusedLastMs = now;
         float const dist = bot->GetExactDist(boss);
-        if (!DungeonClearMath::ShouldTagBossFromStandoff(
+        if (DcNoFight::Hidden(bot, boss) || !DungeonClearMath::ShouldTagBossFromStandoff(
                 /*walkRefused*/ true, bot->isMoving(), bot->IsWithinLOSInMap(boss), dist,
                 DC_BOSS_STANDOFF_TAG_RANGE, appr.bossWalkRefusedMs, now,
                 DC_BOSS_STANDOFF_TAG_GRACE_MS))
@@ -1264,7 +1317,8 @@ bool DungeonClearRoomClearAction::Execute(Event /*event*/)
     // other encounter bosses, anything inside the boss's aggro sphere, and
     // unreachable/door-blocked units). EngageDirect walks to ITS attack range —
     // not toward the boss — so the careful nearest-first clear never face-pulls
-    // the boss.
+    // the boss. A blocked walk's answer first: it may set the old target aside.
+    DcWayPull::Step(botAI, context);
     Unit* target = DcTargeting::NearestRoomTrash(bot, context);
     if (!target)
         return false;
@@ -1422,12 +1476,6 @@ namespace
     // The escort owns the tick by FOLLOWING; these size that follow.
     constexpr float DC_ESCORT_FOLLOW_ARRIVE = 3.0f;   // hold once within this of the slot
     constexpr float DC_ESCORT_KEEPUP_SLACK = 10.0f;   // "keeping up" = within standoff+this
-    // Dead-air window: stall only after this long FAILING to keep up with the
-    // escortee (NOT a flat step timeout — a legitimate long pause keeps the tank
-    // parked right next to the escortee, which reads as "keeping up" and never
-    // trips this). Generous so a brief stutter never mis-fires.
-    constexpr uint32 DC_ESCORT_DEAD_AIR_MS = 15000;
-
     // How long the escortee must be combat-wedged (in combat, yet zero attackers
     // and zero valid attack targets on its threat list) before the driver force-
     // clears its combat. Long enough that a real fight's transition gaps (wave
@@ -1535,23 +1583,59 @@ namespace
                                                     escortee->GetPositionZ(), r, step.zBand);
     }
 
-    // Distance-to-escortee progress watchdog. While the tank is keeping up (close
-    // to the escortee) the clock resets and any stall clears; only sustained
-    // failure to keep up (the escortee ran off and the tank can't follow) trips a
-    // visible stall the player can `dc skip`. Auto-clears the moment it catches up.
-    void EscortWatchdog(PlayerbotAI* botAI, AiObjectContext* ctx,
-                        DungeonEventProgress& prog, uint32 now, bool keepingUp,
-                        std::string const& whom)
+    // The escort's liveness (DcEventStallRules::OnEscort), read once per tick: is
+    // the tank with the escortee, and does the escortee move or anybody fight?
+    // True while the escort goes on and owns the tick. In a party of bots a wait
+    // that is over is handed to the executor and this returns false, so the caller
+    // falls through to Drive, which retries the step once and then ends the event
+    // (dungeons WJ10). A party with a person gets the message instead, which
+    // clears the moment the tank catches up.
+    bool EscortGoesOn(Player* bot, PlayerbotAI* botAI, AiObjectContext* ctx,
+                      DungeonEventProgress& prog, uint32 now, Creature* escortee, bool keepingUp,
+                      DcEventStallRules::EscortSight sight = {})
     {
-        if (keepingUp || prog.escortProgressMs == 0)
+        sight.keepingUp = keepingUp;
+        sight.fighting = DcCombatFlag::AnyPartyEngagement(bot) || (escortee && !escortee->getAttackers().empty());
+        if (escortee)
         {
-            prog.escortProgressMs = now;
-            ClearStall(ctx);
-            return;
+            sight.seen = true;
+            sight.x = escortee->GetPositionX();
+            sight.y = escortee->GetPositionY();
+            sight.z = escortee->GetPositionZ();
+            sight.distance = bot->GetExactDist(escortee);
         }
-        if (static_cast<uint32>(now - prog.escortProgressMs) >= DC_ESCORT_DEAD_AIR_MS)
-            StallDungeonClear(botAI, "Escort stalled: I can't keep up with " + whom +
+        DcEventStallRules::Reason const reason =
+            DcEventStallRules::OnEscort(prog.escort, sight, now, DungeonEventExecutor::EventStaleGapMs());
+        if (keepingUp)
+            ClearStall(ctx);
+        if (reason == DcEventStallRules::Reason::None)
+            return true;
+        if (IsAllBotParty(bot))
+        {
+            ApplyEscortPartyRunSpeed(bot, 1.0f);  // the event may end here
+            DungeonEventExecutor::HandFailure(prog, reason, now);
+            return false;
+        }
+        if (reason == DcEventStallRules::Reason::NoTarget)
+            StallDungeonClear(botAI, "Escort stalled: I can't keep up with " +
+                                         (escortee ? escortee->GetName() : std::string("the escort")) +
                                          ". Clear my path and I'll continue, or `dc skip`.");
+        return true;
+    }
+
+    // A kill step's creature lives and no route reaches it: the tick goes to the
+    // lower rungs. True when that wait is over in a party of bots; the failure is
+    // then handed to the executor and the caller lets Drive run (dungeons WJ10).
+    bool KillWaitHandedOver(Player* bot, EventStep const& step, DungeonEventProgress& prog)
+    {
+        uint32 const now = getMSTime();
+        if (!DcEventStallRules::KillWaitOver(prog.killWait, now, DungeonEventExecutor::EventStaleGapMs(),
+                                             DungeonEventExecutor::StepTimeoutMs(bot, step),
+                                             DcCombatFlag::AnyPartyEngagement(bot)) ||
+            !IsAllBotParty(bot))
+            return false;
+        DungeonEventExecutor::HandFailure(prog, DcEventStallRules::Reason::NoTarget, now);
+        return true;
     }
 }
 
@@ -1571,18 +1655,73 @@ bool DungeonClearEngageActionBase::DriveEscortCreature(EventStep const& step,
     float const searchR = step.radius > 0.0f ? step.radius : 80.0f;
     Creature* escortee = bot->FindNearestCreature(step.creatureEntry, searchR, /*alive*/ true);
 
-    // Escortee absent (died and mid-respawn, or briefly out of the grid). Hold and
-    // let the watchdog flag a genuine never-returns stall; the start branch below
-    // re-runs the gossip once he reappears idle at spawn. Drop any ride boost so a
-    // brief loss mid-ride can't strand a bot at 1.6x.
+    DungeonEventProgress::EscortMemory& memory = prog.escortMemory;
+    if (memory.eventId != prog.eventId)
+    {
+        memory = {};
+        memory.eventId = prog.eventId;
+    }
+
+    // Escortee out of sight: a party of five goes after the creature it saw, or back to its first place where the
+    // start branch below begins the escort again (dungeons WJ17). One never seen is waited for. Drop any ride boost so
+    // a brief loss mid-ride can't strand a bot at 1.6x.
     if (!escortee)
     {
         ApplyEscortPartyRunSpeed(bot, 1.0f);
-        DcMovement::StopBot(bot, DcMovement::Stop::Hold);
         SetPhase(context, "escort");
-        EscortWatchdog(botAI, context, prog, now, /*keepingUp*/ false, "the escort");
-        return true;
+        DcEventStallRules::EscortSight sight;
+        Creature* body = nullptr;
+        if (memory.guid && !bot->GetMap()->IsRaid())
+        {
+            body = ObjectAccessor::GetCreature(*bot, ObjectGuid(memory.guid));
+            sight.walk = DcEventStallRules::OnEscortUnseen(memory.recall, body && body->IsAlive());
+        }
+        if (sight.walk == DcEventStallRules::EscortWalk::None)
+        {
+            DcMovement::StopBot(bot, DcMovement::Stop::Hold);
+            return EscortGoesOn(bot, botAI, context, prog, now, nullptr, /*keepingUp*/ false, sight);
+        }
+
+        bool const toCreature = sight.walk == DcEventStallRules::EscortWalk::ToCreature;
+        Position const to =
+            toCreature ? body->GetPosition() : Position(memory.startX, memory.startY, memory.startZ);
+        sight.seen = true;
+        sight.x = to.GetPositionX();
+        sight.y = to.GetPositionY();
+        sight.z = to.GetPositionZ();
+        sight.distance = bot->GetExactDist(&to);
+        // Walked back to and due again: its body knows the time, and the map does when the body is gone.
+        time_t const due = body             ? body->GetRespawnTime()
+                           : memory.spawnId ? bot->GetMap()->GetCreatureRespawnTime(memory.spawnId)
+                                            : 0;
+        sight.awaited = !toCreature && due &&
+                        DcEventStallRules::EscortAwaited(sight.distance, due - GameTime::GetGameTime().count());
+        if (!toCreature && sight.distance <= DcEventStallRules::kEscortArriveYd && !memory.arrivalLogged)
+        {
+            memory.arrivalLogged = true;
+            LOG_INFO("playerbots.dungeonclear",
+                     "[dungeon-clear] {}: back at the escortee's first place, respawn due in {}s (body {}, spawn {})",
+                     bot->GetName(), due ? due - GameTime::GetGameTime().count() : 0, body ? 1 : 0, memory.spawnId);
+        }
+        if (sight.walk != prog.escort.walk)
+            LOG_INFO("playerbots.dungeonclear", "[dungeon-clear] {}: escortee out of sight, {:.0f}yd -> walking {}",
+                     bot->GetName(), sight.distance, toCreature ? "to it" : "back to its first place");
+        if (sight.distance > DcEventStallRules::kEscortArriveYd)
+        {
+            DcRecordBreadcrumb(context, bot);  // followers inherit the trail
+            DcMoveTo(bot->GetMapId(), sight.x, sight.y, sight.z, /*idle*/ false, /*react*/ false,
+                     /*normal_only*/ false, /*exact_waypoint*/ false, MovementPriority::MOVEMENT_NORMAL);
+        }
+        else
+            DcMovement::StopBot(bot, DcMovement::Stop::Hold);
+        return EscortGoesOn(bot, botAI, context, prog, now, nullptr, /*keepingUp*/ false, sight);
     }
+
+    if (!memory.guid)
+        escortee->GetRespawnPosition(memory.startX, memory.startY, memory.startZ);
+    memory.guid = escortee->GetGUID().GetRawValue();
+    memory.spawnId = escortee->GetSpawnId();
+    memory.recall.goingBack = false;
 
     // Keep the party at the escortee's pace so a mounted ride never outruns it (and
     // resets his npc_escortAI). Mirrors his live run rate: 1.0 on foot, 1.6 mounted.
@@ -1639,9 +1778,7 @@ bool DungeonClearEngageActionBase::DriveEscortCreature(EventStep const& step,
             if (escortee->AI())
                 escortee->AI()->EnterEvadeMode();
             prog.escortCombatWedgeMs = 0;
-            prog.escortProgressMs = now;  // unsticking IS progress
-            ClearStall(context);
-            return true;
+            return EscortGoesOn(bot, botAI, context, prog, now, escortee, /*keepingUp*/ true);
         }
     }
     else
@@ -1661,24 +1798,19 @@ bool DungeonClearEngageActionBase::DriveEscortCreature(EventStep const& step,
                      escortee->GetPositionZ(), /*idle*/ false, /*react*/ false,
                      /*normal_only*/ false, /*exact_waypoint*/ false,
                      MovementPriority::MOVEMENT_NORMAL);
-            EscortWatchdog(botAI, context, prog, now, /*keepingUp*/ true, escortee->GetName());
-            return true;
+            return EscortGoesOn(bot, botAI, context, prog, now, escortee, /*keepingUp*/ true);
         }
         DcMovement::StopBot(bot, DcMovement::Stop::Soft);
         // Same rule as the resume branch below: a refused select is not progress,
         // and hiding it behind a reset clock costs a whole run to diagnose.
         if (!DungeonEventExecutor::SelectGossip(bot, escortee, step.gossipOption))
         {
-            EscortWatchdog(botAI, context, prog, now, /*keepingUp*/ false,
-                           escortee->GetName());
-            return true;
+            return EscortGoesOn(bot, botAI, context, prog, now, escortee, /*keepingUp*/ false);
         }
         LOG_INFO("playerbots.dungeonclear",
                  "[dungeon-clear] {} started the escort of {} (gossip option {})",
                  bot->GetName(), escortee->GetName(), step.gossipOption);
-        prog.escortProgressMs = now;  // starting the escort IS progress
-        ClearStall(context);
-        return true;
+        return EscortGoesOn(bot, botAI, context, prog, now, escortee, /*keepingUp*/ true);
     }
 
     // RESUME a paused, gossip-offering escortee. Old Hillsbrad's Thrall is not the
@@ -1702,8 +1834,7 @@ bool DungeonClearEngageActionBase::DriveEscortCreature(EventStep const& step,
                      escortee->GetPositionZ(), /*idle*/ false, /*react*/ false,
                      /*normal_only*/ false, /*exact_waypoint*/ false,
                      MovementPriority::MOVEMENT_NORMAL);
-            EscortWatchdog(botAI, context, prog, now, /*keepingUp*/ true, escortee->GetName());
-            return true;
+            return EscortGoesOn(bot, botAI, context, prog, now, escortee, /*keepingUp*/ true);
         }
         DcMovement::StopBot(bot, DcMovement::Stop::Soft);
         // ONLY A GOSSIP THAT ACTUALLY LANDED COUNTS AS PROGRESS. Stamping the
@@ -1714,9 +1845,7 @@ bool DungeonClearEngageActionBase::DriveEscortCreature(EventStep const& step,
         // Stone). A refused select now ages the same clock a lost escortee does.
         if (!DungeonEventExecutor::SelectGossip(bot, escortee, step.gossipOption))
         {
-            EscortWatchdog(botAI, context, prog, now, /*keepingUp*/ false,
-                           escortee->GetName());
-            return true;
+            return EscortGoesOn(bot, botAI, context, prog, now, escortee, /*keepingUp*/ false);
         }
         // AND "LANDED" MEANS THE FLAG IS GONE, not that the packet went out.
         // SelectGossip reports that it sent a select, which is a weaker claim: a
@@ -1740,17 +1869,13 @@ bool DungeonClearEngageActionBase::DriveEscortCreature(EventStep const& step,
                          "resumes him; not counting it as progress",
                          bot->GetName(), escortee->GetName(), step.gossipOption);
             }
-            EscortWatchdog(botAI, context, prog, now, /*keepingUp*/ false,
-                           escortee->GetName());
-            return true;
+            return EscortGoesOn(bot, botAI, context, prog, now, escortee, /*keepingUp*/ false);
         }
         LOG_INFO("playerbots.dungeonclear",
                  "[dungeon-clear] {} resumed the escort of {} at a checkpoint "
                  "(gossip option {})",
                  bot->GetName(), escortee->GetName(), step.gossipOption);
-        prog.escortProgressMs = now;  // resuming IS progress
-        ClearStall(context);
-        return true;
+        return EscortGoesOn(bot, botAI, context, prog, now, escortee, /*keepingUp*/ true);
     }
 
     // Threat engage: a mob attacking the escortee, else a tight scan around him.
@@ -1762,8 +1887,10 @@ bool DungeonClearEngageActionBase::DriveEscortCreature(EventStep const& step,
     {
         DcMovement::ResolveEscortConflict(bot);
         SetPhase(context, "escort");
-        prog.escortProgressMs = now;  // engaging a threat IS progress
-        ClearStall(context);
+        // On the way to a threat the tank keeps up; the fight itself is what the
+        // still clock asks for, so a threat never reached does not hold it.
+        if (!EscortGoesOn(bot, botAI, context, prog, now, escortee, /*keepingUp*/ true))
+            return false;
         EngageDirect(threat);
         return true;
     }
@@ -1789,8 +1916,7 @@ bool DungeonClearEngageActionBase::DriveEscortCreature(EventStep const& step,
         DcMovement::StopBot(bot, DcMovement::Stop::Soft);
 
     bool const keepingUp = bot->GetExactDist(escortee) <= standoff + DC_ESCORT_KEEPUP_SLACK;
-    EscortWatchdog(botAI, context, prog, now, keepingUp, escortee->GetName());
-    return true;
+    return EscortGoesOn(bot, botAI, context, prog, now, escortee, keepingUp);
 }
 
 bool DungeonClearEngageActionBase::DriveChainStep(DungeonEvent const& ev, EventStep const& step,
@@ -1849,7 +1975,7 @@ bool DungeonClearEngageActionBase::DriveChainStep(DungeonEvent const& ev, EventS
                 st.stepIndex = prog.stepIndex;
                 return true;
             }
-            if (ev.VerifiedPartyJump())
+            if (ev.VerifiedPartyJump() || IsAllBotParty(bot))
             {
                 st.stalled = true;
                 return false;  // Drive -> RunStep reports it Blocked: one retry, then the event ends
@@ -1920,6 +2046,7 @@ bool DungeonClearEngageActionBase::DriveDropInHole(EventStep const& step)
                                    bot->GetPositionZ()));
         pts.push_back(G3D::Vector3(step.x, step.y, step.z));
         mm->MoveSplinePath(&pts, FORCED_MOVEMENT_NONE);
+        DcMovement::NoteGlide(botAI, pts.back(), MovementPriority::MOVEMENT_NORMAL);
         LOG_INFO("playerbots.dungeonclear",
                  "[dungeon-clear] {} DropInHole: glide to hole-mouth "
                  "({:.1f},{:.1f},{:.1f})",
@@ -2277,32 +2404,21 @@ bool DungeonClearEngageActionBase::DriveUseItemAt(EventStep const& step)
 
 namespace
 {
+    // The progress id of an objective with a bare on-arrival hook: no event has the top bit.
+    constexpr uint32 DC_BARE_HOOK_KEY = 0x80000000u;
+
     // An event's step failed after its retry (DungeonEventExecutor::Advance, dungeons WD18): one `stuck event` row at
     // the run's place, by the run's owner as the wipe rows are. A required event then ends the run failed and the
     // party walks out (WD.23); an optional one returns to the caller, which latches it and moves on.
     void EndStuckEvent(Player* bot, PlayerbotAI* botAI, std::string const& name, bool required,
                        DcEventStallRules::Reason reason)
     {
-        Map* const map = bot->GetMap();
-        Player* owner = DcLeaderSignal::FindRunOwner(bot);
-        PlayerbotAI* ownerAI = owner && owner->GetMap() == map ? GET_PLAYERBOT_AI(owner) : nullptr;
-        if (!ownerAI)
-        {
-            owner = bot;
-            ownerAI = botAI;
-        }
-        DcRunState const& run = DcRun::Of(ownerAI);
         std::string const word =
             DcRunRowRules::StuckRowWord(DcRunRowRules::Stuck::Event, DcEventStallRules::ReasonWord(reason));
-        if (run.enabled)
-            EventLog::DungeonRun(owner, run.runMap ? run.runMap : map->GetId(), word.c_str(),
-                                 DcActionShared::RunPoint(ownerAI, map));
-        if (!required)
-            return;
-        DisableDungeonClear(ownerAI,
-                            "I couldn't get the event '" + name + "' done, twice \xe2\x80\x94 dungeon clear ended.",
-                            DcRunRowRules::End::Failed, DcRunRowRules::kCauseStuckEvent);
-        DcActionShared::BeginLeaving(owner);
+        DcActionShared::EndStuckRun(bot, botAI, word, required,
+                                    "I couldn't get the event '" + name +
+                                        "' done, twice \xe2\x80\x94 dungeon clear ended.",
+                                    DcRunRowRules::kCauseStuckEvent);
     }
 }  // namespace
 
@@ -2343,12 +2459,14 @@ bool DcObjectiveArriveAction::Execute(Event /*event*/)
     // anchor (down ZulFarrak's stairs to the temple bosses) — instead of merely
     // gating on its death while held. While a target lives, yield to lower
     // priority actions if we can't engage it. Calling Drive would charge that
-    // wait against both the step timeout and the no-progress watchdog.
+    // wait against both the step timeout and the no-progress watchdog; the wait
+    // has a clock of its own instead (KillWaitHandedOver).
     if (ev)
     {
         auto& prog =
             context->GetValue<DungeonEventProgress&>(DcKey::EventProgress)->Get();
-        uint32 const idx = (prog.eventId == ev->id) ? prog.stepIndex : 0;
+        DungeonEventExecutor::Activate(bot, *ev, prog, getMSTime());
+        uint32 const idx = prog.stepIndex;
         if (idx < ev->steps.size())
         {
             EventStep const& step = ev->steps[idx];
@@ -2416,9 +2534,10 @@ bool DcObjectiveArriveAction::Execute(Event /*event*/)
                     // leaves our own approach move intact (unlike StopBot(Hold)).
                     DcMovement::ResolveEscortConflict(bot);
                     SetPhase(context, "objective");
+                    prog.killWait = {};
                     return EngageDirect(target);
                 }
-                if (DungeonEventExecutor::FindKillTarget(bot, step))
+                if (DungeonEventExecutor::FindKillTarget(bot, step) && !KillWaitHandedOver(bot, step, prog))
                     return false;
             }
             // ClearRadius: a point-anchored room pre-clear. Engage the nearest
@@ -2584,6 +2703,23 @@ bool DcObjectiveArriveAction::Execute(Event /*event*/)
         return true;
     }
 
+    // A bare hook's Blocked in a party of bots (dungeons WJ10): the executor's rule, with the progress keyed by the
+    // objective in place of an event, one retry and then the end.
+    if (outcome == EventDriveOutcome::Stalled && IsAllBotParty(bot))
+    {
+        auto& prog = context->GetValue<DungeonEventProgress&>(DcKey::EventProgress)->Get();
+        uint32 const key = DC_BARE_HOOK_KEY | next->entry;
+        if (prog.eventId != key)
+            prog.BeginEvent(key, getMSTime());
+        if (DcEventStallRules::OnFailed(prog.retry, 0, /*required*/ true) == DcEventStallRules::Next::Retry)
+        {
+            SetPhase(context, "objective");
+            return true;
+        }
+        outcome = EventDriveOutcome::Failed;
+        failReason = DcEventStallRules::Reason::Blocked;
+    }
+
     if (outcome == EventDriveOutcome::Stalled)
     {
         // The event needs the human (something the bot can't drive). Stall so
@@ -2631,26 +2767,6 @@ bool DcObjectiveEngageCombatAction::Execute(Event /*event*/)
     return DriveObjectiveEngage();
 }
 
-bool DcBossStandSpotAction::Execute(Event /*event*/)
-{
-    // The trigger has established it: the tank fights the next boss, which stands beyond the route's end and fights
-    // the party, and the tank stands off the party's stand spot toward it (dungeons WD17-ii round 4,
-    // DcStuckCombatRules::StandSpot). Stock combat's chase finds no route to the boss and leaves the tank where the
-    // fight found it, out of the boss's reach, so the boss's no-path evade timer runs; walk to the spot. Stock combat
-    // fights from there.
-    DcStuckCombatRules::StandSpot const& spot = DcRun::Of(context).standSpot;
-    if (!spot.found)
-        return false;
-    bool const moved = DcMoveTo(bot->GetMapId(), spot.x, spot.y, spot.z, /*idle*/ false, /*react*/ false,
-                                /*normal_only*/ false, /*exact_waypoint*/ true, MovementPriority::MOVEMENT_COMBAT);
-    if (moved)
-        LOG_INFO("playerbots.dungeonclear",
-                 "[DC:{}] boss stand spot: in combat {:.1f}yd off the stand spot ({:.1f},{:.1f},{:.1f}) -> walking "
-                 "there",
-                 bot->GetName(), bot->GetExactDist(spot.x, spot.y, spot.z), spot.x, spot.y, spot.z);
-    return moved || bot->isMoving() || DcMoveDeferred(MovementPriority::MOVEMENT_COMBAT);
-}
-
 bool DcRunEventAction::Execute(Event /*event*/)
 {
     Map* map = bot ? bot->GetMap() : nullptr;
@@ -2689,6 +2805,8 @@ bool DcRunEventAction::Execute(Event /*event*/)
                       bot->GetName());
             return false;
         }
+        // A blocked walk's answer first: it may set the old target aside
+        DcWayPull::Step(botAI, context);
         Unit* trash = DcTargeting::NearestRoomTrash(bot, context);
         if (!trash)
         {
@@ -2726,7 +2844,8 @@ bool DcRunEventAction::Execute(Event /*event*/)
     // (DcObjectiveArriveAction): only fall through to Drive once no live
     // KillCreature target remains, even if none is reachable.
     {
-        uint32 const idx = (prog.eventId == ev->id) ? prog.stepIndex : 0;
+        DungeonEventExecutor::Activate(bot, *ev, prog, getMSTime());
+        uint32 const idx = prog.stepIndex;
         if (idx < ev->steps.size())
         {
             EventStep const& step = ev->steps[idx];
@@ -2750,9 +2869,10 @@ bool DcRunEventAction::Execute(Event /*event*/)
                 {
                     DcMovement::ResolveEscortConflict(bot);
                     SetPhase(context, "event");
+                    prog.killWait = {};
                     return EngageDirect(target);
                 }
-                if (DungeonEventExecutor::FindKillTarget(bot, step))
+                if (DungeonEventExecutor::FindKillTarget(bot, step) && !KillWaitHandedOver(bot, step, prog))
                     return false;
             }
         }
@@ -3040,17 +3160,18 @@ namespace
 }
 
 // The way out begins (dungeons WD3a): every living member bot of the party in the
-// run's instance gets its exit state, decided and walked on its own tick. Only a
-// party of bots: with a player in it, the player decides when to leave. Members
+// run's instance gets its exit state, decided and walked on its own tick. With a
+// player in the party only once its purpose says that the bots leave (GC18). Members
 // on the driver's map only (same map thread). The door is the party's, chosen once
 // (dungeons WD25-i): the way out's door, or the driver's choice here.
-void DcActionShared::BeginLeaving(Player* driver, uint32 door, bool chooseDoor)
+void DcActionShared::BeginLeaving(Player* driver, uint32 door, bool chooseDoor, std::unordered_set<uint32>* handed)
 {
     Map* const map = driver ? driver->GetMap() : nullptr;
     Group* const group = driver ? driver->GetGroup() : nullptr;
     if (!map || !map->IsDungeon() || !group)
         return;
-    if (Player* const player = PlayerInParty(group))
+    if (Player* const player = PlayerInParty(group);
+        player && !GroupPurposeMgr::Instance().RunFactsOf(group->GetGUID().GetCounter()).ends)
     {
         LOG_INFO("playerbots.dungeonclear", "[DC:{}] run done: {} is a player, the party stays until it leaves",
                  driver->GetName(), player->GetName());
@@ -3065,7 +3186,8 @@ void DcActionShared::BeginLeaving(Player* driver, uint32 door, bool chooseDoor)
     {
         Player* const member = ref->GetSource();
         PlayerbotAI* const memberAI = member ? GET_PLAYERBOT_AI(member) : nullptr;
-        if (!memberAI || member->GetMap() != map || !member->IsAlive())
+        if (!memberAI || member->GetMap() != map || !member->IsAlive() ||
+            (handed && !handed->insert(member->GetGUID().GetCounter()).second))
             continue;
         auto exit = std::make_shared<DcExitWalk>();
         exit->map = map->GetId();
@@ -3272,13 +3394,22 @@ void DcActionShared::BeginWayOut(PlayerbotAI* ownerAI, DcWalkOutRules::Leg leg, 
     leg.sinceMs = std::max<uint32>(getMSTime(), 1u);
     leg.budgetMs = DcWalkOutRules::LegBudgetMs(leg.routeYd);
     DcRun::Of(ownerAI).wayOut = leg;
+    // The door is the run's target from here: the built route and the cached next boss are dropped, so no tick
+    // glides the old route or builds one for a boss (a wiped or short-handed run still holds one).
+    AiObjectContext* const context = ownerAI->GetAiObjectContext();
+    context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get().Reset();
+    context->GetValue<ChunkedPathfinder::Result&>(DcKey::LongPath)->Reset();
+    context->GetValue<DungeonFollowerState&>(DcKey::FollowerState)->Get() = DungeonFollowerState{};
+    context->GetValue<uint32>(DcKey::CurrentHop)->Set(0u);
+    context->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Reset();
     LOG_INFO("playerbots.dungeonclear",
              "[DC:{}] {}: the party leaves together by exit trigger {} ({:.0f}yd, bound {}s) -> the run goes on to "
              "the door",
              ownerAI->GetBot()->GetName(),
-             end == DcWalkOutRules::LegEnd::WipedOut ? "wiped out"
-             : end == DcWalkOutRules::LegEnd::Stuck  ? "no boss left to try"
-                                                     : "all cleared",
+             end == DcWalkOutRules::LegEnd::WipedOut      ? "wiped out"
+             : end == DcWalkOutRules::LegEnd::Stuck       ? "no boss left to try"
+             : end == DcWalkOutRules::LegEnd::ShortHanded ? "short of members"
+                                                          : "all cleared",
              leg.door, leg.routeYd, leg.budgetMs / IN_MILLISECONDS);
 }
 
@@ -3289,30 +3420,37 @@ bool DungeonClearDisableOnClearedAction::Execute(Event /*event*/)
     // the run's own clearing, camps, rez and wipe rules; the run ends `done` at the door.
     PlayerbotAI* const ownerAI = RunOwnerAI(bot, botAI);
     DcWalkOutRules::Leg& wayOut = DcRun::Of(ownerAI).wayOut;
-    bool const allBots = PlayerInParty(bot->GetGroup()) == nullptr;
     // A raid that gave a boss up did not clear the place (PvE development WPE40)
     bool const stuck = DcWipeRules::AnyGivenUp(DcRun::Of(ownerAI).raidTries);
+    DcWalkOutRules::Decides const decides =
+        PlayerInParty(bot->GetGroup()) ? DcWalkOutRules::Decides::Person : DcWalkOutRules::Decides::Bots;
     DcWalkOutRules::Leg leg;
-    uint32 const door = DcWalkOutRules::AsksDoor(wayOut.stage, allBots) && ChooseWayOut(bot, leg) ? leg.door : 0;
-    switch (DcWalkOutRules::OnAllCleared(wayOut.stage, allBots, door))
+    uint32 const door = DcWalkOutRules::AsksDoor(wayOut.stage, decides) && ChooseWayOut(bot, leg) ? leg.door : 0;
+    switch (DcWalkOutRules::OnAllCleared(wayOut.stage, decides, door))
     {
         case DcWalkOutRules::AtAllCleared::StartWayOut:
             BeginWayOut(ownerAI, leg, stuck ? DcWalkOutRules::LegEnd::Stuck : DcWalkOutRules::LegEnd::Done);
             return true;
         case DcWalkOutRules::AtAllCleared::Wait:
             return false;
+        case DcWalkOutRules::AtAllCleared::StayWithPerson:
+            DisableDungeonClear(ownerAI, DcActionShared::kReasonAllCleared, DcRunRowRules::End::Done);
+            return true;
         default:
             break;
     }
     uint32 const runDoor = wayOut.door;
     // Asked here and none found: the members' walk does not ask again
-    bool const chooseDoor = !DcWalkOutRules::AsksDoor(wayOut.stage, allBots);
+    bool const chooseDoor = !DcWalkOutRules::AsksDoor(wayOut.stage, decides);
     // A run that ended at a wipe and left together (DcWalkOutRules, *After a wipe*) writes its end at the door
     if (wayOut.end == DcWalkOutRules::LegEnd::WipedOut)
         DisableDungeonClear(ownerAI,
                             "The party wiped and left the instance together \xe2\x80\x94 dungeon clear ended. Type 'dc "
                             "on' when ready to try again.",
                             DcRunRowRules::End::WipedOut);
+    else if (wayOut.end == DcWalkOutRules::LegEnd::ShortHanded)
+        DisableDungeonClear(ownerAI, DcActionShared::kReasonShortHanded, DcRunRowRules::End::Failed,
+                            DcRunRowRules::kCauseShortHanded);
     else if (stuck)
         DisableDungeonClear(ownerAI, "The raid gave up the bosses that are left.", DcRunRowRules::End::Stuck);
     else
@@ -3572,11 +3710,22 @@ bool DungeonClearLeaveInstanceAction::Walk(DcRunState& rs, DcExitWalk& exit, uin
                      bot->GetName(), bot->GetExactDist(at->x, at->y, at->z), exit.triggerId);
             exit.path = ChunkedPathfinder::Result{};
         }
-        DcMoveTo(exit.map, at->x, at->y, bot->GetPositionZ(), false, false, false, /*exact_waypoint*/ true);
+        // A straight spline on the member's own floor, as the ghost's trip has it: a pathed step, exact or not,
+        // orders nothing where the mesh does not lead there.
+        if (!DcMovement::DcMovementAllowed(botAI))
+            return false;
+        if (bot->movespline->Finalized())
+        {
+            DcMovement::ResolveEscortConflict(bot);
+            bot->GetMotionMaster()->Clear();
+            Movement::MoveSplineInit init(bot);
+            init.MoveTo(at->x, at->y, bot->GetPositionZ(), /*generatePath*/ false);
+            init.Launch();
+        }
         return true;
     }
-    DcMoveTo(exit.map, at->x, at->y, at->z);
-    return true;
+    // A refused order is not reported as walked.
+    return DcMoveTo(exit.map, at->x, at->y, at->z) || bot->isMoving();
 }
 
 bool DungeonClearLeaveInstanceAction::GiveUp(DcRunState& rs, char const* why)

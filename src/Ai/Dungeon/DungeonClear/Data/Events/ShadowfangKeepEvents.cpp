@@ -71,6 +71,7 @@ namespace
     bool SfkCourtyardAlliance(Player* bot, AiObjectContext* context);
     bool SfkCourtyardHorde(Player* bot, AiObjectContext* context);
     bool SfkSorcererGate(Player* bot, AiObjectContext* context);
+    bool SfkSorcererGateFound(Player* bot, AiObjectContext* context);
 
     constexpr uint32 SFK_SORCERER_GATE = 18972;
     constexpr uint32 SFK_FENRUS = 4274;
@@ -167,6 +168,7 @@ void RegisterShadowfangKeepEvents(std::vector<DungeonEvent>& out)
     // Panel: its own row right after Fenrus, whose death starts the sequence.
     out.push_back(EventBuilder(33, 3, "Arugal's Voidwalkers (Sorcerer's Gate)")
                       .Conditional(&SfkSorcererGate)
+                      .JudgedFrom(&SfkSorcererGateFound)
                       .Persistent()
                       .PanelAfterBoss(/*Fenrus the Devourer*/ SFK_FENRUS)
                       // 1. Take up the spawn ring instead of walking on to the
@@ -308,5 +310,11 @@ namespace
         if (!gate || gate->GetGoState() != GO_STATE_READY)
             return false;  // not in the room yet, or the gate is already open
         return DcTargeting::FindLiveCreatureOnMap(bot, SFK_FENRUS) == nullptr;
+    }
+
+    // Judged where the gate is found, whatever its state (dungeons WJ19).
+    bool SfkSorcererGateFound(Player* bot, AiObjectContext* /*context*/)
+    {
+        return bot->FindNearestGameObject(SFK_SORCERER_GATE, SFK_VOIDWALKER_SCAN) != nullptr;
     }
 }

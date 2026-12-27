@@ -13,6 +13,7 @@
 #include <limits>
 #include <vector>
 
+#include "DcClock.h"
 #include "DcRoomClearRules.h"
 #include "G3D/Vector3.h"
 #include "Position.h"
@@ -759,10 +760,10 @@ namespace DungeonClearMath
         }
         if (sinceMs == 0)
             sinceMs = now ? now : 1;   // arm; avoid the 0 "unarmed" sentinel on ms 0
-        // `now >= sinceMs` guards the unsigned subtraction: false only on the ms-0
-        // arming tick (sinceMs nudged to 1) or a backward clock step / getMSTime wrap,
-        // where "no time has elapsed yet" is the right answer.
-        return now >= sinceMs && (now - sinceMs) >= timeoutMs;
+        // Guards the unsigned subtraction: false only on the ms-0 arming tick (sinceMs
+        // nudged to 1) or a backward clock step, where "no time has elapsed yet" is the
+        // right answer.
+        return DcStampReached(sinceMs, now) && (now - sinceMs) >= timeoutMs;
     }
 
     // Flagged-in-combat driving gate (pure, streak clock by reference).
@@ -813,9 +814,9 @@ namespace DungeonClearMath
             return true;
         if (sinceMs == 0)
             sinceMs = now ? now : 1;   // arm; avoid the 0 "unarmed" sentinel on ms 0
-        // `now >= sinceMs` guards the unsigned subtraction against a backward clock
-        // step / getMSTime wrap, where "no time has elapsed yet" is the right answer.
-        return now >= sinceMs && (now - sinceMs) >= graceMs;
+        // Guards the unsigned subtraction against a backward clock step, where "no time
+        // has elapsed yet" is the right answer.
+        return DcStampReached(sinceMs, now) && (now - sinceMs) >= graceMs;
     }
 
     // The conditional-event rung's combat gate (pure).
@@ -937,9 +938,9 @@ namespace DungeonClearMath
         }
         if (timeoutMs == 0)
             return true;
-        // `now >= sinceMs` guards the unsigned subtraction against a backward clock
-        // step / getMSTime wrap, where "no time has elapsed" is the right answer.
-        return !(now >= sinceMs && (now - sinceMs) >= timeoutMs);
+        // Guards the unsigned subtraction against a backward clock step, where "no time
+        // has elapsed" is the right answer.
+        return !(DcStampReached(sinceMs, now) && (now - sinceMs) >= timeoutMs);
     }
 
     // --- chase leash -------------------------------------------------------
@@ -1012,9 +1013,9 @@ namespace DungeonClearMath
             return ChaseVerdict::GiveUp;
         if (holdSince == 0)
             holdSince = now ? now : 1;   // arm; avoid the 0 "unarmed" sentinel on ms 0
-        // `now >= holdSince` guards the unsigned subtraction against a backward
-        // clock step / getMSTime wrap, where "no time has elapsed" is right.
-        if (now >= holdSince && (now - holdSince) >= holdMs)
+        // Guards the unsigned subtraction against a backward clock step, where "no time
+        // has elapsed" is right.
+        if (DcStampReached(holdSince, now) && (now - holdSince) >= holdMs)
             return ChaseVerdict::GiveUp;
         return ChaseVerdict::Hold;
     }
@@ -1238,6 +1239,44 @@ namespace DungeonClearMath
     // in each of the four walk-back clones; hoisted here so the four agree by
     // construction.
     inline constexpr float TrailJumpGuard = 12.0f;
+
+    // The part of the trail a follower glides along: from the crumb where it stands (`nearIdx`) forward to the first
+    // crumb at least `lag` yards behind the tank (`lagIdx`). -1 where there is none.
+    struct TrailWindow
+    {
+        int   lagIdx = -1;
+        int   nearIdx = -1;
+        float nearDist = std::numeric_limits<float>::max();
+    };
+
+    // A follower this close to a crumb stands on that pass of the trail (the crumbs' spacing).
+    inline constexpr float TrailOnPass = 4.0f;
+
+    // The follower stands on the NEWEST pass of the trail that comes by it. The tank walks out of a dead end over the
+    // crumbs it walked in by; the nearest crumb of the whole trail may be one of the way in, and the window from
+    // there leads the follower into the dead end and out again.
+    inline TrailWindow FindTrailWindow(std::vector<Position> const& crumbs, Position const& tank,
+                                       Position const& follower, float lag)
+    {
+        TrailWindow window;
+        WalkTrailBack(crumbs, tank, TrailJumpGuard,
+            [&](TrailStep const& s) -> bool
+            {
+                if (s.along < lag)
+                    return true;  // still ahead of the lag point, not part of the window
+                if (window.lagIdx < 0)
+                    window.lagIdx = static_cast<int>(s.index);
+                float const d = follower.GetExactDist(&s.crumb);
+                if (d < window.nearDist)
+                {
+                    window.nearDist = d;
+                    window.nearIdx = static_cast<int>(s.index);
+                    return true;
+                }
+                return window.nearDist > TrailOnPass;  // past the crumb it stands on: older passes do not count
+            });
+        return window;
+    }
 
     // ---- off-line rejoin rung (DungeonClearAdvanceAction) -------------------
 

@@ -53,6 +53,10 @@ namespace
     bool GordokInnerDoor(Player* bot, AiObjectContext* context);
     bool CrescentDoorLower(Player* bot, AiObjectContext* context);
     bool CrescentDoorUpper(Player* bot, AiObjectContext* context);
+    bool GordokCourtyardDoorFound(Player* bot, AiObjectContext* context);
+    bool GordokInnerDoorFound(Player* bot, AiObjectContext* context);
+    bool CrescentDoorLowerFound(Player* bot, AiObjectContext* context);
+    bool CrescentDoorUpperFound(Player* bot, AiObjectContext* context);
 }
 
 void RegisterDireMaulEvents(std::vector<DungeonEvent>& out)
@@ -116,6 +120,7 @@ void RegisterDireMaulEvents(std::vector<DungeonEvent>& out)
     // an event whose anchor boss isn't in it is hidden). See DungeonClearChatActions.
     out.push_back(EventBuilder(429, 2, "Open the Gordok Courtyard Door")
                       .Conditional(&GordokCourtyardDoor)
+                      .JudgedFrom(&GordokCourtyardDoorFound)
                       .UseGO(/*Gordok Courtyard Door*/ 177219, /*searchRadius*/ 25.0f)
                       .WaitForGOState(177219, /*GO_STATE_ACTIVE*/ 0,
                                       /*timeout*/ 30000, /*searchRadius*/ 25.0f)
@@ -125,6 +130,7 @@ void RegisterDireMaulEvents(std::vector<DungeonEvent>& out)
 
     out.push_back(EventBuilder(429, 3, "Open the Gordok Inner Door")
                       .Conditional(&GordokInnerDoor)
+                      .JudgedFrom(&GordokInnerDoorFound)
                       .UseGO(/*Gordok Inner Door*/ 177217, /*searchRadius*/ 25.0f)
                       .WaitForGOState(177217, /*GO_STATE_ACTIVE*/ 0,
                                       /*timeout*/ 30000, /*searchRadius*/ 25.0f)
@@ -275,6 +281,7 @@ void RegisterDireMaulEvents(std::vector<DungeonEvent>& out)
     // door, 179549 at the entrance, is off the West boss path and is ignored.)
     out.push_back(EventBuilder(429, 9, "Open the Crescent Key Door (lower)")
                       .Conditional(&CrescentDoorLower)
+                      .JudgedFrom(&CrescentDoorLowerFound)
                       .UseGO(/*after Tendris*/ 177221, /*searchRadius*/ 25.0f)
                       .WaitForGOState(177221, /*GO_STATE_ACTIVE*/ 0,
                                       /*timeout*/ 30000, /*searchRadius*/ 25.0f)
@@ -284,6 +291,7 @@ void RegisterDireMaulEvents(std::vector<DungeonEvent>& out)
 
     out.push_back(EventBuilder(429, 10, "Open the Crescent Key Door (upper)")
                       .Conditional(&CrescentDoorUpper)
+                      .JudgedFrom(&CrescentDoorUpperFound)
                       .UseGO(/*before Immol'thar*/ 179550, /*searchRadius*/ 25.0f)
                       .WaitForGOState(179550, /*GO_STATE_ACTIVE*/ 0,
                                       /*timeout*/ 30000, /*searchRadius*/ 25.0f)
@@ -328,6 +336,32 @@ namespace
         }
 
         return door && door->GetGoState() == GO_STATE_READY;
+    }
+
+    // A door event is judged where its door is found, whatever its state (dungeons WJ19).
+    bool GordokDoorFound(Player* bot, uint32 doorEntry)
+    {
+        return bot->FindNearestGameObject(doorEntry, DM_DOOR_SCAN) != nullptr;
+    }
+
+    bool GordokCourtyardDoorFound(Player* bot, AiObjectContext* /*context*/)
+    {
+        return GordokDoorFound(bot, DM_COURTYARD_DOOR);
+    }
+
+    bool GordokInnerDoorFound(Player* bot, AiObjectContext* /*context*/)
+    {
+        return GordokDoorFound(bot, DM_INNER_DOOR);
+    }
+
+    bool CrescentDoorLowerFound(Player* bot, AiObjectContext* /*context*/)
+    {
+        return GordokDoorFound(bot, DM_CRESCENT_DOOR_LO);
+    }
+
+    bool CrescentDoorUpperFound(Player* bot, AiObjectContext* /*context*/)
+    {
+        return GordokDoorFound(bot, DM_CRESCENT_DOOR_HI);
     }
 
     bool GordokCourtyardDoor(Player* bot, AiObjectContext* /*context*/)

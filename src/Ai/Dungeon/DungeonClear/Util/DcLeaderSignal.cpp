@@ -10,12 +10,13 @@
 #include "DungeonClearTuning.h"
 #include "DcLeaderElection.h"
 #include "DcZoneLine.h"
+#include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <limits>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -34,6 +35,7 @@
 #include "GridNotifiers.h"
 #include "GridNotifiersImpl.h"
 #include "Group.h"
+#include "GroupPurposeMgr.h"
 #include "ItemTemplate.h"
 #include "LootMgr.h"
 #include "Log.h"
@@ -407,6 +409,49 @@ Player* DcLeaderSignal::FindLeaderTank(Player* reference)
     }
     return leader;
 }
+
+DcLeaderSignal::WayAhead DcLeaderSignal::WayLeader(Player* bot)
+{
+    PlayerbotAI* const botAI = bot ? GET_PLAYERBOT_AI(bot) : nullptr;
+    if (!botAI)
+        return {};
+
+    Player* const tank = botAI->GetAiObjectContext()->GetValue<Player*>(DcKey::PartyTank)->Get();
+    Player* person = nullptr;
+    DcLeaderElection::WayFacts facts;
+    facts.stays = botAI->HasStrategy("stay", BOT_STATE_NON_COMBAT);
+    facts.tankGoes = tank != nullptr;
+    if (Group* const group = facts.stays ? nullptr : bot->GetGroup())
+    {
+        DungeonCompanyRules::Facts const run =
+            GroupPurposeMgr::Instance().RunFactsOf(group->GetGUID().GetCounter());
+        facts.withPerson = run.withPerson;
+        facts.held = run.held;
+        facts.ends = run.ends;
+        facts.helps = run.helps;
+        // The bot's own map and group, as ValidateCachedLeader: never a player another map thread moves
+        uint32 const followed = run.helps ? run.user : tank ? 0 : run.first;
+        if (run.withPerson && followed)
+            person = ObjectAccessor::GetPlayer(*bot, ObjectGuid::Create<HighGuid::Player>(followed));
+        if (person)
+        {
+            facts.personFirst = person != bot && (!GET_PLAYERBOT_AI(person) || DcPlayerbotCompat::IsSelfBot(person));
+            facts.personHere =
+                person->IsAlive() && person->GetMap() == bot->GetMap() && person->GetGroup() == group;
+        }
+    }
+    switch (DcLeaderElection::WayOf(facts))
+    {
+        case DcLeaderElection::Way::Tank:
+            return {tank, false};
+        case DcLeaderElection::Way::Person:
+            return {person, true};
+        case DcLeaderElection::Way::Nobody:
+            break;
+    }
+    return {};
+}
+
 bool DcLeaderSignal::IsDungeonClearLeader(Player* bot)
 {
     return bot && FindLeaderTank(bot) == bot;
@@ -1304,33 +1349,18 @@ bool DcLeaderSignal::GetLeaderScoutTrail(Player* bot, float lag, std::vector<Pos
     // Walk BACK along the trail (newest -> oldest) accumulating real walked
     // distance, exactly like GetLeaderScoutTrailPoint. Two indices fall out of
     // the walk:
-    //   * lagIdx  — the FIRST crumb at least `lag` yards behind the tank: the
-    //               forward (toward-tank) end of the follower's glide window.
-    //   * nearIdx — the crumb NEAREST the follower among the crumbs at/behind the
-    //               lag point: the near end the glide starts from.
+    //   * lagIdx: the FIRST crumb at least `lag` yards behind the tank: the
+    //             forward (toward-tank) end of the follower's glide window.
+    //   * nearIdx: the crumb the follower stands at, on the newest pass of the
+    //              trail that comes by it: the near end the glide starts from.
     // The window is then crumbs[nearIdx .. lagIdx] (increasing index == forward),
     // so the follower rides the trail from where it stands up to `lag`
     // behind the tank, never closing past the lag. A 3D segment > kJumpGuard is a
-    // drag/teleport seam — stop, nothing beyond it is contiguously behind the tank.
-    int lagIdx = -1;
-    int nearIdx = -1;
-    float nearDist = std::numeric_limits<float>::max();
-    DungeonClearMath::WalkTrailBack(
-        crumbs, tankPos, DungeonClearMath::TrailJumpGuard,
-        [&](DungeonClearMath::TrailStep const& s) -> bool
-        {
-            if (s.along < lag)
-                return true;  // still ahead of the lag point — not part of the window
-            if (lagIdx < 0)
-                lagIdx = static_cast<int>(s.index);
-            float const d = botPos.GetExactDist(&s.crumb);
-            if (d < nearDist)
-            {
-                nearDist = d;
-                nearIdx = static_cast<int>(s.index);
-            }
-            return true;
-        });
+    // drag/teleport seam: stop, nothing beyond it is contiguously behind the tank.
+    DungeonClearMath::TrailWindow const trail = DungeonClearMath::FindTrailWindow(crumbs, tankPos, botPos, lag);
+    int const lagIdx = trail.lagIdx;
+    int const nearIdx = trail.nearIdx;
+    float const nearDist = trail.nearDist;
 
     // No crumb as far back as `lag` (trail shorter than the lag), or the follower
     // is at/ahead of the lag crumb (already caught up): nothing to glide. Let the

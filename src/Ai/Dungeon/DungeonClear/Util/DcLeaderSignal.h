@@ -39,6 +39,17 @@ public:
     // any group member: the issuing player, a follower, or a tank itself.
     static Player* FindLeaderTank(Player* reference);
 
+    // Behind whom `bot` walks (groups-3 GC15, DcLeaderElection::WayOf): the party tank while its run goes (for the
+    // leader itself that is `bot`), or the person of a dungeon purpose's party while it goes first. Asked by the
+    // follow and by what must not fight it, nothing else: a person has no run, no settings and no breadcrumbs, and
+    // the pull, camp and advance logic reads all three from FindLeaderTank's bot. Bot's map thread.
+    struct WayAhead
+    {
+        Player* leader = nullptr;  // nullptr: nobody
+        bool person = false;
+    };
+    static WayAhead WayLeader(Player* bot);
+
     // True when `bot` is the elected dungeon-clear leader for its group (see
     // FindLeaderTank). Only the leader runs the driving trigger ladder and owns
     // the run's enabled/paused/progress state; every other member — non-tanks
