@@ -23,7 +23,7 @@
 // Dust Covered Chest itself, so neither is listed.
 namespace DcEncounterChests
 {
-    inline constexpr std::array<uint32_t, 7> ENTRIES = {
+    inline constexpr std::array<uint32_t, 8> ENTRIES = {
         169243,  // Chest of The Seven — BRD Tomb of the Seven, respawned on TYPE_TOMB_OF_SEVEN DONE (lock 57)
         190663,  // Dark Runed Chest — CoS Mal'ganis, normal (lock 1634)
         193597,  // Dark Runed Chest — CoS Mal'ganis, heroic
@@ -31,6 +31,7 @@ namespace DcEncounterChests
         193603,  // Cache of Eregos — Oculus, heroic
         190586,  // Tribunal Chest — Halls of Stone, normal (lock 1634)
         193996,  // Tribunal Chest — Halls of Stone, heroic
+        179703,  // Cache of the Firelord — Molten Core Majordomo, spawned on his surrender (lock 57)
     };
 
     inline constexpr bool IsEncounterChest(uint32_t goEntry)
