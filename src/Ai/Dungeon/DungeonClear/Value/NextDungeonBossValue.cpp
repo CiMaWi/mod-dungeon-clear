@@ -212,15 +212,19 @@ std::optional<DungeonBossInfo> NextDungeonBossValue::Calculate()
                         invalid = true;
                 }
 
-                if (invalid)
-                {
-                    // Already dead/completed: clear override and drop back to automatic
-                    DcRun::Of(context).selectedBossEntry = 0u;
+                DcRunState& run = DcRun::Of(context);
+                DcBossOrdering::Override const override =
+                    DcBossOrdering::ResolveOverride(run.selectedBossEntry, run.wayBossEntry, invalid);
+                // The commit was not moved, so the stall clear below sees no change of target
+                if (override.dropStall)
+                    context->GetValue<std::string&>(DcKey::StallReason)->Get().clear();
+                // Already dead/completed: the override is cleared, drop back to automatic
+                if (!override.forced)
                     break;
-                }
 
-                // Force return this boss and update sticky
-                context->GetValue<uint32>(DcKey::StickyBoss)->Set(info.entry);
+                // Force return this boss and update sticky, unless he only stood in the way
+                if (override.movePlace)
+                    context->GetValue<uint32>(DcKey::StickyBoss)->Set(info.entry);
                 return info;
             }
         }

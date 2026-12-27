@@ -42,7 +42,7 @@ struct DcChainState
     uint32 stepStartMs{0};
     uint32 lastDriveMs{0};
     bool   done{false};
-    bool   stalled{false};    // leader: a verified crossing's step failed, for the executor to judge (TakeStall)
+    bool   stalled{false};    // leader: the step failed, for the executor to judge (TakeStall)
 
     // Active-step scratch: the RawPath cursor + watchdog, the Jump launch stamp.
     uint32 cursor{0};
@@ -157,22 +157,25 @@ namespace DcPartyWideChain
                    // the run, a follower hands itself to the straggler net)
     };
 
-    // A verified crossing owns its ticks before the event executor runs.
-    // Resume the same step after a lapse, and accept a landing even on a late tick.
-    inline StepOutcome CheckVerifiedStep(DcChainState& st, EventStep const& step, uint32 now,
-                                         uint32 staleGapMs, bool landed)
+    // A step of the chain owns its ticks before the event executor runs, so its
+    // bound is kept here; a lapse (a fight) starts it anew. 0: no bound.
+    inline StepOutcome CheckStepBound(DcChainState& st, uint32 boundMs, uint32 now, uint32 staleGapMs)
     {
         if (now - st.lastDriveMs > staleGapMs)
             st.BeginStep(now);
         st.lastDriveMs = now;
-        if (landed)
-            return StepOutcome::Done;
-        if (step.timeoutMs && now - st.stepStartMs >= step.timeoutMs)
-            return StepOutcome::Stalled;
-        return StepOutcome::Running;
+        return boundMs && now - st.stepStartMs >= boundMs ? StepOutcome::Stalled : StepOutcome::Running;
     }
 
-    // The leader's failed step of a verified crossing, once per attempt; the next attempt starts with fresh
+    // A verified crossing: resume the same step after a lapse, and accept a landing even on a late tick.
+    inline StepOutcome CheckVerifiedStep(DcChainState& st, EventStep const& step, uint32 now,
+                                         uint32 staleGapMs, bool landed)
+    {
+        StepOutcome const outcome = CheckStepBound(st, step.timeoutMs, now, staleGapMs);
+        return landed ? StepOutcome::Done : outcome;
+    }
+
+    // The leader's failed step of a party-wide chain, once per attempt; the next attempt starts with fresh
     // clocks. The executor retries it once and then ends the event (dungeons WD18): in a party of bots nobody
     // answers a stall.
     inline bool TakeStall(DcChainState& st, uint32 now)

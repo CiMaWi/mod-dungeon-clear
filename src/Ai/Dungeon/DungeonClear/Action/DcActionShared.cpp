@@ -6,6 +6,7 @@
 #include "DungeonClearActions.h"
 #include "Ai/Dungeon/DungeonClear/Action/DcWipeActions.h"
 #include "Ai/Dungeon/DungeonClear/Data/HealLeashRegistry.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcAwayTable.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcHazard.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "TestRun/DcTestRunManager.h"
@@ -17,6 +18,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -81,43 +83,13 @@
 #include "Ai/Dungeon/DungeonClear/Util/SwimPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Value/DungeonClearStateValues.h"
 #include "Playerbots.h"
+#include "PullStrategy.h"
 #include "DcActionShared.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Util/DcPlayerbotsConfig.h"
 
 namespace DcActionShared
 {
-
-    struct PullSpellPick
-    {
-        std::string name;
-        float minRange;
-        float maxRange;
-    };
-
-    // Per-class single best opener. Names match the strings the engine
-    // already registers via the per-class AiObjectContext (e.g. "heroic
-    // throw", "avenger's shield"). No fallback chain — `botAI->CastSpell`
-    // returns false cleanly if the spell isn't known/usable, and we'll
-    // just auto-attack instead.
-    std::optional<PullSpellPick> PickPullSpell(Player* bot)
-    {
-        if (!bot)
-            return std::nullopt;
-        switch (bot->getClass())
-        {
-            case CLASS_WARRIOR:      return PullSpellPick{"heroic throw",       8.0f, 30.0f};
-            case CLASS_PALADIN:      return PullSpellPick{"avenger's shield",   8.0f, 30.0f};
-            case CLASS_DEATH_KNIGHT: return PullSpellPick{"death grip",         8.0f, 30.0f};
-            // Bear-tank druids use Faerie Fire (Feral) — 30yd, no form
-            // switch, applies armor debuff + threat. Caster druids would
-            // fail this cast (spell not known) and just auto-attack
-            // instead, which is fine — DC is tank-only anyway.
-            case CLASS_DRUID:        return PullSpellPick{"faerie fire (feral)", 8.0f, 30.0f};
-            default:                 return std::nullopt;
-        }
-    }
-
 
     // The EQUIPPED RANGED WEAPON as an opener, when the class ability isn't
     // available. Mirrors playerbots' own CastShootAction: read the ranged slot and
@@ -126,7 +98,7 @@ namespace DcActionShared
     //
     // This is not a nicety. A warrior's class opener is HEROIC THROW, which is
     // learned at level 71 — so at the level dungeons are run, EVERY warrior tank
-    // falls through the class table and body-tags. That is tolerable in a corridor
+    // has no class opener and body-tags. That is tolerable in a corridor
     // and not tolerable at all for a plan whose entire premise is tagging from a
     // measured spot without moving off it. A thrown/ranged auto-shot covers exactly
     // that gap, at real range, for any class whose ability is missing or untrained.
@@ -234,8 +206,7 @@ namespace DcActionShared
         // Range uses GetSpellMaxRangeForTarget — the spell's range, full stop.
         // ItemTemplate::RangedModRange is loaded but only ever sent to the client, so
         // the weapon does not scale it. Both auto-shots are 0-30yd, which is why the
-        // 8yd floor from the class table carries over unchanged: every entry there is
-        // 8/30 too, and this is the same reach by a different route.
+        // 8yd floor of the class openers carries over unchanged.
         SpellInfo const* const info = sSpellMgr->GetSpellInfo(shootId);
         if (!info)
             return std::nullopt;
@@ -255,18 +226,27 @@ namespace DcActionShared
     // knowledge — i.e. the server quietly FORCES the tank to "cast" a pull it never
     // learned. Requiring bot->HasSpell(id) (player-only; never the pet) means an
     // untrained tank falls through to the ranged weapon, and only then walks in.
-    std::optional<ResolvedPullSpell> ResolvePullSpell(PlayerbotAI* botAI, Player* bot)
+    //
+    // Which spell is the opener is the base module's answer (its class pull
+    // strategies), so the two never name different ones. No class opener nearer
+    // than the minimum range is one: that would be a touch.
+    std::optional<ResolvedPullSpell> ResolvePullSpell(PlayerbotAI* botAI, Player* bot, Unit* target)
     {
-        if (!botAI || !bot)
+        if (!botAI || !bot || !target)
             return std::nullopt;
-        if (auto pick = PickPullSpell(bot))
+        constexpr float minRange = 8.0f;
+        PullStrategy* const pull =
+            dynamic_cast<PullStrategy*>(botAI->GetAiObjectContext()->GetStrategy("pull"));
+        std::string const name = pull ? pull->GetPullActionNameFor(target) : "";
+        if (!name.empty() && name != "shoot")
         {
             uint32 const spellId =
-                botAI->GetAiObjectContext()->GetValue<uint32>(DcKey::Stock::SpellId, pick->name)->Get();
-            if (spellId && bot->HasSpell(spellId))
-                return ResolvedPullSpell{spellId, pick->minRange, pick->maxRange};
+                botAI->GetAiObjectContext()->GetValue<uint32>(DcKey::Stock::SpellId, name)->Get();
+            SpellInfo const* const info = spellId ? sSpellMgr->GetSpellInfo(spellId) : nullptr;
+            if (info && bot->HasSpell(spellId) && info->GetMaxRange(/*positive*/ false) > minRange)
+                return ResolvedPullSpell{spellId, minRange, info->GetMaxRange(false)};
         }
-        // No class opener, or the tank never trained it (the level-70 warrior case).
+        // No class opener, or the tank never trained it.
         // Fall back to whatever is in the ranged slot before giving up and walking in.
         return ResolveRangedWeaponPull(botAI, bot);
     }
@@ -302,18 +282,61 @@ namespace DcActionShared
         return DcPartyRunRules::Accepts(byPurpose, IsAllBotParty(bot), byPurpose && IsPersonsDungeon(bot));
     }
 
+    namespace
+    {
+        using GroupPurposeRules::StartWord;
+
+        // Why AcceptsParty took no party: a member that is offline, else a person
+        StartWord NotAcceptedWord(Group* group)
+        {
+            for (Group::MemberSlot const& slot : group->GetMemberSlots())
+                if (!ObjectAccessor::FindConnectedPlayer(slot.guid))
+                    return StartWord::MemberOffline;
+            return StartWord::Player;
+        }
+
+        StartWord NoLeaderWord(Player* reference)
+        {
+            bool anyTank = false;
+            bool tankHere = false;
+            bool tankElsewhere = false;
+            bool unread = false;
+            for (Group::MemberSlot const& slot : reference->GetGroup()->GetMemberSlots())
+            {
+                Player* const member = ObjectAccessor::FindConnectedPlayer(slot.guid);
+                if (!member)
+                {
+                    unread = true;
+                    continue;
+                }
+                if (!PlayerbotAI::IsTank(member))
+                    continue;
+                anyTank = true;
+                if (!member->IsAlive())
+                    continue;
+                if (member->GetMap() == reference->GetMap())
+                    tankHere = true;
+                else
+                    tankElsewhere = true;
+            }
+            return GroupPurposeRules::NoLeaderWord(anyTank, tankHere, tankElsewhere, unread);
+        }
+    }
+
     PartyStart StartPartyRun(Player* bot, std::string const& wing, char const* source)
     {
         if (!bot || !bot->GetGroup())
-            return {false, "refused: not in a party"};
+            return {false, "refused: not in a party", StartWord::Other};
         if (!AcceptsParty(bot, source))
-            return {false, "refused: the party holds a player or an offline member"};
+            return {false, "refused: the party holds a player or an offline member",
+                    NotAcceptedWord(bot->GetGroup())};
         Player* const leader = DcLeaderSignal::FindLeaderTank(bot);
         PlayerbotAI* const leaderAI = leader ? GET_PLAYERBOT_AI(leader) : nullptr;
         if (!leaderAI)
-            return {false, "refused: no living tank bot of the party on its map"};
+            return {false, "refused: no living tank bot of the party on its map", NoLeaderWord(bot)};
         if (!leader->GetMap() || !leader->GetMap()->IsDungeon())
-            return {false, "refused: the leader " + leader->GetName() + " is not in a dungeon"};
+            return {false, "refused: the leader " + leader->GetName() + " is not in a dungeon",
+                    StartWord::LeaderOutside};
 
         // Members in the leader's instance: a member that entered on its own
         // gets an instance copy of its own and never joins the run.
@@ -336,7 +359,8 @@ namespace DcActionShared
         DcStrategyGate::Reconcile(leader);
         leaderAI->DoSpecificAction("dc on", Event(source, wing, nullptr), true);
         if (!DcRun::Of(leaderAI).enabled)
-            return {false, "refused: dc on did not start the run (" + DcRun::Of(leaderAI).refusal + ")," + where};
+            return {false, "refused: dc on did not start the run (" + DcRun::Of(leaderAI).refusal + ")," + where,
+                    StartWord::Other};
         return {true, "ok," + where};
     }
 
@@ -441,6 +465,26 @@ namespace DcActionShared
         return BossIndexOf(ownerAI, map, script ? script->GetCompletedEncounterMask() : 0u, roster);
     }
 
+    void EndStuckRun(Player* bot, PlayerbotAI* botAI, std::string const& row, bool required, std::string const& say,
+                     char const* cause)
+    {
+        Map* const map = bot->GetMap();
+        Player* owner = DcLeaderSignal::FindRunOwner(bot);
+        PlayerbotAI* ownerAI = owner && owner->GetMap() == map ? GET_PLAYERBOT_AI(owner) : nullptr;
+        if (!ownerAI)
+        {
+            owner = bot;
+            ownerAI = botAI;
+        }
+        DcRunState const& run = DcRun::Of(ownerAI);
+        if (run.enabled)
+            EventLog::DungeonRun(owner, run.runMap ? run.runMap : map->GetId(), row.c_str(), RunPoint(ownerAI, map));
+        if (!required)
+            return;
+        DisableDungeonClear(ownerAI, say, DcRunRowRules::End::Failed, cause);
+        BeginLeaving(owner);
+    }
+
     void DisableDungeonClear(PlayerbotAI* botAI, std::string const& reason, DcRunRowRules::End end, char const* cause)
     {
         AiObjectContext* ctx = botAI->GetAiObjectContext();
@@ -449,6 +493,14 @@ namespace DcActionShared
         bool const wasEnabled = DcRun::Of(ctx).enabled;
         uint32 const startMs = DcRun::Of(ctx).startMs;
         uint32 const runMap = DcRun::Of(ctx).runMap;
+        // The members away hear that the run is over (dungeons-4 WJ1a); one that moves to another tank goes on.
+        if (bot && wasEnabled && end != DcRunRowRules::End::None)
+            if (Group const* const group = bot->GetGroup())
+            {
+                bool const ownerLeft = cause && std::string_view(cause) == DcRunRowRules::kCauseLeftMap;
+                DcAwayTable::RunOver(DcRun::Of(ctx).runInstance, group->GetGUID().GetCounter(),
+                                     ownerLeft ? std::max<uint32>(getMSTime(), 1u) : 0u);
+            }
         DcRunRowRules::Fight fight = DcRun::Of(ctx).fight;
         // One reset clears the whole run-level state — enabled flag, the pause
         // cluster (paused / reason / auto-paused door), the selected-boss override,
@@ -633,6 +685,14 @@ namespace DcActionShared
                  bot->GetName(), target.name, how,
                  path.segments.size(), firstSegPts, path.complete,
                  path.reachable ? "" : (" UNREACHABLE: " + path.failureReason));
+
+        if (path.reachable && path.complete)
+        {
+            appr.wayPlace = bot->GetPosition();
+            appr.wayPlaceMapId = bot->GetMapId();
+            appr.wayPlaceInstanceId = bot->GetInstanceId();
+            appr.wayPlaceEntry = target.entry;
+        }
 
         ctx->GetValue<uint32>(DcKey::CurrentHop)->Set(0u);
 

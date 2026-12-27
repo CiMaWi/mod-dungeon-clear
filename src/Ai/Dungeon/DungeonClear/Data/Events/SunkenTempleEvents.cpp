@@ -72,10 +72,12 @@ namespace
     // only needs a local search around the arrival spot to find that defender.
     constexpr float ST_DEFENDER_SEARCH = 60.0f;
 
-    // Central-circle pre-clear (event 17, before Jammal'an). Centre = the pit
-    // centre (matches the defender-ring centre). Radius covers the circular floor;
+    // Central-circle pre-clear (event 17, before Jammal'an). Radius covers the circular floor;
     // the floor z-band keeps the defender balconies (Z ≈ −66.8, above) and the
     // statue/Atal'alarion pit (Z ≤ −148, below) out of a floor-level sweep.
+    // Centre: on the floor 6 yd west of the pit's middle (-467, 95), which is a hole in it. The step is judged from
+    // its centre, and the core places no walk that ends off the floor (t/TestSweepCentreProbe.cpp).
+    constexpr float ST_CIRCLE_X = -472.8f, ST_CIRCLE_Y = 96.8f, ST_CIRCLE_Z = -94.8f;
     constexpr float ST_CIRCLE_RADIUS = 60.0f;
     constexpr float ST_CIRCLE_ZBAND = 20.0f;
     constexpr uint32 ST_CIRCLE_TIMEOUT = 120000;  // give-up valve -> pull anyway
@@ -187,7 +189,7 @@ void RegisterSunkenTempleEvents(std::vector<DungeonEvent>& out)
                       .Anchored(1)
                       .Persistent()
                       .Optional()
-                      .ClearRadius(-467.0f, 95.0f, -91.0f, ST_CIRCLE_RADIUS, ST_CIRCLE_ZBAND)
+                      .ClearRadius(ST_CIRCLE_X, ST_CIRCLE_Y, ST_CIRCLE_Z, ST_CIRCLE_RADIUS, ST_CIRCLE_ZBAND)
                       .Timeout(ST_CIRCLE_TIMEOUT)
                       .Build());
 
@@ -378,7 +380,7 @@ void RegisterSunkenTempleRoster(std::vector<BossRosterPatch>& t)
             // deep statue/Atal'alarion pit are excluded. arriveRadius 20
             // puts the tank in the circle before the clear gate evaluates.
             MakeObjective(OBJ(17), /*orderIndex*/ 1, 109, "Central Circle (pre-clear)",
-                          -467.0f, 95.0f, -91.0f, /*arriveRadius*/ 20.0f,
+                          ST_CIRCLE_X, ST_CIRCLE_Y, ST_CIRCLE_Z, /*arriveRadius*/ 20.0f,
                           /*gateEntry*/ 0, /*hook*/ 0, /*eventId*/ 17),
 
             // Required spine: Weaver + Dreamscythe (un-phased by Jammal'an).

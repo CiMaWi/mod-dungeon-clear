@@ -396,6 +396,7 @@ struct DcPullContext
                                                  // detect a fizzled drag: the target
                                                  // still alive and idle after the
                                                  // "camp fight" means it never came.
+    std::vector<ObjectGuid> packMembers;         // pullTarget's pack when planned, for the camp fight's log
     ObjectGuid  fizzleTarget;                    // pack whose pulls keep fizzling
     uint32      fizzleCount = 0;                 // consecutive fizzles of fizzleTarget;
                                                  // at DC_PULL_FIZZLE_MAX the pack is

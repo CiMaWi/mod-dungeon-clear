@@ -36,6 +36,7 @@ public:
         creators["dungeon clear hand in"] = &DungeonClearTriggerContext::hand_in;
         creators["dungeon clear door blocked"] = &DungeonClearTriggerContext::door_blocked;
         creators["dungeon clear door reopened"] = &DungeonClearTriggerContext::door_reopened;
+        creators["dungeon clear stand"] = &DungeonClearTriggerContext::stand;
         creators["dungeon clear drain"] = &DungeonClearTriggerContext::drain;
         creators["dungeon clear hold lifted"] = &DungeonClearTriggerContext::hold_lifted;
         creators["dungeon clear needs drink"] = &DungeonClearTriggerContext::needs_drink;
@@ -49,7 +50,6 @@ public:
         creators["dungeon clear assist camp combat"] = &DungeonClearTriggerContext::assist_camp_combat;
         creators["dungeon clear leader assist"] = &DungeonClearTriggerContext::leader_assist;
         creators["dungeon clear objective engage combat"] = &DungeonClearTriggerContext::objective_engage_combat;
-        creators["dungeon clear boss stand spot"] = &DungeonClearTriggerContext::boss_stand_spot;
         creators["dungeon clear regroup combat"] = &DungeonClearTriggerContext::regroup_combat;
         creators["dungeon clear break stuck combat"] = &DungeonClearTriggerContext::break_stuck_combat;
         creators["dungeon clear heal reposition"] = &DungeonClearTriggerContext::heal_reposition;
@@ -103,6 +103,7 @@ private:
     static Trigger* hand_in(PlayerbotAI* ai) { return new DungeonClearHandInTrigger(ai); }
     static Trigger* door_blocked(PlayerbotAI* ai) { return new DungeonClearDoorBlockedTrigger(ai); }
     static Trigger* door_reopened(PlayerbotAI* ai) { return new DungeonClearDoorReopenedTrigger(ai); }
+    static Trigger* stand(PlayerbotAI* ai) { return new DungeonClearStandTrigger(ai); }
     static Trigger* drain(PlayerbotAI* ai) { return new DungeonClearDrainTrigger(ai); }
     static Trigger* hold_lifted(PlayerbotAI* ai) { return new DungeonClearHoldLiftedTrigger(ai); }
     static Trigger* needs_drink(PlayerbotAI* ai) { return new DungeonClearNeedsDrinkTrigger(ai); }
@@ -116,7 +117,6 @@ private:
     static Trigger* assist_camp_combat(PlayerbotAI* ai) { return new DungeonClearAssistCampCombatTrigger(ai); }
     static Trigger* leader_assist(PlayerbotAI* ai) { return new DungeonClearLeaderAssistTrigger(ai); }
     static Trigger* objective_engage_combat(PlayerbotAI* ai) { return new DungeonClearObjectiveEngageCombatTrigger(ai); }
-    static Trigger* boss_stand_spot(PlayerbotAI* ai) { return new DungeonClearBossStandSpotTrigger(ai); }
     static Trigger* regroup_combat(PlayerbotAI* ai) { return new DungeonClearRegroupCombatTrigger(ai); }
     static Trigger* break_stuck_combat(PlayerbotAI* ai) { return new DungeonClearBreakStuckCombatTrigger(ai); }
     static Trigger* heal_reposition(PlayerbotAI* ai) { return new DungeonClearHealRepositionTrigger(ai); }

@@ -240,22 +240,12 @@ namespace DcNavHarness
         settings.waterRule = CP::WaterRule::FLAT;
         settings.maxNodes = CORNER_PATH_MAX_NODES;
 
-        // The no-go volumes as walls, magma the last ask's, as a bot's route has them (no run wing)
+        // The no-go volumes as walls, as a bot's route has them (no run wing)
         CP::Walls walls;
-        CP::Pieces magmaPieces;
         if (DcNavPenaltyRegistry::HasVolumes(mapId, ""))
         {
             walls.wall = [mapId](float const* c)
             { return DcNavPenaltyRegistry::IsInsideRegion(mapId, c[2], c[0], c[1], ""); };
-            walls.spare = NAV_MAGMA;
-            walls.sparePieces = [mesh, &floor, &magmaPieces]
-            {
-                dtQueryFilter spared = floor;
-                spared.setExcludeFlags(NAV_SLIME | NAV_GROUND_STEEP);
-                spared.setIncludeFlags(floor.getIncludeFlags() | NAV_MAGMA);
-                magmaPieces = CP::BuildPieces(*mesh, spared);
-                return &magmaPieces;
-            };
         }
 
         CP::Place from;

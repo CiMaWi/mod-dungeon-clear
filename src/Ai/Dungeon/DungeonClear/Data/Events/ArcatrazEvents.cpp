@@ -156,6 +156,8 @@ namespace
     // here: the room is directly on the route, so being pulled to it is where the
     // party was going anyway.
     constexpr float ARC_SOUL_EATER_SCAN = 80.0f;
+    // From this near the room's middle the scan reaches all of it, so finding nothing means it is clear.
+    constexpr float ARC_SOUL_EATER_JUDGE = 60.0f;
 
     // Three level-70 elites, engaged one at a time as the sweep walks the tank
     // between them, plus a DC_FLAGGED_NO_ENGAGE_GRACE_MS pause after any kill that
@@ -192,6 +194,12 @@ namespace
             return true;
         return bot->FindNearestCreature(ARC_DEATHBRINGER, ARC_SOUL_EATER_SCAN,
                                         /*alive*/ true) != nullptr;
+    }
+
+    // Judged by the distance to the room, not by the search for its creatures (dungeons WJ19).
+    bool ArcEredarRoomNear(Player* bot, AiObjectContext* /*context*/)
+    {
+        return bot && bot->GetDistance(ARC_SOUL_EATER_X, ARC_SOUL_EATER_Y, ARC_SOUL_EATER_Z) <= ARC_SOUL_EATER_JUDGE;
     }
 }
 
@@ -331,6 +339,7 @@ void RegisterArcatrazEvents(std::vector<DungeonEvent>& out)
     // the room it comes back to may be a different mix.
     out.push_back(EventBuilder(552, 2, "Clear the Eredar room")
                       .Conditional(&ArcEredarRoom)
+                      .JudgedFrom(&ArcEredarRoomNear)
                       .Persistent()
                       .PanelBeforeBoss(/*Dalliah the Doomsayer*/ 20885)
                       // 1. Settle in the middle of the room. All three spawns are

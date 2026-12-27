@@ -112,6 +112,7 @@ namespace DcKey
         inline constexpr char DpsTarget[]              = "dps target";
         inline constexpr char DpsAoeTarget[]           = "dps aoe target";
         inline constexpr char LootTarget[]             = "loot target";
+        inline constexpr char NearestLoot[]            = "nearest loot";
         inline constexpr char AvailableLoot[]          = "available loot";
         inline constexpr char HasAvailableLoot[]       = "has available loot";
         inline constexpr char CanLoot[]                = "can loot";

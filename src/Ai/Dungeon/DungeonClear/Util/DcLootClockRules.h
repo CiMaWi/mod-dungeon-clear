@@ -66,6 +66,46 @@ inline Result Step(Clock& clock, uint32_t nowMs, bool yielding, uint32_t timeout
     clock.reported = true;
     return Result::TimedOut;
 }
+
+// WHOM THE LEADER WAITS FOR (dungeons-4 WJ7c). A member with loot flags is waited for only while it goes about it: it
+// has loot worth a stop within its loot distance, and it loots or walks. A member that stands (between two corpses, at
+// its next AI tick) is waited for kIdleMs more, or the party would walk off between two corpses.
+inline constexpr uint32_t kIdleMs = 3000;
+
+struct Member
+{
+    bool hasLoot = false;  // its own loot flags: something it may loot lies within its loot distance
+    bool worth = false;    // the loot it would take next is worth a stop (DcLootPolicy::WorthStop)
+    bool busy = false;     // it loots, or walks other than behind the leader
+    bool able = true;      // it can start to loot: no combat engine, not sitting
+};
+
+struct Wait
+{
+    uint32_t askedMs = 0;
+    uint32_t busyMs = 0;  // when it was last seen at its loot, or first seen with it
+    bool armed = false;
+};
+
+// Asking twice in one tick changes nothing: the leader's gate, the hold trace and the status panel share the state.
+inline bool Waits(Wait& wait, uint32_t nowMs, Member const& member)
+{
+    bool const atLoot = member.hasLoot && member.worth && member.busy;
+    if (!member.hasLoot || (!member.able && !atLoot))
+    {
+        wait = Wait();  // done, or it could not start: the next loot gets its full moment
+        return false;
+    }
+    if (wait.armed && nowMs - wait.askedMs > kStaleMs)
+        wait = Wait();
+    wait.askedMs = nowMs;
+    if (atLoot || (member.worth && !wait.armed))
+    {
+        wait.armed = true;
+        wait.busyMs = nowMs;
+    }
+    return wait.armed && nowMs - wait.busyMs < kIdleMs;
+}
 }  // namespace DcLootClockRules
 
 #endif

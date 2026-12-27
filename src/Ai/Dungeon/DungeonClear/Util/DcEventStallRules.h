@@ -70,6 +70,21 @@ namespace DcEventStallRules
         return true;
     }
 
+    // A hook that sends the party round again while it sees something left at one of its places (dungeons WJ10):
+    // kSweepRewinds rounds, counted anew when fewer places are held than ever before in this activation (`fewest`,
+    // 0 = no round yet). The number of places only falls so far, so the rounds end.
+    constexpr uint8_t kSweepRewinds = 5;
+
+    inline bool TakeSweepRewind(uint8_t& taken, uint8_t& fewest, uint8_t held)
+    {
+        if (fewest == 0 || held < fewest)
+        {
+            fewest = held;
+            taken = 0;
+        }
+        return TakeLostRewind(taken, kSweepRewinds);
+    }
+
     // Why a step is still running, or why it failed (dungeons WE14). A step that works through a hook (a Custom step)
     // names what it is waiting on each tick; the executor keeps the last one of the attempt, writes it in its log
     // lines and, for a step that failed after its retry, as the last word of the `stuck event <reason>` row
@@ -157,6 +172,181 @@ namespace DcEventStallRules
     inline bool AwaitCastEffect(bool castStarted, uint32_t sinceCastMs)
     {
         return castStarted && sinceCastMs < kCastSettleMs;
+    }
+
+    // The sweep that latches a conditional event whose completion only its own condition shows
+    // (DungeonEventExecutor::SweepCompletedConditionalEvents, dungeons WJ19). A condition is false both when the work
+    // is done and when the leader has walked out of its reach, so an event may say whether it can be judged from here
+    // (DungeonEvent::canJudge; one that names nothing always can). Where it cannot, the sweep leaves what it
+    // remembers, and a later look from near enough latches it or finds it due again.
+    enum class Sweep : uint8_t
+    {
+        Leave,     // nothing to note
+        Remember,  // due: a later not-due from within reach reads as done
+        Done,      // was due, is not, and this is a place to see that from: latch it
+    };
+
+    inline Sweep OnSweep(bool due, bool seenDue, bool canJudge)
+    {
+        if (due)
+            return Sweep::Remember;
+        return seenDue && canJudge ? Sweep::Done : Sweep::Leave;
+    }
+
+    // The waits a drive path holds before the executor sees the step (dungeons WJ10). Each has a clock here, and when
+    // it is over the path hands the executor a failure (DungeonEventExecutor::HandFailure): the retry and the end stay
+    // the executor's. A clock adds up the time between two readings; a longer gap than `gapMs` (a fight, another
+    // action's work) adds nothing, so a wait is never charged for time in which nobody waited.
+    struct WaitClock
+    {
+        bool started = false;
+        uint32_t lastMs = 0;
+        uint32_t waitedMs = 0;
+    };
+
+    // `counts` false: the time since the last reading is not charged either.
+    inline void Tick(WaitClock& clock, uint32_t now, uint32_t gapMs, bool counts)
+    {
+        uint32_t const passed = clock.started ? now - clock.lastMs : 0;
+        if (counts && passed <= gapMs)
+            clock.waitedMs += passed;
+        clock.started = true;
+        clock.lastMs = now;
+    }
+
+    // The bound of a step without its own timeout: a walk of the party-wide chain.
+    constexpr uint32_t kWalkBoundMs = 60000;
+
+    // A kill step's creature lives and no route reaches it: the tick is given back until the step's timeout is over. A
+    // fight stops the clock; the caller clears it when a creature can be reached.
+    inline bool KillWaitOver(WaitClock& clock, uint32_t now, uint32_t gapMs, uint32_t timeoutMs, bool fighting)
+    {
+        Tick(clock, now, gapMs, !fighting);
+        return timeoutMs > 0 && clock.waitedMs >= timeoutMs;
+    }
+
+    // The escort step: no timeout of its own, two clocks instead.
+    // Lost: the leader does not keep up with the escorted creature (or does not see it) and gets no nearer to it.
+    constexpr uint32_t kEscortLostMs = 15000;
+    // Still: the creature stands in its place and nobody fights. Its longest scripted pause without a fight is 32.5 s.
+    constexpr uint32_t kEscortStillMs = 5 * 60 * 1000;
+    // A step this long is a move of the creature, or the leader got nearer to it.
+    constexpr float kEscortMoveYd = 1.0f;
+
+    // The leader arrived at a place it walks to by itself.
+    constexpr float kEscortArriveYd = 10.0f;
+    // A respawn due within this is waited for at the creature's first place: the core brings a killed one back after
+    // its spawn time and its corpse's (5 min each for an elite). One held for longer is not waited for.
+    constexpr int64_t kEscortRespawnWaitS = 11 * 60;
+
+    // The creature is out of sight (dungeons WJ17): where the leader goes.
+    enum class EscortWalk : uint8_t
+    {
+        None,        // it stays: the creature was never seen, or it was lost a second time
+        ToCreature,  // alive on the map
+        ToStart      // gone: back to the first place, where the escort begins again
+    };
+
+    struct EscortRecall
+    {
+        bool goingBack = false;
+        bool wentBack = false;  // once per run
+    };
+
+    // One reading per tick for a creature known from before and not in sight.
+    inline EscortWalk OnEscortUnseen(EscortRecall& recall, bool alive)
+    {
+        if (alive)
+        {
+            recall.goingBack = false;
+            return EscortWalk::ToCreature;
+        }
+        if (!recall.goingBack)
+        {
+            if (recall.wentBack)
+                return EscortWalk::None;
+            recall.goingBack = true;
+            recall.wentBack = true;
+        }
+        return EscortWalk::ToStart;
+    }
+
+    // The leader stands at the first place and the dead creature is due back: the wait is nobody's failure.
+    inline bool EscortAwaited(float distanceToStart, int64_t respawnInS)
+    {
+        return distanceToStart <= kEscortArriveYd && respawnInS <= kEscortRespawnWaitS;
+    }
+
+    struct EscortClock
+    {
+        WaitClock lost;
+        WaitClock still;
+        bool placed = false;  // x, y, z: where the creature last came to stand
+        float x = 0.0f;
+        float y = 0.0f;
+        float z = 0.0f;
+        float nearest = -1.0f;  // the leader's nearest distance while it does not keep up; -1: none yet
+        EscortWalk walk = EscortWalk::None;  // what that distance is measured to
+    };
+
+    struct EscortSight
+    {
+        bool keepingUp = false;
+        bool fighting = false;
+        bool seen = false;  // the creature or the place walked to is known; the place and the distance hold
+        bool awaited = false;  // EscortAwaited: nothing is charged
+        EscortWalk walk = EscortWalk::None;
+        float x = 0.0f;
+        float y = 0.0f;
+        float z = 0.0f;
+        float distance = 0.0f;
+    };
+
+    // One reading per tick of the escort. None: it goes on.
+    inline Reason OnEscort(EscortClock& clock, EscortSight const& sight, uint32_t now, uint32_t gapMs)
+    {
+        // After a fight or a gap the creature may have gone on: the distances are compared anew.
+        bool const held = sight.fighting || sight.awaited;
+        if (held || sight.walk != clock.walk || (clock.lost.started && now - clock.lost.lastMs > gapMs))
+            clock.nearest = -1.0f;
+        clock.walk = sight.walk;
+        Tick(clock.lost, now, gapMs, !held);
+        Tick(clock.still, now, gapMs, !held);
+
+        if (sight.keepingUp)
+        {
+            clock.lost.waitedMs = 0;
+            clock.nearest = -1.0f;
+        }
+        else if (sight.seen && !held &&
+                 (clock.nearest < 0.0f || sight.distance <= clock.nearest - kEscortMoveYd))
+        {
+            // The first distance starts the comparison; only a nearer one is progress.
+            if (clock.nearest >= 0.0f)
+                clock.lost.waitedMs = 0;
+            clock.nearest = sight.distance;
+        }
+
+        if (sight.seen)
+        {
+            float const dx = sight.x - clock.x;
+            float const dy = sight.y - clock.y;
+            float const dz = sight.z - clock.z;
+            if (!clock.placed || dx * dx + dy * dy + dz * dz >= kEscortMoveYd * kEscortMoveYd)
+            {
+                clock.placed = true;
+                clock.x = sight.x;
+                clock.y = sight.y;
+                clock.z = sight.z;
+                clock.still.waitedMs = 0;
+            }
+        }
+        if (held)
+            clock.still.waitedMs = 0;
+
+        if (clock.lost.waitedMs >= kEscortLostMs)
+            return Reason::NoTarget;
+        return clock.still.waitedMs >= kEscortStillMs ? Reason::NoProgress : Reason::None;
     }
 }  // namespace DcEventStallRules
 

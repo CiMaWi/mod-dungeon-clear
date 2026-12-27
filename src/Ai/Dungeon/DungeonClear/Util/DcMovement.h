@@ -74,7 +74,7 @@ namespace DcMovement
         HardPin,
     };
 
-    // Stop the bot at the requested strength.
+    // Stop the bot at the requested strength; none acts while a spell's movement carries it (Steering::Carried).
     void StopBot(Player* bot, Stop strength);
 
     // Drop the "I am still travelling" block recorded by the last movement, WITHOUT

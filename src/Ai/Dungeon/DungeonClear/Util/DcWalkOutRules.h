@@ -127,11 +127,13 @@ namespace DcWalkOutRules
         Ended,    // reached, or overdue: the run ends at its next all-cleared tick
     };
 
-    // How the run whose way out this is ended: its roster cleared, or at a wipe (*After a wipe*, below).
+    // How the run whose way out this is ended: its roster cleared, at a wipe (*After a wipe*, below) or short of
+    // members.
     enum class LegEnd : uint8_t
     {
         Done,
         WipedOut,
+        ShortHanded,  // a member is not coming back and too few are left (DcWipeRules::Answer::Leave)
     };
 
     struct Leg
@@ -301,8 +303,8 @@ namespace DcWalkOutRules
         return answered && (retryDue || missingOverdue) ? AfterHold::Retry : AfterHold::Wait;
     }
 
-    // The roster's answer once a wiped run's way out ended (reached or overdue): none, so the all-cleared tick ends
-    // the run at the door with the leg's end (a done run's roster is empty anyway).
+    // The roster's answer once a wiped or short-handed run's way out ended (reached or overdue): none, so the
+    // all-cleared tick ends the run at the door with the leg's end (a done run's roster is empty anyway).
     inline bool RosterDone(Stage stage, LegEnd end) { return stage == Stage::Ended && end != LegEnd::Done; }
 
     // A member's door: the leader's choice when the run made one, else the member's own nearest (DcExitRules' walk).

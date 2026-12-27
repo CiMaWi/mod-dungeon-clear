@@ -27,6 +27,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSectionRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcStandRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStuckCombatRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcThrottle.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWalkOutRules.h"
@@ -121,6 +122,15 @@ struct DcRunState
     // runs after the map changed. A run that moves to another tank carries both (DcOnAction).
     uint32      startMs = 0;
     uint32      runMap  = 0;
+    uint32      runInstance = 0;  // its instance: the end may come after the owner left it (DcAwayTable::RunOver)
+
+    // What the party inside does about its members away (DcWipe::AskAway), asked anew every kAwayAskMs. On the owner
+    // `awayAnswer`: Wait holds its rungs that go to a fight (the multiplier), Leave takes the party out; `awayStopped`:
+    // it stands still for this wait. On another member `ownerLeft`: the owner left and ended the run.
+    uint32 awayAskedMs = 0;
+    DcWipeRules::Answer awayAnswer = DcWipeRules::Answer::GoOn;
+    bool awayStopped = false;
+    bool ownerLeft = false;
 
     // Short human phrase describing WHY the run is paused, for the status panel to
     // tell a manual `dc pause` apart from a door auto-pause. Set at each pause site
@@ -135,10 +145,19 @@ struct DcRunState
     // unrelated door can never auto-resume a hand-held pause.
     ObjectGuid  pausedDoor;
 
+    // The clock of a party that stands (dungeons WJ22, DcStandRules). Kept across OnResume, so a fresh look is used
+    // once; cleared when the door opens.
+    DcStandRules::State stand;
+    // The clock of a party without a way to the next boss (dungeons WJ24); another boss is another way.
+    DcStandRules::Way way;
+
     // Boss entry of a boss override (0 = no override; normal auto progression).
     // Set by DcGoAction and by a boss that blocks the driver's way (DcWayPull),
     // cleared by dc on / dc off / dc skip and by his death.
     uint32      selectedBossEntry = 0;
+
+    // The override above when a boss in the way set it: he is taken out of turn, and the order stays where it was.
+    uint32      wayBossEntry = 0;
 
     // The creatures that blocked the driver's way, until they are gone (DcWayPull).
     std::vector<DcWayPullRules::Held> wayPulls;
@@ -302,9 +321,6 @@ struct DcRunState
     // (0 = none), so its INFO line is written once per boss.
     DcStuckCombatRules::ForceClears forceClears;
     uint32 bossFightTakenEntry = 0;
-    // The party's stand spot toward the boss the tank's at-boss engage last searched it for (WD17-ii round 4,
-    // DcStuckCombatRules::StandSpot): once per boss, read by the hatch, the assist and the engage's combat side.
-    DcStuckCombatRules::StandSpot standSpot;
 
     // === final-loot hold (leader-owned) ===========================================
     // getMSTime() the all-cleared trigger first held the run end for pending boss

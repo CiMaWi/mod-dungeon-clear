@@ -4,6 +4,7 @@
  */
 
 #include "DungeonClearChatActions.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcAwayTable.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 
 #include <algorithm>
@@ -35,6 +36,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunStop.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcStrandedRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearUtil.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
@@ -404,6 +406,9 @@ bool DcOnAction::Execute(Event event)
     if (!wasEnabled)
     {
         DcRun::Of(context).runMap = bot->GetMapId();
+        DcRun::Of(context).runInstance = bot->GetInstanceId();
+        if (Group const* const group = bot->GetGroup())
+            DcAwayTable::RunBegins(bot->GetInstanceId(), group->GetGUID().GetCounter());
         DcRun::Of(context).startMs = movedStartMs ? movedStartMs : std::max<uint32>(getMSTime(), 1u);
         // A run resumed across a server stop has its start row already; the resume sets its start stamp (WD9d)
         if (!movedStartMs && event.GetSource() != DcActionShared::kResumeStartSource)
@@ -1277,6 +1282,7 @@ bool DcGoAction::Execute(Event event)
     skipped.erase(matched->entry);
 
     DcRun::Of(context).selectedBossEntry = matched->entry;
+    DcRun::Of(context).wayBossEntry = 0u;
 
     // Explicitly targeting a boss is a "go now" intent — clear any pause so the
     // tank actually starts moving toward it instead of holding.
@@ -1431,6 +1437,70 @@ bool DcHoldLiftedAction::Execute(Event event)
     return true;
 }
 
+bool DcDoorStandAction::Execute(Event event)
+{
+    DcRunState& run = DcRun::Of(context);
+    if (!DcLeaderSignal::IsDungeonClearLeader(bot) || !run.enabled)
+        return false;
+    if (!run.paused)
+        return run.way.stand.kind == DcStandRules::Stand::Way && ExecuteNoWay(event, run);
+    if (run.stand.kind != DcStandRules::Stand::Door)
+        return false;
+
+    if (run.stand.looked)
+    {
+        LOG_INFO("playerbots.dungeonclear", "[DC:{}] stand: door {} still shut after a fresh look -> run ended",
+                 bot->GetName(), run.pausedDoor.ToString());
+        std::string const entry = std::to_string(run.pausedDoor.GetEntry());
+        DcActionShared::EndStuckRun(bot, botAI,
+                                    DcRunRowRules::StuckRowWord(DcRunRowRules::Stuck::Door, entry.c_str()), true,
+                                    "The door ahead stayed shut \xe2\x80\x94 dungeon clear ended.",
+                                    DcRunRowRules::kCauseStuckDoor);
+        return true;
+    }
+
+    // Not into a wipe (as the reopened door's resume).
+    if (AnyPartyMemberDead(bot) && !DcRezRecovery::CanRecover(bot))
+        return false;
+
+    LOG_INFO("playerbots.dungeonclear", "[DC:{}] stand: door {} shut too long -> a fresh look", bot->GetName(),
+             run.pausedDoor.ToString());
+    DcStandRules::Looked(run.stand);
+    ResetForResume(context);  // the pause, the route and the door's stall
+    botAI->DoSpecificAction("dc status", event, true);
+    return true;
+}
+
+// A leader without a way to the next boss (dungeons WJ24): back to where there was one, then the run ends.
+bool DcDoorStandAction::ExecuteNoWay(Event event, DcRunState& run)
+{
+    uint32 const entry = run.way.target;
+    if (run.way.stand.looked)
+    {
+        LOG_INFO("playerbots.dungeonclear", "[DC:{}] stand: still no way to boss {} after a return -> run ended",
+                 bot->GetName(), entry);
+        DcActionShared::EndStuckRun(bot, botAI, DcRunRowRules::StuckRowWord(DcRunRowRules::Stuck::Way, nullptr), true,
+                                    "There is no way on \xe2\x80\x94 dungeon clear ended.",
+                                    DcRunRowRules::kCauseStuckWay);
+        return true;
+    }
+
+    if (AnyPartyMemberDead(bot) && !DcRezRecovery::CanRecover(bot))
+        return false;
+
+    DcStandRules::Looked(run.way.stand);
+    DcApproachState& appr = context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get();
+    bool const back = DcStrandedRecovery::ReturnToWayPlace(bot, appr, entry);
+    LOG_INFO("playerbots.dungeonclear", "[DC:{}] stand: no way to boss {} too long -> {}", bot->GetName(), entry,
+             back ? "back to the last place with one" : "a fresh route");
+    appr.Reset();
+    context->GetValue<ChunkedPathfinder::Result&>(DcKey::LongPath)->Reset();
+    context->GetValue<DungeonFollowerState&>(DcKey::FollowerState)->Get() = DungeonFollowerState{};
+    DcActionShared::ClearStall(context);
+    botAI->DoSpecificAction("dc status", event, true);
+    return true;
+}
+
 bool DcResumeOnDoorOpenedAction::Execute(Event event)
 {
     // Leader-only: a follower has no paused flag of its own to clear — it mirrors
@@ -1448,6 +1518,7 @@ bool DcResumeOnDoorOpenedAction::Execute(Event event)
         return false;
 
     ResetForResume(context);
+    DcRun::Of(context).stand = {};  // gone on
 
     std::optional<DungeonBossInfo> next = AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);
     std::string const target = next.has_value() ? next->name : "the next boss";

@@ -24,7 +24,6 @@ public:
         creators["dungeon clear engage boss"] = &DungeonClearActionContext::engage_boss;
         creators["dungeon clear objective arrive"] = &DungeonClearActionContext::objective_arrive;
         creators["dungeon clear objective engage combat"] = &DungeonClearActionContext::objective_engage_combat;
-        creators["dungeon clear boss stand spot"] = &DungeonClearActionContext::boss_stand_spot;
         creators["dungeon clear run event"] = &DungeonClearActionContext::run_event;
         creators["dungeon clear run event combat"] = &DungeonClearActionContext::run_event_combat;
         creators["dungeon clear room clear"] = &DungeonClearActionContext::room_clear;
@@ -41,6 +40,7 @@ public:
         creators["dungeon clear recover stranded"] = &DungeonClearActionContext::recover_stranded;
         creators["dungeon clear door blocked"] = &DungeonClearActionContext::door_blocked;
         creators["dungeon clear door reopened"] = &DungeonClearActionContext::door_reopened;
+        creators["dungeon clear stand"] = &DungeonClearActionContext::stand;
         creators["dungeon clear drain"] = &DungeonClearActionContext::drain;
         creators["dungeon clear hold lifted"] = &DungeonClearActionContext::hold_lifted;
         creators["dungeon clear filter loot"] = &DungeonClearActionContext::filter_loot;
@@ -100,6 +100,11 @@ public:
         // inside instead of taking the spirit healer (DcWipeActions.h). Inert
         // (defers to stock) for every ghost not in a wipe's recovery.
         creators["find corpse"] = &DungeonClearActionContext::find_corpse;
+
+        // Override mod-playerbots' "self resurrect": a body that rises before
+        // any other has seen the party's wipe notes it first
+        // (Action/DcWipeActions.h, dungeons-4 WJ20b). The same seam.
+        creators["self resurrect"] = &DungeonClearActionContext::self_resurrect;
     }
 
 private:
@@ -108,7 +113,6 @@ private:
     static Action* engage_boss(PlayerbotAI* ai) { return new DungeonClearEngageBossAction(ai); }
     static Action* objective_arrive(PlayerbotAI* ai) { return new DcObjectiveArriveAction(ai); }
     static Action* objective_engage_combat(PlayerbotAI* ai) { return new DcObjectiveEngageCombatAction(ai); }
-    static Action* boss_stand_spot(PlayerbotAI* ai) { return new DcBossStandSpotAction(ai); }
     static Action* run_event(PlayerbotAI* ai) { return new DcRunEventAction(ai); }
     static Action* run_event_combat(PlayerbotAI* ai) { return new DcRunEventCombatAction(ai); }
     static Action* room_clear(PlayerbotAI* ai) { return new DungeonClearRoomClearAction(ai); }
@@ -125,6 +129,7 @@ private:
     static Action* recover_stranded(PlayerbotAI* ai) { return new DungeonClearRecoverStrandedAction(ai); }
     static Action* door_blocked(PlayerbotAI* ai) { return new DungeonClearDoorBlockedAction(ai); }
     static Action* door_reopened(PlayerbotAI* ai) { return new DcResumeOnDoorOpenedAction(ai); }
+    static Action* stand(PlayerbotAI* ai) { return new DcDoorStandAction(ai); }
     static Action* drain(PlayerbotAI* ai) { return new DcDrainPauseAction(ai); }
     static Action* hold_lifted(PlayerbotAI* ai) { return new DcHoldLiftedAction(ai); }
     static Action* filter_loot(PlayerbotAI* ai) { return new DungeonClearFilterLootAction(ai); }
@@ -163,6 +168,7 @@ private:
 
     static Action* better_loot_roll(PlayerbotAI* ai) { return new DungeonClearBetterLootRollAction(ai); }
     static Action* auto_release(PlayerbotAI* ai) { return new DungeonClearStayDeadAction(ai); }
+    static Action* self_resurrect(PlayerbotAI* ai) { return new DungeonClearSelfResurrectAction(ai); }
     static Action* find_corpse(PlayerbotAI* ai) { return new DungeonClearFindCorpseAction(ai); }
 };
 

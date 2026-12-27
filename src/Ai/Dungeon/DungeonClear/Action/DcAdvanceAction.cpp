@@ -74,6 +74,14 @@ using namespace DcActionShared;
 
 namespace
 {
+    // A stall of the walk to the next boss: the message, and the clock of a way that is not there (dungeons WJ24,
+    // DcStandRules; events and doors stall with their own clocks). `bossEntry` 0: no next boss.
+    void StallNoWay(PlayerbotAI* botAI, uint32 bossEntry, std::string const& reason)
+    {
+        StallDungeonClear(botAI, reason);
+        DcStandRules::Stall(DcRun::Of(botAI->GetAiObjectContext()).way, bossEntry, getMSTime());
+    }
+
     // MoveTo-returned-false counter. Raised from 2 to 8 because dedup
     // (IsDuplicateMove returning true while the bot is making real progress
     // on the prior move) was tripping the original threshold during normal
@@ -526,7 +534,7 @@ namespace
                      bot->GetName(), getMSTimeDiff(swim.progressWatch.lastProgressMs, now));
             swim.Reset();
             DcMovement::ResolveEscortConflict(bot);
-            StallDungeonClear(botAI,
+            StallNoWay(botAI, targetEntry,
                 "Tried to swim across but got stuck underwater. Use 'dc skip' to move on.");
             return true;
         }
@@ -669,6 +677,16 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::TryEngageWalkYield(Ad
     if (appr.engageWalkMs == 0)
         return Step::Continue;
 
+    // The movement layer leads that walk round creatures and refuses every order of ours: it goes on, whatever the
+    // trash scan names, until the pull begins, its way grows (DcWalkHoldRules) or the party has to wait
+    if (Unit* const led = DcWayPull::LedTarget(botAI, context))
+    {
+        if (DcWayPull::EndGrownWalk(botAI, context, led))
+            return Step::ReturnTrue;
+        Step const rest = TryBetweenPullsRest(st);
+        return rest == Step::Continue ? Step::ReturnTrue : rest;
+    }
+
     Unit* const target = appr.engageWalkTarget.IsEmpty()
                              ? nullptr
                              : ObjectAccessor::GetUnit(*bot, appr.engageWalkTarget);
@@ -685,6 +703,17 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::TryEngageWalkYield(Ad
     LOG_DEBUG("playerbots.dungeonclear",
               "[DC:{}] advance yielding to engage-trash walk-in on {} ({}ms old)",
               bot->GetName(), appr.engageWalkTarget.ToString(), nowMs - appr.engageWalkMs);
+    return Step::ReturnTrue;
+}
+
+// The same for a walk along the route: while the movement layer leads it, every order here is refused, so the ladder
+// below would only count refusals and halt the layer's own move.
+DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::TryRouteWalkYield()
+{
+    if (bot->IsInCombat() || !DcWalkGoal::Leads(botAI))
+        return Step::Continue;
+    if (!DcWayPull::EndGrownWalk(botAI, context, nullptr))
+        SetPhase(context, "moving");
     return Step::ReturnTrue;
 }
 
@@ -857,9 +886,15 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::TryBetweenPullsRest(A
     // A member left behind (dungeons WD20, DcLeftBehindRules): its follow resumed first, then the party walks back to
     // it a bounded step at a time; a step under way is ridden, not stopped.
     Position back;
-    switch (DcLeftBehind::OnWait(bot, context, gate, back))
+    DcLeftBehind::Move const wait = DcLeftBehind::OnWait(bot, context, gate, back);
+    // A walk the movement layer leads refuses the step and the stop below, and would lead the leader on, away from the
+    // member the party waits for
+    if (wait != DcLeftBehind::Move::Riding)
+        DcWalkGoal::Drop(botAI);
+    switch (wait)
     {
         case DcLeftBehind::Move::Step:
+            appr.routeHold = {};  // back on purpose: the way to the boss grows
             if (DcMoveTo(bot->GetMapId(), back.GetPositionX(), back.GetPositionY(), back.GetPositionZ()))
                 return Step::ReturnTrue;
             LOG_INFO("playerbots.dungeonclear", "[DC:{}] left-behind: the step back was refused", bot->GetName());
@@ -912,7 +947,7 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::TryBossNotPresentStal
                      "[DC:{}] {} not in creature store at {:.0f}yd (<={:.0f}, grid "
                      "loaded) -> stalling: genuinely not spawned",
                      bot->GetName(), next->name, distToBoss, DC_BOSS_GRID_LOADED_RANGE);
-            StallDungeonClear(botAI,
+            StallNoWay(botAI, next->entry,
                 "Can't reach " + next->name + ": not spawned on this map. Use 'dc skip' to move to the next boss.");
             return Step::ReturnFalse;
         }
@@ -1110,7 +1145,7 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::DoStuckRecover(Advanc
         LOG_INFO("playerbots.dungeonclear",
                  "[DC:{}] stuck ladder exhausted near {} ({} nudge(s) bought no ground) -> stalling",
                  bot->GetName(), next->name, nudges);
-        StallDungeonClear(botAI,
+        StallNoWay(botAI, next->entry,
             "Stuck near " + next->name + " — not making forward progress. "
             "I'll try to clear nearby mobs; use 'dc skip' if it persists.");
         return Step::ReturnFalse;
@@ -1311,7 +1346,7 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::DoLongPathUnreachable
     // (NOPATH, FARFROMPOLY_START, etc.). The stalled-fallback action
     // takes over from here, picking off whatever reachable hostiles
     // remain to potentially unblock the route.
-    StallDungeonClear(botAI,
+    StallNoWay(botAI, next->entry,
         "Can't path to " + next->name + ": " +
         (path.failureReason.empty() ? "no navigable route" : path.failureReason) +
         ". I'll try to clear intervening mobs; if that doesn't help, 'dc skip' to move on.");
@@ -1753,7 +1788,7 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::DoHopDoneEscalation(
              "[DC:{}] {} unreachable: route dead-ends {:.0f}yd short after {} approach "
              "attempts -> stalling",
              bot->GetName(), next->name, engageDist, DC_DONE_NOT_ENGAGED_LIMIT);
-    StallDungeonClear(botAI,
+    StallNoWay(botAI, next->entry,
         "Can't reach " + next->name + ": the route dead-ends short of it "
         "(likely on a ledge or across a gap the navmesh doesn't span). "
         "Use 'dc skip' to move to the next boss.");
@@ -1958,7 +1993,7 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::DoOffLineRejoin(Advan
     appr.stuckCount = 0;
     appr.longPathExpiresMs = 0;
     follower = DungeonFollowerState{};
-    StallDungeonClear(botAI,
+    StallNoWay(botAI, next->entry,
         "Stuck off the route to " + next->name + " — I can't path back to it from here. "
         "I'll try to clear nearby mobs; use 'dc skip' if it persists.");
     return Step::ReturnFalse;
@@ -2028,7 +2063,7 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::DoMoveToFallback(Adva
             // segment may be unreachable from our actual current poly.
             appr.longPathExpiresMs = 0;
             follower = DungeonFollowerState{};
-            StallDungeonClear(botAI,
+            StallNoWay(botAI, next->entry,
                 "Stuck near " + next->name + " — I have a path but movement isn't progressing. "
                 "I'll try to clear nearby mobs; use 'dc skip' if it persists.");
             return Step::ReturnFalse;
@@ -2131,7 +2166,7 @@ bool DungeonClearAdvanceAction::Execute(Event /*event*/)
         LOG_INFO("playerbots.dungeonclear",
                  "[DC:{}] advance: no next boss (all dead/skipped) -> stalling",
                  bot->GetName());
-        StallDungeonClear(botAI,
+        StallNoWay(botAI, 0,
             "Can't find a next boss: all remaining bosses are marked dead or skipped — try 'dc bosses' to inspect.");
         return false;
     }
@@ -2269,7 +2304,10 @@ bool DungeonClearAdvanceAction::Execute(Event /*event*/)
         // commit change for the case where Advance is parked in a loot/rest yield
         // and never reaches this bookkeeping; clearing here covers the live path.
         ClearStall(context);
+        DcWalkGoal::Drop(botAI);
     }
+    if (Step s = TryRouteWalkYield(); s != Step::Continue)
+        return s == Step::ReturnTrue;
 
     // Single-observation approach tail (fable2 T2.2 / nav F10). ONE Observation
     // is assembled across three lazy stages that mirror the action's cost

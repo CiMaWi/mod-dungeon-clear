@@ -211,6 +211,7 @@ namespace
         run.wipeCount.point = progress.wipePoint;
         run.wipeCount.wipes = progress.wipes;
         run.startMs = DcStopRules::StartStamp(getMSTime(), progress.elapsedSeconds);
+        GroupPurposeMgr::Instance().NoteRunResumed(asker, progress.elapsedSeconds);
         LOG_INFO("playerbots.dungeonclear",
                  "[DC:{}] the run of asker {} goes on after the stop: {} passed, {} skipped, {} bosses seen, {} s run, "
                  "{} wipes ({})",

@@ -4,6 +4,7 @@
  */
 
 #include "DungeonClearTriggers.h"
+#include "Ai/Dungeon/DungeonClear/Action/DcActionShared.h"
 #include "Ai/Dungeon/DungeonClear/Action/DcWipeActions.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcBossStandDown.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
@@ -1171,6 +1172,99 @@ bool DungeonClearDoorReopenedTrigger::IsActive()
     return !DcEngageGeometry::IsDoorClosed(door);
 }
 
+namespace
+{
+    // The yards left along the route from where the bot stands: to the follower's point, then on to the end.
+    float RestOfWay(Player* bot, ChunkedPathfinder::Result const& path, DungeonFollowerState const& follower)
+    {
+        float rest = 0.0f;
+        G3D::Vector3 last(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+        for (size_t seg = follower.segmentIdx; seg < path.segments.size(); ++seg)
+        {
+            std::vector<G3D::Vector3> const& line = path.segments[seg].polyline;
+            for (size_t point = seg == follower.segmentIdx ? follower.pointIdx : 0; point < line.size(); ++point)
+            {
+                rest += (line[point] - last).length();
+                last = line[point];
+            }
+        }
+        return rest;
+    }
+}
+
+// The clock of a party of bots whose leader has no way to the next boss (dungeons WJ24), looked at once a second.
+bool DungeonClearStandTrigger::IsWayDue(DcRunState& run)
+{
+    uint32 const now = getMSTime();
+    if (getMSTimeDiff(run.way.lookMs, now) < 1000 || !DcLeaderSignal::IsDungeonClearLeader(bot))
+        return false;
+
+    std::optional<DungeonBossInfo> const next = AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);
+    uint32 const entry = next ? next->entry : 0;
+    DcStandRules::Aim(run.way, entry);
+    run.way.lookMs = now;
+
+    // A target reached: the way was found. A boss must be there; an objective is reached at its place.
+    bool reached = false;
+    if (next && next->kind == DungeonAnchorKind::Objective)
+    {
+        float const radius = next->arriveRadius > 0.0f ? next->arriveRadius
+                                                       : DcSettings::GetFloat(bot, "ObjectiveArriveRadius");
+        reached = bot->GetExactDist(next->x, next->y, next->z) <= radius;
+    }
+    else if (next)
+        reached = DcTickMemoAccess::AtBossEngage(bot, context, *next) &&
+                  DcTargeting::GetLiveBoss(bot, context, entry);
+    if (reached)
+    {
+        run.way = {};
+        return false;
+    }
+
+    ChunkedPathfinder::Result const& path = AI_VALUE(ChunkedPathfinder::Result&, DcKey::LongPath);
+    DcApproachState const& appr = context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get();
+    if (entry && appr.longPathTargetEntry == entry && path.reachable && path.complete)
+    {
+        DungeonFollowerState const& follower = context->GetValue<DungeonFollowerState&>(DcKey::FollowerState)->Get();
+        DcStandRules::NoteRest(run.way, entry, RestOfWay(bot, path, follower));
+    }
+    if (run.way.stand.kind == DcStandRules::Stand::None)
+        return false;
+
+    bool holding = AI_VALUE(bool, DcKey::Stock::HasAvailableLoot) || !DcRunStop::SequenceOf(bot, botAI, false).empty();
+    if (Group* const group = bot->GetGroup())
+        for (GroupReference* ref = group->GetFirstMember(); ref && !holding; ref = ref->next())
+            if (Player const* const member = ref->GetSource())
+                holding = member->IsAlive() && member->GetMap() == bot->GetMap() && member->IsSitState();
+
+    return DcStandRules::ObserveWay(run.way, entry, now, DcCombatFlag::AnyPartyEngagement(bot), holding,
+                                    DcActionShared::IsAllBotParty(bot)) != DcStandRules::Verdict::Hold;
+}
+
+bool DungeonClearStandTrigger::IsActive()
+{
+    if (!bot || bot->isDead())
+        return false;
+    DcRunState& run = DcRun::Of(context);
+    if (!run.enabled)
+        return false;
+    Map* map = bot->GetMap();
+    if (!map || !map->IsDungeon() || map->IsRaid())
+        return false;
+    if (!run.paused)
+        return IsWayDue(run);
+    if (run.pausedDoor.IsEmpty())
+        return false;
+    if (!DcEngageGeometry::IsDoorClosed(botAI->GetGameObject(run.pausedDoor)))
+        return false;
+
+    std::optional<DungeonBossInfo> const next = AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);
+    DcStandRules::Sight const sight{DcStandRules::Stand::Door, run.pausedDoor.GetRawValue(), next ? next->entry : 0,
+                                    getMSTime(), DcCombatFlag::AnyPartyEngagement(bot),
+                                    DcActionShared::IsAllBotParty(bot)};
+    return DcStandRules::Observe(run.stand, sight, DcStandRules::kDoorBoundMs) != DcStandRules::Verdict::Hold;
+}
+
 bool DungeonClearFollowTankTrigger::IsActive()
 {
     if (!bot || bot->isDead())
@@ -1922,65 +2016,6 @@ bool DungeonClearObjectiveEngageCombatTrigger::IsActive()
         return false;  // detectable -> stock combat handles it, this stands down
     return DcEngageGeometry::IsReachable(bot, c->GetPositionX(), c->GetPositionY(),
                                          c->GetPositionZ());
-}
-
-bool DungeonClearBossStandSpotTrigger::IsActive()
-{
-    // IsEnabled also gates leader-only + live/unpaused run. Combat engine only. The spot is searched once per boss,
-    // by the non-combat at-boss engage or here, whichever meets the boss's fight first (WD17-ii round 4: the tank was
-    // pulled into the boss's adds right after the at-boss gate opened); once searched, the cheap reads end it.
-    if (!IsEnabled(context, bot))
-        return false;
-    if (!bot || bot->isDead() || !bot->IsInCombat())
-        return false;
-    // The boss: the next one when it fights the party; else a dungeon boss among the tank's combat holders that does,
-    // one the route passes before the next (DM east section 1's route passes section 2's boss, which fights the party
-    // from its surface; nobody else takes a boss that is not the next one: the pull planner leaves bosses to the
-    // at-boss path).
-    std::optional<DungeonBossInfo> next = AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);
-    Creature* boss = next.has_value() && next->kind == DungeonAnchorKind::Boss
-                         ? DcTargeting::GetLiveBoss(bot, context, next->entry)
-                         : nullptr;
-    if (boss && !DcEngageGeometry::FightsParty(bot, boss))
-        boss = nullptr;
-    if (!boss)
-    {
-        for (auto const& kv : bot->GetCombatManager().GetPvECombatRefs())
-        {
-            Unit* const other = kv.second ? kv.second->GetOther(bot) : nullptr;
-            Creature* const c = other ? other->ToCreature() : nullptr;
-            if (c && c->IsAlive() && c->GetMap() == bot->GetMap() &&
-                DcTargeting::IsDungeonBossEntry(context, c->GetEntry()) && DcEngageGeometry::FightsParty(bot, c))
-            {
-                boss = c;
-                break;
-            }
-        }
-    }
-    if (!boss)
-        return false;
-    DcStuckCombatRules::StandSpot const& spot = DcRun::Of(context).standSpot;
-    bool const searched = !DcStuckCombatRules::StandSpotDue(spot, boss->GetGUID().GetRawValue());
-    // Trace (dungeons WD23-iii): DM east's section-2 fight drags on until the party dies of the adds, the cause not
-    // read yet. Every 10 s of a fight with a boss that has a stand spot: its health, whether it can reach its victim
-    // (a creature that cannot regains health), and the tank's place.
-    if (searched && spot.found && !DcRun::Of(context).Throttled(DcThrottle::BossFightTrace, 10000))
-    {
-        Unit const* const victim = boss->GetVictim();
-        LOG_INFO("playerbots.dungeonclear",
-                 "[DC:{}] boss fight trace: {} hp {:.0f}% cannotReach={} evading={} victim={} | tank {:.1f}yd from it, "
-                 "{:.1f}yd off the stand spot, melee={}",
-                 bot->GetName(), boss->GetName(), boss->GetHealthPct(), boss->CanNotReachTarget() ? 1 : 0,
-                 boss->IsInEvadeMode() ? 1 : 0, victim ? victim->GetName() : "none", bot->GetExactDist(boss),
-                 bot->GetExactDist(spot.x, spot.y, spot.z), bot->IsWithinMeleeRange(boss) ? 1 : 0);
-    }
-    auto const offSpot = [&]()
-    { return spot.found && bot->GetExactDist(spot.x, spot.y, spot.z) > DcStuckCombatRules::kAtStandSpot; };
-    if (searched && !offSpot())
-        return false;
-    return DcEngageGeometry::ReachForFight(bot, boss, nullptr, nullptr, /*searchSpot*/ true) ==
-               DcStuckCombatRules::Reach::FromRouteEnd &&
-           offSpot();
 }
 
 namespace
