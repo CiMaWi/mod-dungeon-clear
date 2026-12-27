@@ -399,9 +399,7 @@ namespace
         if (!query || dtStatusFailed(query->init(navMesh, LEG_NODE_POOL)))
             return true;
 
-        // The bots' floor less what a running game event closes, as the core's search takes it.
-        MMAP::MeshTables const* tables = map->GetMapCollisionData().GetMMapData().GetMeshTables();
-        Acore::EventFloor::Filter const filter(DcFloorPlace::BotFloor(), tables ? &tables->events : nullptr);
+        dtQueryFilter const filter = DcFloorPlace::BotFloor();
 
         // Detour is {y, z, x}.
         float const start[VERTEX_SIZE] = { bot->GetPositionY(), bot->GetPositionZ(),
