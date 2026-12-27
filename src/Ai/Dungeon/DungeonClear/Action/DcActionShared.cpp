@@ -872,7 +872,7 @@ namespace DcActionShared
 // MoveTo. Lives here in Part 1; moves to DcActionShared with the file split.
 bool DcMovementAction::DcMoveTo(uint32 mapId, float x, float y, float z, bool idle, bool react,
                                 bool normal_only, bool exact_waypoint, MovementPriority priority,
-                                bool lessDelay, bool backwards, bool ignoreEnemyTargets)
+                                bool lessDelay, bool backwards)
 {
     if (!DcMovement::DcMovementAllowed(botAI))
         return false;
@@ -910,8 +910,8 @@ bool DcMovementAction::DcMoveTo(uint32 mapId, float x, float y, float z, bool id
             destZ = snap.z;
     }
 
-    bool const moved = DcRawMoveTo(mapId, x, y, destZ, idle, react, normal_only, exact_waypoint,
-                                   priority, lessDelay, backwards, ignoreEnemyTargets);
+    bool const moved = MoveTo(mapId, x, y, destZ, idle, react, normal_only, exact_waypoint, priority, lessDelay,
+                              backwards);
 
     // NO RETRY ON REFUSAL. This seam used to re-issue a refused move as an
     // exact_waypoint, to defeat a pre-#2747 stock bug (SearchForBestPath seeded

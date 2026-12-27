@@ -2046,6 +2046,7 @@ bool DungeonClearEngageActionBase::DriveDropInHole(EventStep const& step)
                                    bot->GetPositionZ()));
         pts.push_back(G3D::Vector3(step.x, step.y, step.z));
         mm->MoveSplinePath(&pts, FORCED_MOVEMENT_NONE);
+        DcMovement::NoteGlide(botAI, pts.back(), MovementPriority::MOVEMENT_NORMAL);
         LOG_INFO("playerbots.dungeonclear",
                  "[dungeon-clear] {} DropInHole: glide to hole-mouth "
                  "({:.1f},{:.1f},{:.1f})",
