@@ -118,7 +118,8 @@ namespace DcRezRecovery
     // it evaluates anything, because only a living rez class is ever elected.
     bool IsElectedRezzer(Player* bot);
 
-    // RAID full-wipe recovery: revive every same-map BOT member at the
+    // RAID full-wipe recovery of a raid without a purpose (a test run; one with a
+    // purpose runs back, DcWipe::NoteRaidWipe): revive every same-map BOT member at the
     // instance entrance (dungeon-catalogue coords), drop the lost fight's
     // combat/threat/targets, reset the owner's approach cursors, and leave the
     // run ENABLED to continue from the entrance. Humans are never revived or
@@ -128,8 +129,8 @@ namespace DcRezRecovery
 
     // The owner's cursors after a wipe (the raid regroup, and a 5-man party back at
     // the entrance after its run back, dungeons WD3b): pull, approach, long path,
-    // sticky boss, stall reason, the rez clocks and the progress stamp. The run
-    // stays enabled.
+    // sticky boss, stall reason, the rez clocks, the progress stamp and a raid's
+    // muster. The run stays enabled.
     void ResetRunCursors(PlayerbotAI* ownerAI);
 
     // "Neko is coming to resurrect Bib." / "Waiting for you to resurrect

@@ -5,6 +5,7 @@
 #include "StayDeadAction.h"
 
 #include "Group.h"
+#include "InstanceScript.h"
 #include "Map.h"
 #include "Player.h"
 #include "PlayerbotAI.h"
@@ -16,9 +17,11 @@
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
 #include "Ai/Dungeon/DungeonClear/DcRunState.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcCombatFlag.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
 
 namespace
@@ -84,6 +87,13 @@ namespace
         DcRunState const& run = DcRun::Of(ownerAI);
         return run.enabled && !run.paused;
     }
+
+    // An encounter runs in the bot's instance: a ghost would not be let in (Map::CANNOT_ENTER_ZONE_IN_COMBAT)
+    bool EncounterRuns(Player* bot)
+    {
+        InstanceScript* const script = DcTargeting::GetInstanceScript(bot);
+        return script && script->IsEncounterInProgress();
+    }
 }  // namespace
 
 bool DungeonClearStayDeadAction::isUseful()
@@ -110,13 +120,20 @@ bool DungeonClearStayDeadAction::isUseful()
             bodySinceMs = now;
         }
         lastCallMs = now;
-        held = getMSTimeDiff(bodySinceMs, now) < kBodyHoldMs &&
-               (RaiserBeside(bot) || RegroupCanCome(bot));
+        // A raid that runs back (PvE development WPE41) is not brought back by a regroup. Its body lies as long as the
+        // others fight, so its clock counts from the fight's end, as the recovery's does
+        bool const raidRunsBack = map->IsRaid() && DcWipe::RunsBack(bot);
+        bool const raidFights = raidRunsBack && DcCombatFlag::AnyPartyEngagement(bot);
+        if (raidFights)
+            bodySinceMs = now;
+        held = raidFights || (getMSTimeDiff(bodySinceMs, now) < kBodyHoldMs &&
+                              (RaiserBeside(bot) || (raidRunsBack ? EncounterRuns(bot) : RegroupCanCome(bot))));
     }
 
-    // A 5-man party's death (dungeons WD3b, WD19) is marked first, before this body may release, with the hold on or
-    // off: a wipe sends every member back as a ghost, a death short of a wipe whose hold has ended sends this body
-    // back on its own way; neither takes the spirit healer. The hold's answer goes in, so a held body is not marked.
+    // A 5-man party's death (dungeons WD3b, WD19), or that of a raid with a purpose, is marked first, before this body
+    // may release, with the hold on or off: a wipe sends every member back as a ghost, a death short of a wipe whose
+    // hold has ended sends this body back on its own way; neither takes the spirit healer. The hold's answer goes in,
+    // so a held body is not marked.
     if (bot)
         DcWipe::NoteBody(bot, held);
 

@@ -714,3 +714,75 @@ TEST(DcRezDecisionTest, ABlockOverTheLeadersCorpseHoldsPastTheWait)
     EXPECT_EQ(lifted.reason, Reason::Recovering);
     EXPECT_EQ(lifted.targetIdx, 0);
 }
+
+// ---- a raid (PvE development WPE41) ------------------------------------------------
+
+namespace
+{
+    // Forty: 0-3 tanks, 4-11 healers (priests), 12-15 raisers that do not heal, the rest without a resurrection.
+    std::vector<Member> Raid()
+    {
+        std::vector<Member> raid(40);
+        for (std::size_t i = 0; i < raid.size(); ++i)
+        {
+            raid[i].isBot = true;
+            raid[i].isTankRole = i < 4;
+            raid[i].isHealerRole = i >= 4 && i < 12;
+            raid[i].canRezClass = i >= 4 && i < 16;
+        }
+        return raid;
+    }
+
+    Inputs RaidInputs()
+    {
+        Inputs in = BaseInputs();
+        in.wipeFractionPct = 90;
+        in.regroupOnWipe = true;
+        in.raisersFirst = true;
+        return in;
+    }
+}
+
+TEST(DcRezDecisionTest, ARaidRaisesItsRaisersBeforeAllOthers)
+{
+    // Three healers stand over the tanks, five healers, the four other raisers and some damage dealers.
+    auto raid = Raid();
+    for (std::size_t i = 0; i < 30; ++i)
+        raid[i].isDead = i < 4 || i > 6;
+    Result r = Decide(RaidInputs(), raid);
+    ASSERT_EQ(r.reason, Reason::Recovering);
+    ASSERT_EQ(r.pairs.size(), 3u);
+    EXPECT_EQ(r.targetIdx, 7);
+    for (auto const& pair : r.pairs)
+        EXPECT_TRUE(raid[pair.second].isHealerRole && raid[pair.second].canRezClass);
+
+    // The healers up again: the other raisers come before the tanks.
+    for (std::size_t i = 7; i < 12; ++i)
+        raid[i].isDead = false;
+    r = Decide(RaidInputs(), raid);
+    ASSERT_EQ(r.pairs.size(), 8u);
+    for (std::size_t i = 0; i < 4; ++i)
+        EXPECT_TRUE(raid[r.pairs[i].second].canRezClass);
+    for (std::size_t i = 4; i < 8; ++i)
+        EXPECT_TRUE(raid[r.pairs[i].second].isTankRole);
+}
+
+TEST(DcRezDecisionTest, ARaidThatRunsBackActsOnItsWipeAndOnNoOtherDeathWithoutARaiser)
+{
+    // Down with four left: the wipe, also where one of the four could raise.
+    auto raid = Raid();
+    for (std::size_t i = 0; i < 36; ++i)
+        raid[i].isDead = true;
+    Result const wiped = Decide(RaidInputs(), raid);
+    EXPECT_EQ(wiped.outcome, Outcome::Regroup);
+    EXPECT_EQ(wiped.reason, Reason::Wipe);
+    EXPECT_TRUE(DcRezDecision::DeathActs(wiped, /*runsBack*/ true, false));
+
+    // Ten left and nobody can raise: the bodies run back on their own, the run goes on.
+    for (std::size_t i = 30; i < 36; ++i)
+        raid[i].isDead = false;
+    Result const none = Decide(RaidInputs(), raid);
+    EXPECT_EQ(none.reason, Reason::NoRezzer);
+    EXPECT_FALSE(DcRezDecision::DeathActs(none, /*runsBack*/ true, false));
+    EXPECT_TRUE(DcRezDecision::DeathActs(none, /*runsBack*/ false, false));
+}

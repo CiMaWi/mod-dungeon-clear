@@ -13,7 +13,8 @@
 
 // The game-free half of a wipe in a 5-man run (dungeons WD3b, PLAN §3.7): the whole party is dead, its members
 // release, run back as ghosts, rise at the entrance and try the place once more; a second wipe at the same place ends
-// the run wiped out. The writers (Action/DcWipeActions.cpp) gather the facts; the decisions are here, pinned by
+// the run wiped out. A raid with a purpose does the same with its own bounds (*A raid's tries*, *A raid runs back
+// too*). The writers (Action/DcWipeActions.cpp) gather the facts; the decisions are here, pinned by
 // tests/dc-wipe-rules-selftest.cpp. A place ("point") is the count of the run's bosses down when the party died: no
 // checkpoints exist, so the trash before the next boss is one place.
 namespace DcWipeRules
@@ -159,6 +160,20 @@ namespace DcWipeRules
         return std::any_of(all.begin(), all.end(), [](BossTries const& t) { return t.givenUp; });
     }
 
+    // === A raid runs back too (PvE development WPE41, WPE.27) ===
+    // A raid with a purpose releases, runs back and regroups by the rules of a 5-man party below. Two things differ:
+    // it is down before the last one is dead, and at the bound it goes on short of a tenth.
+
+    // Enough of a raid to go on with: nine tenths of it (WPE.18; mod-playerbots' LeastToGo of its whole size)
+    inline bool EnoughOfRaid(uint32_t count, uint32_t size) { return size != 0 && count * 10 >= size * 9; }
+
+    // A raid is down: nobody fights any more and at least `fractionPct` of it does not stand in the instance (a ghost
+    // on its way counts as down). The survivors wait inside, they raise nobody.
+    inline bool RaidDown(uint32_t standing, uint32_t size, uint32_t fractionPct, bool fighting)
+    {
+        return !fighting && size != 0 && standing <= size && (size - standing) * 100 >= size * fractionPct;
+    }
+
     // The row of a boss given up (index = its entry, value = the tries).
     inline char const* GaveUpWord() { return "gave_up"; }
 
@@ -187,7 +202,16 @@ namespace DcWipeRules
         return Overdue(wipeMs, nowMs, recoveryMs) ? Hold::End : Hold::Wait;
     }
 
-    // The retry row's word (index = the place, value 0).
+    // A raid's hold: the same, but at the bound it goes on with those that stand inside when they are enough; a late
+    // one is no longer waited for.
+    inline Hold RaidHoldStep(bool allBack, uint32_t standing, uint32_t size, uint32_t allBackSinceMs, uint32_t wipeMs,
+                             uint32_t nowMs, uint32_t waitMs, uint32_t recoveryMs = kRecoveryMs)
+    {
+        Hold const step = HoldStep(allBack, allBackSinceMs, wipeMs, nowMs, waitMs, recoveryMs);
+        return step == Hold::End && EnoughOfRaid(standing, size) ? Hold::Retry : step;
+    }
+
+    // The retry row's word (index = the place, value 0, a raid's: how many stand inside).
     inline char const* RetryWord() { return "retry"; }
 
     // === A death short of a wipe (dungeons WD19, WD.23) ===
@@ -428,11 +452,16 @@ namespace DcWipeRules
     // With one member gone the others go on when the tank and the healer are among them
     inline constexpr std::size_t kEnoughInside = 4;
 
-    // Wait for whoever is on its way. When nobody is: go on, but short of a member that is not coming only with enough
-    // inside. A party without a row was never short of anybody, whatever its size. A body inside counts as inside: the
-    // party raises it, or it releases and gets its row. Only a party of bots leaves by itself
-    inline Answer PartyAnswer(Party party, AwayRecord const& record, std::vector<Standing> const& inside,
-                              uint32_t nowMs, uint32_t recoveryMs = kRecoveryMs)
+    // The members the record misses
+    enum class Missing : uint8_t
+    {
+        Nobody,
+        Coming,  // one is on its way
+        Gone,    // nobody is on its way, and one is not coming
+    };
+
+    inline Missing MissingOf(AwayRecord const& record, std::vector<Standing> const& inside, uint32_t nowMs,
+                             uint32_t recoveryMs)
     {
         bool gone = false;
         for (AwayRow const& row : record.rows)
@@ -442,14 +471,41 @@ namespace DcWipeRules
             if (row.state == Away::Back || (here != inside.end() && here->alive))
                 continue;
             if (StillOnItsWay(row, nowMs, recoveryMs))
-                return Answer::Wait;
+                return Missing::Coming;
             gone = gone || here == inside.end();
         }
-        if (!gone || party != Party::Bots)
+        return gone ? Missing::Gone : Missing::Nobody;
+    }
+
+    // Wait for whoever is on its way. When nobody is: go on, but short of a member that is not coming only with enough
+    // inside. A party without a row was never short of anybody, whatever its size. A body inside counts as inside: the
+    // party raises it, or it releases and gets its row. Only a party of bots leaves by itself
+    inline Answer PartyAnswer(Party party, AwayRecord const& record, std::vector<Standing> const& inside,
+                              uint32_t nowMs, uint32_t recoveryMs = kRecoveryMs)
+    {
+        Missing const missing = MissingOf(record, inside, nowMs, recoveryMs);
+        if (missing == Missing::Coming)
+            return Answer::Wait;
+        if (missing == Missing::Nobody || party != Party::Bots)
             return Answer::GoOn;
         bool const tank = std::any_of(inside.begin(), inside.end(), [](Standing const& x) { return x.tank; });
         bool const healer = std::any_of(inside.begin(), inside.end(), [](Standing const& x) { return x.healer; });
         return tank && healer && inside.size() >= kEnoughInside ? Answer::GoOn : Answer::Leave;
+    }
+
+    // A raid's answer (WPE41): the same, enough are nine tenths of it (`size`: its group)
+    inline Answer RaidAnswer(AwayRecord const& record, std::vector<Standing> const& inside, uint32_t size,
+                             uint32_t nowMs, uint32_t recoveryMs = kRecoveryMs)
+    {
+        switch (MissingOf(record, inside, nowMs, recoveryMs))
+        {
+            case Missing::Coming:
+                return Answer::Wait;
+            case Missing::Gone:
+                return EnoughOfRaid(static_cast<uint32_t>(inside.size()), size) ? Answer::GoOn : Answer::Leave;
+            default:
+                return Answer::GoOn;
+        }
     }
 
     // The leader's rungs that begin a fight or walk on to one (DungeonClearStrategy): what Answer::Wait holds. Asked

@@ -87,7 +87,9 @@ DungeonClear.Enable = 1
 #        instead of auto-releasing to the graveyard while someone can still
 #        raise it: a living member of its group in its instance who can
 #        resurrect (priest, paladin, shaman, druid), or a raid regroup that can
-#        still come for its run (a live clear on a raid map or the Oculus). The
+#        still come for its run (a live clear on a raid map or the Oculus). In a
+#        raid that runs back (WipeRetrySeconds) it is kept for as long as the
+#        others fight, the bound counts from there, and a wipe ends it. The
 #        hold is bounded: at most 300 s after the death, longer than the
 #        recovery's own timeout in a 5-man (PostCombatRezTimeoutSecs; a raid's
 #        grows with its bodies and can outlast the hold: a body not raised by
@@ -337,8 +339,10 @@ DungeonClear.PostCombatRezTimeoutSecs = 90
 #        run back to the entrance as ghosts and rise inside; the run waits this
 #        many seconds after the last one stands inside, then goes on to the place
 #        of the wipe. A second wipe at the same place (no boss killed in between)
-#        ends the run, and the members walk out. Raids keep their entrance
-#        regroup. Honoured live on `.reload config`.
+#        ends the run, and the members walk out. A raid of the playerbots'
+#        assembly runs back and waits the same way, with its own count of tries
+#        per boss; other raids (test runs) are revived at the entrance. Honoured
+#        live on `.reload config`.
 #
 #        Default: 30
 #
@@ -347,8 +351,10 @@ DungeonClear.WipeRetrySeconds = 30
 
 #
 #    DungeonClear.WipeRecoverSeconds
-#        How long (10..3600) a member of a 5-man party has to be back inside
-#        after its death. Past it a ghost still on its way takes the spirit
+#        How long (10..3600) a member of a 5-man party, or of a raid that runs
+#        back, has to be back inside after its death. The raid then goes on with
+#        those inside when they are nine tenths of it, else its run ends.
+#        Past it a ghost still on its way takes the spirit
 #        healer, and a party of bots ends its run. A party with a person waits
 #        on: its bots ask the person whether to leave after
 #        Playerbots.Assembly.DungeonRecoverSeconds. Honoured live on
@@ -1517,7 +1523,8 @@ DungeonClear.SpectateSpeed = 2.5
 # DungeonClear.RaidReadyQuorumPct = 90
 #
 #    Fraction of the raid that must be dead (nobody still fighting) for the
-#    fight to count as a WIPE (-> revive at the entrance and continue).
+#    fight to count as a WIPE (-> a raid of the playerbots' assembly releases and
+#    runs back, any other is revived at the entrance; both continue).
 # DungeonClear.RaidWipeFractionPct = 90
 #
 #    Pre-boss muster budgets: how long the raid may spend topping off at the

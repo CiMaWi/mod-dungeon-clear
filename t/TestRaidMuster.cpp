@@ -5,7 +5,9 @@
 
 #include "gtest/gtest.h"
 
+#include "Ai/Dungeon/DungeonClear/DcRunState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRaidMusterDecision.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
 
 #include <cstdint>
 #include <vector>
@@ -255,4 +257,46 @@ TEST(DcRaidMusterTest, PerTickSamplingReleasesOnTheCeiling)
     // 35s rest bound hands to the buff round, then the 60s ceiling fires from
     // Rebuffing — released within one tick of the budget, not two minutes past.
     EXPECT_EQ(ReleaseDelayOverSamples(ticks), 60000u);
+}
+
+// ---- after a wipe (PvE development WPE41) ------------------------------------------
+
+TEST(DcRaidMusterTest, AfterAWipeTheSameBossGetsAFreshMuster)
+{
+    DcRunState run;
+    run.ArmMuster(12118);
+    run.musterPhase = static_cast<std::uint8_t>(Phase::Ready);
+    run.musterPhaseSinceMs = 5000;
+    run.musterArmedMs = 1000;
+    run.musterRebuffIssuedMs = 4000;
+    // Left as it was, the second try pulls at once.
+    EXPECT_FALSE(Decide(static_cast<Phase>(run.musterPhase), In(false, false, false, 900000, 5000)).hold);
+
+    run.ArmMuster(0);
+    EXPECT_NE(run.musterBossEntry, 12118u);  // the muster's own test for another boss arms it anew
+    EXPECT_EQ(run.musterArmedMs, 0u);
+    EXPECT_EQ(run.musterRebuffIssuedMs, 0u);
+    auto const v = Decide(static_cast<Phase>(run.musterPhase), In(false, false, false, 900000, run.musterPhaseSinceMs));
+    EXPECT_EQ(v.phase, Phase::Resting);
+    EXPECT_TRUE(v.hold);
+}
+
+TEST(DcRaidMusterTest, AMemberThatNeverComesHoldsTheRaidToTheBoundOnly)
+{
+    using DcWipeRules::Hold;
+    using DcWipeRules::RaidHoldStep;
+    constexpr std::uint32_t wipe = 1000;
+    constexpr std::uint32_t bound = 600000;
+    constexpr std::uint32_t wait = 30000;
+    // 39 of 40 are back after four minutes; the last one never comes. The muster is not asked before the retry.
+    for (std::uint32_t now = wipe; now < wipe + bound; now += 1000)
+        ASSERT_EQ(RaidHoldStep(false, now < 241000 ? 0 : 39, 40, 0, wipe, now, wait, bound), Hold::Wait);
+    EXPECT_EQ(RaidHoldStep(false, 39, 40, 0, wipe, wipe + bound, wait, bound), Hold::Retry);
+    EXPECT_EQ(RaidHoldStep(false, 36, 40, 0, wipe, wipe + bound, wait, bound), Hold::Retry);
+    EXPECT_EQ(RaidHoldStep(false, 35, 40, 0, wipe, wipe + bound, wait, bound), Hold::End);
+
+    // Then the 39 muster like any raid: it asks only for those that are here.
+    auto const v = Decide(Phase::Rebuffing, In(true, true, true, wipe + bound + 60000, wipe + bound + 40000));
+    EXPECT_EQ(v.phase, Phase::Ready);
+    EXPECT_FALSE(v.hold);
 }

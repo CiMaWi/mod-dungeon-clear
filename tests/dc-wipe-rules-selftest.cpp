@@ -905,6 +905,88 @@ Sweep Generated(int count, int without = 0, bool risers = false, bool noBound = 
     return sweep;
 }
 
+// === A raid runs back (PvE development WPE41) ===
+void RaidRunsBack()
+{
+    using namespace DcWipeRules;
+    Check(RaidDown(0, 40, 90, false) && RaidDown(4, 40, 90, false) && !RaidDown(5, 40, 90, false),
+          "a raid of 40 is down with four left standing, not with five");
+    Check(!RaidDown(1, 40, 90, true), "not while one still fights");
+    Check(!RaidDown(1, 40, 100, false) && RaidDown(0, 40, 100, false) && !RaidDown(0, 0, 90, false),
+          "the fraction is the setting's");
+    Check(EnoughOfRaid(36, 40) && !EnoughOfRaid(35, 40) && EnoughOfRaid(23, 25) && !EnoughOfRaid(22, 25) &&
+              EnoughOfRaid(9, 10) && !EnoughOfRaid(8, 10) && !EnoughOfRaid(0, 0),
+          "enough are nine tenths");
+
+    // Who is away: a raid waits for whoever is coming, and short of some it goes on with nine tenths
+    AwayRecord record;
+    std::vector<Standing> inside;
+    for (uint32_t member = 1; member <= 40; ++member)
+    {
+        record.rows.push_back({member, 1000u, member <= 36 ? Away::Back : Away::GaveUp, member == 1});
+        if (member <= 36)
+            inside.push_back({member, true, member <= 2, member > 2 && member <= 10});
+    }
+    Check(RaidAnswer(record, inside, 40, 2000u) == Answer::GoOn, "four are not coming: the raid goes on");
+    record.rows[39].state = Away::OnItsWay;
+    Check(RaidAnswer(record, inside, 40, 2000u) == Answer::Wait, "one is on its way: it waits");
+    Check(RaidAnswer(record, inside, 40, 1000u + kRecoveryMs) == Answer::GoOn, "not past the bound");
+    inside.pop_back();
+    Check(RaidAnswer(record, inside, 40, 1000u + kRecoveryMs) == Answer::Leave, "five short: it leaves");
+    Check(RaidAnswer(AwayRecord{}, inside, 40, 2000u) == Answer::GoOn, "nobody was ever away: it goes on");
+
+    // The hold over whole raids: everyone comes back at a time of its own, or never
+    constexpr uint32_t wait = 30000;
+    std::mt19937 rng(41);
+    uint32_t full = 0;
+    uint32_t shortOf = 0;
+    uint32_t ended = 0;
+    uint32_t wrong = 0;
+    for (int raid = 0; raid < 5000; ++raid)
+    {
+        uint32_t const size = std::vector<uint32_t>{10, 20, 25, 40}[rng() % 4];
+        uint32_t const missing = rng() % 3 ? rng() % (size / 5) : 0;
+        std::vector<uint32_t> backAt(size, 0);
+        for (uint32_t i = missing; i < size; ++i)
+            backAt[i] = 60000 + rng() % 500000;
+        uint32_t const wipe = 1 + rng();  // the clock wraps
+        uint32_t allSince = 0;
+        Hold step = Hold::Wait;
+        uint32_t standing = 0;
+        uint32_t t = 0;
+        for (; step == Hold::Wait && t <= 700000; t += 1000)
+        {
+            standing = static_cast<uint32_t>(
+                std::count_if(backAt.begin(), backAt.end(), [t](uint32_t at) { return at && at <= t; }));
+            uint32_t const now = wipe + t;
+            bool const all = standing == size;
+            allSince = !all ? 0 : allSince ? allSince : std::max(now, 1u);
+            step = RaidHoldStep(all, standing, size, allSince, std::max(wipe, 1u), now, wait);
+        }
+        t -= 1000;
+        if (!missing)
+        {
+            ++full;
+            uint32_t const last = *std::max_element(backAt.begin(), backAt.end());
+            wrong += step != Hold::Retry || t < last + wait || t > last + wait + 2000;
+        }
+        else if (EnoughOfRaid(size - missing, size))
+        {
+            ++shortOf;
+            wrong += step != Hold::Retry || t < kRecoveryMs || t > kRecoveryMs + 1000 || standing != size - missing;
+        }
+        else
+        {
+            ++ended;
+            wrong += step != Hold::End || t < kRecoveryMs || t > kRecoveryMs + 1000;
+        }
+    }
+    std::cout << "raid holds: " << full << " all back, " << shortOf << " went on short, " << ended << " ended\n";
+    Check(full > 1000 && shortOf > 500 && ended > 500, "the generator covers all three ends of a raid's hold");
+    Check(wrong == 0, "raid holds: all back or the bound decides, with nine tenths: " + std::to_string(wrong));
+    Check(HoldStep(false, 0, 1000u, 1000u + kRecoveryMs, wait) == Hold::End, "a party of five ends short of one");
+}
+
 // === A raid's tries (PvE development WPE40) ===
 // The invariant, over whole raids in which every pull is lost or won at random: no boss is tried more often than
 // kRaidTries, a boss given up is never tried again, and a raid that only wipes ends.
@@ -1430,6 +1512,7 @@ void PersonRaise()
     Result regroup;
     regroup.outcome = Outcome::Regroup;
     Check(DeathActs(regroup, false, true) && DeathActs(regroup, false, false), "a raid regroups with a person too");
+    Check(DeathActs(regroup, true, false), "and one that runs back acts on it");
     Check(!DeathActs(first, true, true) && !DeathActs(first, true, false), "a recovery under way ends nothing");
 }
 }  // namespace
@@ -1945,6 +2028,7 @@ int main()
               "the generator reaches each of the four orders");
     }
 
+    RaidRunsBack();
     RaidTries();
 
     std::cout << "dc-wipe-rules: " << passed << " passed, " << failed << " failed\n";

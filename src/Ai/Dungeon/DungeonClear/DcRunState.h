@@ -264,7 +264,8 @@ struct DcRunState
     // === raid pre-boss muster (leader-owned) ======================================
     // Phase machine state for DcRaidMusterDecision (Plan C): the full-stop that
     // stages, tops off and rebuffs the raid before every boss pull. Keyed to the
-    // boss entry so a kill / skip / boss change re-arms a fresh muster; cleared
+    // boss entry so a kill / skip / boss change re-arms a fresh muster, as does a
+    // wipe (DcRaidMuster::Rearm); cleared
     // wholesale by Reset(). musterArmedMs stamps the whole-muster budget (the
     // hard ceiling that releases the pull from any phase), while
     // musterPhaseSinceMs stamps the per-phase ones. musterRestOverride remembers
@@ -277,6 +278,16 @@ struct DcRunState
     uint32 musterArmedMs = 0;         // getMSTime() the muster armed for this boss
     uint32 musterRebuffIssuedMs = 0;  // getMSTime() the rebuff round was issued
     bool   musterRestOverride = false;
+
+    // A fresh muster for `boss` (0: for whichever comes next, as after a wipe). The rest override is DcRaidMuster's.
+    void ArmMuster(uint32 boss)
+    {
+        musterPhase = 0;
+        musterPhaseSinceMs = 0;
+        musterBossEntry = boss;
+        musterArmedMs = 0;
+        musterRebuffIssuedMs = 0;
+    }
 
     // === the run's no-progress clocks (leader-owned) ==============================
     // Two failsafes ask "has this run stopped moving?" and both read the same

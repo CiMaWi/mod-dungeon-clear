@@ -4,6 +4,7 @@
  */
 
 #include "DungeonClearActions.h"
+#include "Ai/Dungeon/DungeonClear/Action/DcWipeActions.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 
 #include <algorithm>
@@ -3015,44 +3016,6 @@ namespace
         return ownerAI ? ownerAI : fallback;
     }
 
-    // The run of a raid that has a purpose: its tries are bounded (DcWipeRules, *A raid's tries*). A raid without one
-    // (a test run, `dc on` by a person) goes on after every wipe.
-    bool RunsForRaidPurpose(PlayerbotAI* ownerAI)
-    {
-        if (!ownerAI || !DcRun::Of(ownerAI).enabled || !DcRun::Of(ownerAI).raidRun)
-            return false;
-        std::optional<GroupPurposeMgr::ViewEntry> const purpose =
-            GroupPurposeMgr::Instance().PurposeOf(ownerAI->GetBot());
-        return purpose && purpose->kind == GroupPurposeRules::Kind::Raid;
-    }
-
-    // A raid's wipe is counted at the run's target; a boss given up is passed over like `dc skip`. The cursors on it
-    // are cleared by the regroup that follows.
-    DcWipeRules::RaidNext NoteRaidWipe(PlayerbotAI* ownerAI, uint32& boss, uint32& tries)
-    {
-        AiObjectContext* const ctx = ownerAI->GetAiObjectContext();
-        DcRunState& run = DcRun::Of(ownerAI);
-        std::optional<DungeonBossInfo> const target =
-            ctx->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Get();
-        boss = target ? target->entry : 0u;
-        uint32 const leftPct = run.bossLeftPct;
-        DcWipeRules::RaidNext const next = DcWipeRules::OnRaidWipe(
-            run.raidTries, boss, leftPct, run.wayOut.stage != DcWalkOutRules::Stage::NotStarted, tries);
-        run.bossLeftPct = DcWipeRules::kUntouchedPct;
-        LOG_INFO("playerbots.dungeonclear", "[DC:{}] raid wiped at {} (entry {}): try {} of {}, a boss at {}% -> {}",
-                 ownerAI->GetBot()->GetName(), target ? target->name : "no target", boss, tries,
-                 DcWipeRules::kRaidTries, leftPct,
-                 next == DcWipeRules::RaidNext::TryAgain   ? "try again"
-                 : next == DcWipeRules::RaidNext::NextBoss ? "given up, the next boss"
-                                                           : "the run ends");
-        if (next == DcWipeRules::RaidNext::NextBoss)
-        {
-            ctx->GetValue<std::unordered_set<uint32>&>(DcKey::Skipped)->Get().insert(boss);
-            run.selectedBossEntry = 0u;
-            ctx->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Reset();
-        }
-        return next;
-    }
 }
 
 bool DungeonClearDisableOnDeathAction::Execute(Event /*event*/)
@@ -3064,42 +3027,17 @@ bool DungeonClearDisableOnDeathAction::Execute(Event /*event*/)
                                          : DcRezRecovery::Plan{};
     std::string const& deadName = plan.deadName;
 
+    // A raid with a purpose runs back (PvE development WPE41): its wipe, rows and tries are DcWipe's
+    if (plan.verdict.outcome == DcRezDecision::Outcome::Regroup && DcWipe::RunsBack(bot))
+        return DcWipe::NoteRaidWipe(bot);
+
     // The DungeonRun wipe row (dungeons WD1b), on the run owner, whether the run
-    // regroups or ends below; point index 0 until checkpoints exist. A raid with
-    // a purpose (PvE development WPE40) names the bosses down and the try.
+    // regroups or ends below; point index 0 until checkpoints exist.
     PlayerbotAI* const ownerAI = RunOwnerAI(bot, botAI);
-    bool const raid = RunsForRaidPurpose(ownerAI);
     if (Player* const owner = ownerAI ? ownerAI->GetBot() : nullptr)
         if (DcRun::Of(ownerAI).enabled)
-        {
-            uint32 const runMap = DcRun::Of(ownerAI).runMap ? DcRun::Of(ownerAI).runMap : owner->GetMapId();
-            char const* const word = DcRunRowRules::WipeWord(plan.verdict.reason);
-            if (!raid || plan.verdict.outcome != DcRezDecision::Outcome::Regroup)
-                EventLog::DungeonRun(owner, runMap, word);
-            else
-            {
-                uint32 boss = 0;
-                uint32 tries = 0;
-                DcWipeRules::RaidNext const next = NoteRaidWipe(ownerAI, boss, tries);
-                EventLog::DungeonRun(owner, runMap, word, DcActionShared::RunPoint(ownerAI, owner->GetMap()), tries);
-                if (next == DcWipeRules::RaidNext::NextBoss)
-                    EventLog::DungeonRun(owner, runMap, DcWipeRules::GaveUpWord(), boss, tries);
-                if (next == DcWipeRules::RaidNext::End)
-                {
-                    // Brought back like after any wipe, the raid ends its run at the entrance and leaves; a raid
-                    // that had cleared all and wiped on its way out is wiped out, as a party is
-                    DcWalkOutRules::Leg const& leg = DcRun::Of(ownerAI).wayOut;
-                    DcRunRowRules::End const end = leg.stage != DcWalkOutRules::Stage::NotStarted &&
-                                                           leg.end == DcWalkOutRules::LegEnd::Done
-                                                       ? DcRunRowRules::End::WipedOut
-                                                       : DcRunRowRules::End::Stuck;
-                    DcRezRecovery::RegroupAtEntrance(bot);
-                    DisableDungeonClear(ownerAI, "The raid wiped and does not try again.", end);
-                    DcActionShared::BeginLeaving(bot, 0, false);
-                    return true;
-                }
-            }
-        }
+            EventLog::DungeonRun(owner, DcRun::Of(ownerAI).runMap ? DcRun::Of(ownerAI).runMap : owner->GetMapId(),
+                                 DcRunRowRules::WipeWord(plan.verdict.reason));
 
     // RAID WIPE -> entrance regroup, not a disable: revive the raid at the
     // instance entrance and keep the run going. Falls through to the classic

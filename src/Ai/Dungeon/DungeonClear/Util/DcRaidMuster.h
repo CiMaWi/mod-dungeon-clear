@@ -9,6 +9,7 @@
 class AiObjectContext;
 class Player;
 class PlayerbotAI;
+struct DcRunState;
 struct DungeonBossInfo;
 
 // Glue for Plan C's pre-boss RAID muster: the snapshots (staged / topped /
@@ -37,6 +38,10 @@ namespace DcRaidMuster
     // and owns its side effects; safe to call more than once per tick.
     bool Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* context,
                DungeonBossInfo const& next);
+
+    // The raid wiped or its run starts over from where it stands: the next boss, the same one too, gets a muster of
+    // its own. `owner`: the run's owner, `run`: its state.
+    void Rearm(Player* owner, DcRunState& run);
 }
 
 #endif  // _PLAYERBOT_DCRAIDMUSTER_H

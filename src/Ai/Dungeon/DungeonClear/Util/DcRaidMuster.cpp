@@ -119,11 +119,7 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
     if (run.musterBossEntry != next.entry)
     {
         RetractMusterRestOverride(bot, run);
-        run.musterBossEntry = next.entry;
-        run.musterPhase = static_cast<uint8>(DcRaidMusterDecision::Phase::Idle);
-        run.musterPhaseSinceMs = 0;
-        run.musterArmedMs = 0;
-        run.musterRebuffIssuedMs = 0;
+        run.ArmMuster(next.entry);
     }
 
     // Snapshots. Humans are never gated on for staging, and only held to
@@ -132,6 +128,7 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
     bool staged = true;
     bool topped = true;
     bool rebuffPending = false;
+    uint32 atStandoff = 0;  // the living here within the spread, for the log
     float const spread = DcSettings::GetFloat(bot, "PartyMaxSpread");
     if (Group* group = bot->GetGroup())
     {
@@ -149,9 +146,12 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
             if (member->GetMaxPower(POWER_MANA) > 0 &&
                 member->GetPowerPct(POWER_MANA) < mpBar)
                 topped = false;
+            bool const atHand = member == bot || bot->GetDistance(member) <= spread;
+            if (atHand)
+                ++atStandoff;
             if (!isBot)
                 continue;
-            if (member != bot && bot->GetDistance(member) > spread)
+            if (!atHand)
                 staged = false;
             if (memberAI->forceRebuff.IsPending())
                 rebuffPending = true;
@@ -199,7 +199,7 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
             case DcRaidMusterDecision::Phase::Ready:
                 RetractMusterRestOverride(bot, run);
                 LOG_INFO("playerbots.dungeonclear",
-                         "[DC:{}] raid muster: {} for {} — releasing the pull",
+                         "[DC:{}] raid muster: {} for {}, {} of {} stand mustered — releasing the pull",
                          bot->GetName(),
                          !v.timedOut ? "raid staged, topped and buffed"
                          : DcRaidMusterDecision::Expired(now, run.musterArmedMs,
@@ -207,7 +207,7 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
                              ? "muster budget spent; buffs cancelled, going with "
                                "what we have"
                              : "rebuff timed out; going with what we have",
-                         next.name);
+                         next.name, atStandoff, bot->GetGroup() ? bot->GetGroup()->GetMembersCount() : 1u);
                 break;
             default:
                 break;
@@ -221,4 +221,10 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
     if (v.cancelRebuff)
         CancelRebuffRound(bot);
     return v.hold;
+}
+
+void DcRaidMuster::Rearm(Player* owner, DcRunState& run)
+{
+    RetractMusterRestOverride(owner, run);
+    run.ArmMuster(0);
 }
