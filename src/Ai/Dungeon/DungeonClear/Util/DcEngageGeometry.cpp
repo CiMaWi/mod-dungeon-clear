@@ -151,6 +151,12 @@ float DcEngageGeometry::BossEngageRange(Player* bot, AiObjectContext* ctx,
     if (range > capYd)
         range = capYd;
 
+    // A raid musters where this hands over (DcRaidMuster) and stands there for up
+    // to a minute, so at the edge of the aggro reach the boss engages during the
+    // staging. Raid maps stand off further, after the cap.
+    if (bot->GetMap()->IsRaid())
+        range += DC_RAID_MUSTER_STANDOFF_BUFFER;
+
     // Room-wide-aggro boss (RoomAggroRegistry): engaging it force-pulls the WHOLE
     // room, so the tank must clear the room from OUTSIDE the boss's aggro sphere
     // and never cross it during the pre-clear. The capped hand-off above is wrong
