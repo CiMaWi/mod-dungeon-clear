@@ -32,9 +32,7 @@ NavmeshSnap::Result NavmeshSnap::Snap(Map const* map, float x, float y, float z,
     if (!navMesh || !query)
         return result;
 
-    // The bots' floor less what a running game event closes, as the core's search takes it.
-    MMAP::MeshTables const* tables = coll.GetMMapData().GetMeshTables();
-    Acore::EventFloor::Filter const filter(DcFloorPlace::BotFloor(), tables ? &tables->events : nullptr);
+    dtQueryFilter const filter = DcFloorPlace::BotFloor();
 
     // World (x, y, z) maps to detour (y, z, x).
     float const point[3] = { y, z, x };
