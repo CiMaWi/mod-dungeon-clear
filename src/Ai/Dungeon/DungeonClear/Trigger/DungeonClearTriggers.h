@@ -253,6 +253,20 @@ public:
     bool IsActive() override;
 };
 
+// The clocks of a party of bots that stands (DcStandRules), at a door that stays shut (dungeons WJ22) or without a way
+// to the next boss (WJ24): fires when the fresh look or the run's end is due.
+struct DcRunState;
+
+class DungeonClearStandTrigger : public Trigger
+{
+public:
+    DungeonClearStandTrigger(PlayerbotAI* botAI) : Trigger(botAI, "dungeon clear stand", 1) {}
+    bool IsActive() override;
+
+private:
+    bool IsWayDue(DcRunState& run);
+};
+
 // The server is stopping (dungeons WD9d) or the party's person said to wait (groups-3 GC14): the run's owner has the
 // drain or the held flag, is not paused, and no sequence is in
 // progress (DcRunStop::SequenceOf), so the driver would begin a pull, an event or the next point: the run pauses
@@ -557,16 +571,6 @@ public:
         : Trigger(botAI, "dungeon clear objective engage combat", 1)
     {
     }
-    bool IsActive() override;
-};
-
-// LEADER-only, COMBAT engine (dungeons WD17-ii round 4): in combat, the next boss alive, the party's stand spot found
-// for it, the tank more than kAtStandSpot off the spot, and the reach rule fights the boss from the route's end.
-// Drives DcBossStandSpotAction.
-class DungeonClearBossStandSpotTrigger : public Trigger
-{
-public:
-    DungeonClearBossStandSpotTrigger(PlayerbotAI* botAI) : Trigger(botAI, "dungeon clear boss stand spot", 1) {}
     bool IsActive() override;
 };
 

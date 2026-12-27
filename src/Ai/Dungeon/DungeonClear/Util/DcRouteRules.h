@@ -6,9 +6,56 @@
 #ifndef _PLAYERBOT_DCROUTERULES_H
 #define _PLAYERBOT_DCROUTERULES_H
 
-// What a dungeon route search's answers amount to (pathing-instances PI5). Pure: no game state.
+#include <cmath>
+#include <cstddef>
+#include <vector>
+
+// What a dungeon route search's answers amount to (pathing-instances PI5), and whether a route goes through a door
+// (dungeons WJ22). Pure: no game state.
 namespace DcRouteRules
 {
+struct DoorPoint
+{
+    float x = 0.0f;
+    float y = 0.0f;
+};
+
+// A door's panel seen from above, in the door's own frame, scaled. The thinner side is the way through.
+struct DoorPanel
+{
+    float minX = 0.0f;
+    float maxX = 0.0f;
+    float minY = 0.0f;
+    float maxY = 0.0f;
+};
+
+// A world point in the frame of a door at (doorX, doorY) facing `orientation`: the model's rotation undone.
+inline DoorPoint ToDoorLocal(float doorX, float doorY, float orientation, float x, float y)
+{
+    float const s = std::sin(orientation);
+    float const c = std::cos(orientation);
+    float const dx = x - doorX;
+    float const dy = y - doorY;
+    return {dx * c + dy * s, dy * c - dx * s};
+}
+
+// The index of the last route point beyond the door: on the other side of the panel from the walker, farther from its
+// middle than half its thickness plus `pad`. -1: the route does not go through; its goal is on the walker's side.
+// Door-local points; a leg that ends at or before this index leads through.
+inline int LastPastDoor(DoorPanel const& panel, DoorPoint walker, std::vector<DoorPoint> const& route, float pad)
+{
+    bool const thinX = panel.maxX - panel.minX <= panel.maxY - panel.minY;
+    float const lo = thinX ? panel.minX : panel.minY;
+    float const hi = thinX ? panel.maxX : panel.maxY;
+    float const middle = (lo + hi) * 0.5f;
+    float const reach = (hi - lo) * 0.5f + pad;
+    float const side = (thinX ? walker.x : walker.y) < middle ? 1.0f : -1.0f;  // the sign of the other side
+    for (std::size_t i = route.size(); i > 0; --i)
+        if (((thinX ? route[i - 1].x : route[i - 1].y) - middle) * side > reach)
+            return static_cast<int>(i - 1);
+    return -1;
+}
+
 // Every search ends as exactly one of these.
 enum class Route
 {

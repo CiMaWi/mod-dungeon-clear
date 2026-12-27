@@ -315,6 +315,8 @@ void WipeUnits()
     Check(RosterDone(Stage::Ended, LegEnd::WipedOut) && !RosterDone(Stage::Walking, LegEnd::WipedOut) &&
               !RosterDone(Stage::Ended, LegEnd::Done),
           "a wiped run's leg ended: the roster answers none, the all-cleared tick ends the run");
+    Check(RosterDone(Stage::Ended, LegEnd::ShortHanded) && !RosterDone(Stage::Walking, LegEnd::ShortHanded),
+          "a short-handed run's leg ended: the same");
 }
 
 // A model of the wiring (DcWipeActions' wipe decision and hold, DungeonClearDisableOnClearedAction,

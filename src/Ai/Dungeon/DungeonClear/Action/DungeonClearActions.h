@@ -110,6 +110,12 @@ protected:
     // inherits the skirt without its own copy.
     bool EngageDirect(Unit* target);
 
+    // Out of combat, a walk to `target` that the movement layer leads and whose way grew too long is ended here
+    // (DcWayPull::EndGrownWalk); true: the tick is spent. Each walk of the leader to a creature asks it first, and
+    // notes the walk-in once it is ordered.
+    bool EndsGrownWalk(Unit* target);
+    void NoteWalkIn(Unit* target);
+
     // Combat-side stealth breaker: match the trigger's nearest live target and
     // engage it only if the route reaches its floor. See ObjectiveEngageStep.
     bool DriveObjectiveEngage();
@@ -274,6 +280,7 @@ private:
     // Pre-route phases (boss snapshot only).
     Step TryEngageHold(AdvanceState const& st);
     Step TryEngageWalkYield(AdvanceState const& st);
+    Step TryRouteWalkYield();
     Step TryLootYield(AdvanceState const& st);
     Step TryHandInWait(AdvanceState const& st);
     Step TryBetweenPullsRest(AdvanceState const& st);
@@ -552,16 +559,6 @@ public:
         : DungeonClearEngageActionBase(botAI, "dungeon clear objective engage combat")
     {
     }
-    bool Execute(Event event) override;
-};
-
-// LEADER-only, COMBAT engine: the at-boss engage's combat side (dungeons WD17-ii round 4). The tank walks to the
-// party's stand spot toward a boss that stands beyond the route's end and fights the party (DungeonClearBossStandSpot
-// Trigger, DcStuckCombatRules::StandSpot); stock combat fights from there.
-class DcBossStandSpotAction : public DungeonClearEngageActionBase
-{
-public:
-    DcBossStandSpotAction(PlayerbotAI* botAI) : DungeonClearEngageActionBase(botAI, "dungeon clear boss stand spot") {}
     bool Execute(Event event) override;
 };
 

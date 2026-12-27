@@ -12,6 +12,7 @@
 #include "Timer.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLootClockRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcProgressWatchdog.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcWalkHoldRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearMath.h"
 #include <algorithm>
 #include <limits>
@@ -105,11 +106,14 @@ struct DcApproachState
     // DungeonClearMath::ShouldYieldToEngageWalk.
     ObjectGuid engageWalkTarget;
     uint32 engageWalkMs = 0;
-    // Whether that walk-in is getting any nearer its target, and the targets
-    // given up on when it was not. See DungeonClearMath::EngageWalkGivenUp.
+    // Whether that walk-in is getting any nearer its target (DungeonClearMath::
+    // EngageWalkGivenUp), the leader's walk the movement layer leads, and the targets
+    // given up on by either (DcWalkHoldRules).
     ObjectGuid engageWalkWatchTarget;
     DungeonClearMath::WalkInWatch engageWalkWatch;
-    DcGiveUpList engageWalkGivenUp;
+    DcWalkHoldRules::Walk walkHold;   // to a creature
+    DcWalkHoldRules::Walk routeHold;  // along the route to the next boss
+    DcWalkHoldRules::Asides walkAsides;
     // The boss whose engage walk-in stock refused, since when (getMSTime, 0 = not
     // refused) and the latest refusal — a refusal that lapses restarts the window.
     // See DungeonClearMath::ShouldTagBossFromStandoff.
@@ -136,6 +140,7 @@ struct DcApproachState
     uint32 lastObjectiveDiagMs = 0;  // at-objective "near but not arrived" diag throttle (getMSTime)
     uint32 lastTargetEntry     = 0;  // committed boss entry the approach is for
     DcLootClockRules::Clock lootClock;  // loot-yield wait clock (getMSTime; DcLootClockRules.h)
+    DcLootClockRules::Wait lootWait;    // whether the leader waits for this member's loot (set by the leader's tick)
 
     // --- room-aggro skirt orbit latch -------------------------------------
     // When the room-clear must reach a trash pack on the far side of a boss's
@@ -400,6 +405,13 @@ struct DcApproachState
     uint32 floorInstanceId = 0;
     bool hasFloorPlace = false;
 
+    // Where the last complete route to `wayPlaceEntry` was built from (dungeons WJ24): the leader without a way goes
+    // back there once. Kept over every reset; another target's place is not used.
+    Position wayPlace;
+    uint32 wayPlaceMapId = 0;
+    uint32 wayPlaceInstanceId = 0;
+    uint32 wayPlaceEntry = 0;
+
     // Full reset: every approach AND long-path-cache field. Used on dc on/off,
     // death, all-cleared, and every pull interrupt — the run-state teardown.
     void Reset()
@@ -409,6 +421,10 @@ struct DcApproachState
         fresh.floorMapId = floorMapId;
         fresh.floorInstanceId = floorInstanceId;
         fresh.hasFloorPlace = hasFloorPlace;
+        fresh.wayPlace = wayPlace;
+        fresh.wayPlaceMapId = wayPlaceMapId;
+        fresh.wayPlaceInstanceId = wayPlaceInstanceId;
+        fresh.wayPlaceEntry = wayPlaceEntry;
         *this = std::move(fresh);
     }
 

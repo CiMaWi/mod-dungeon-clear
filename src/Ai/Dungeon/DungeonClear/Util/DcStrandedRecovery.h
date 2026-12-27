@@ -51,6 +51,10 @@ namespace DcStrandedRecovery
     // False: not off the floor, or no place of this instance to go to. Map thread only.
     bool ReturnToFloor(Player* bot, DcApproachState& appr);
 
+    // A leader without a way to boss `entry` (dungeons WJ24) goes back to where a complete route to him was last built.
+    // False: no such place in this instance. Map thread only.
+    bool ReturnToWayPlace(Player* bot, DcApproachState& appr, uint32 entry);
+
     // DungeonClear.StrandedRecovery, per-run override -> conf -> default.
     bool Enabled(Player* bot);
 

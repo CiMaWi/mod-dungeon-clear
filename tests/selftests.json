@@ -130,6 +130,13 @@
             "success": "dc-way-pull-rules: \\d+ passed, 0 failed"
         },
         {
+            "file": "dc-walk-hold-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-walk-hold-rules: \\d+ passed, 0 failed"
+        },
+        {
             "file": "dc-loot-clock-rules-selftest.cpp",
             "includes": [
                 "src"
@@ -177,6 +184,13 @@
                 "src"
             ],
             "success": "dc-floor-rules: \\d+ passed, 0 failed"
+        },
+        {
+            "file": "dc-stand-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-stand-rules: \\d+ passed, 0 failed"
         },
         {
             "file": "dc-route-rules-selftest.cpp",

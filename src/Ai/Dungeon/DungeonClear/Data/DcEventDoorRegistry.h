@@ -718,15 +718,8 @@ namespace DcEventDoorRegistry
             // ... -> auto-pausing", and died at 0/3 bosses 3m45s in with the
             // tank still 57yd short of forge 1.
             //
-            // Nor is the flagged wall reliably the one the corridor crosses.
-            // PathLegCrossesDoor tests the DBC GeoBox through ToDoorLocal, the
-            // GameObject::IsInRange frame, whose matrix [[sinA,cosA],[cosA,-sinA]]
-            // has determinant -1 — it MIRRORS. The server's real collision uses
-            // GameObjectModel's Rz(orientation) instead. The two agree on a
-            // symmetric door panel and disagree on a slab that sits entirely to
-            // one side of its origin: here they place the same wall 120 degrees
-            // apart, so per-door geometry tuning cannot be made to work on these
-            // three anyway.
+            // A route that goes through such a wall flags it too (PathLegCrossesDoor,
+            // DcRouteRules::LastPastDoor), and it opens on a kill, not at a door.
             //
             // IsScriptOnly would only stop the click — the wall would still be
             // flagged, still parked at, still auto-paused on. IsSelfClearing

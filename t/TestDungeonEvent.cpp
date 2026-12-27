@@ -327,6 +327,39 @@ TEST(DungeonEventAdvance, FailedRetriesThenRequiredFailsOptionalDrops)
               EventDriveOutcome::Dropped);
 }
 
+// Dungeons WJ10: an event that is dropped or failed leaves nothing used up, so a restart of it does not give up at
+// once.
+TEST(DungeonEventAdvance, AnEndedEventLeavesNoWaitUsedUp)
+{
+    DungeonEvent req = EventBuilder(0, 1, "e").Wait(1).Build();
+    DungeonEvent opt = EventBuilder(0, 1, "e").Wait(1).Optional().Build();
+    for (DungeonEvent const* ev : {&req, &opt})
+    {
+        DungeonEventProgress p = Prog(1);
+        DungeonEventExecutor::Advance(*ev, p, StepResult::Failed, 0, 30000);
+        p.killWait.started = true;
+        p.killWait.waitedMs = 60000;
+        p.lostRewinds = 3;
+        p.sweepFewest = 2;
+        DungeonEventExecutor::Advance(*ev, p, StepResult::Failed, 100, 30000);
+        EXPECT_FALSE(p.killWait.started);
+        EXPECT_EQ(p.killWait.waitedMs, 0u);
+        EXPECT_EQ(p.lostRewinds, 0u);
+        EXPECT_EQ(p.sweepFewest, 0u);
+    }
+}
+
+// Dungeons WJ10: a failure handed over by a drive path comes out of RunStep, before anything of the game is read.
+TEST(DungeonEventAdvance, HandedFailureFailsTheStepWithItsReason)
+{
+    DungeonEvent ev = EventBuilder(0, 1, "e").Wait(1).Build();
+    DungeonEventProgress p = Prog(1);
+    DungeonEventExecutor::HandFailure(p, DcEventStallRules::Reason::NoTarget, 1000);
+    EXPECT_EQ(DungeonEventExecutor::RunStep(nullptr, nullptr, ev.steps[0], p, 1000), StepResult::Failed);
+    EXPECT_EQ(p.stepReason, DcEventStallRules::Reason::NoTarget);
+    EXPECT_EQ(p.handedReason, DcEventStallRules::Reason::None);
+}
+
 TEST(DungeonEventWait, PlainWaitIgnoresInstanceData)
 {
     DungeonEvent e = EventBuilder(0, 1, "e").Wait(10000).Build();
@@ -1831,19 +1864,21 @@ TEST(DungeonEventConditional, ZulFarrakZumrahWakeEventShape)
 // two escort clocks used not to be among them. They are only ever stamped by
 // escort PROGRESS, never by entering an escort, so a run whose second escort leg
 // began eleven minutes after its first inherited an eleven-minute-old
-// escortProgressMs — already far past DC_ESCORT_DEAD_AIR_MS before the new leg had
+// escort clock — already far past its 15s before the new leg had
 // looked at anything. The leg is entitled to its full grace; that is the whole
 // point of a dead-air window rather than a flat timeout.
 TEST(DungeonEventProgressTest, BeginEventRebasesTheEscortClocks)
 {
     DungeonEventProgress p = Prog(/*eventId*/ 1, /*stepIndex*/ 3, /*stepStartMs*/ 1000);
     // Leg one ran long and left both escort clocks stamped.
-    p.escortProgressMs = 1234;
+    p.escort.lost = {true, 1234, 14000};
+    p.killWait = {true, 1234, 14000};
     p.escortCombatWedgeMs = 5678;
 
     p.BeginEvent(/*newEventId*/ 2, /*now*/ 700000);
 
-    EXPECT_EQ(p.escortProgressMs, 0u)
+    EXPECT_EQ(p.killWait.waitedMs, 0u);
+    EXPECT_EQ(p.escort.lost.waitedMs, 0u)
         << "the new event inherited the previous escort leg's dead-air clock — its"
            " first tick that cannot see the escortee will stall immediately instead"
            " of after the 15s window";

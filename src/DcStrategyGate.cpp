@@ -16,9 +16,11 @@
 #include "PlayerbotAI.h"
 
 #include "EventLog.h"
+#include "Group.h"
 #include "Log.h"
 
 #include "Ai/Dungeon/DungeonClear/Action/DcActionShared.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcAwayTable.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcExitWalk.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFollowerLifecycle.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
@@ -62,7 +64,12 @@ namespace
         // its run and its way back; it comes back in and rises. A living member
         // leaving is out of the recovery.
         if (run.wipe.active && bot->IsAlive())
+        {
+            if (Group const* const group = bot->GetGroup())
+                DcAwayTable::Settle(run.wipe.instanceId, group->GetGUID().GetCounter(), bot->GetGUID().GetCounter(),
+                                    DcWipeRules::Away::GaveUp);
             run.wipe = DcWipeRecovery{};
+        }
         // A living member leaving waits no more for an owner away on its own way back (dungeons WD19)
         if (bot->IsAlive())
             run.away = DcAwayOwner{};

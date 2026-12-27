@@ -49,6 +49,9 @@ namespace DcRezRecovery
     // every call.
     SpellInfo const* KnownResurrectSpell(Player const* p);
 
+    // `p`, alive, could raise a member now: its class can, and it knows such a spell that is off cooldown
+    bool CanRaise(Player const* p);
+
     // The kernel verdict resolved to live identities. rezzer/target are only
     // meaningful for Hold outcomes; deadName always names the first same-map
     // corpse (for disable messages).
@@ -61,14 +64,16 @@ namespace DcRezRecovery
         std::string targetName;
         std::string deadName = "Someone";
         // Parallel pairing, resolved to GUIDs (see DcRezDecision::Result::pairs).
-        // Consumed on RAID runs only — each paired rezzer walks to its own
-        // corpse; 5-mans keep the single rezzer/target above.
+        // Consumed on RAID runs and after a wipe whose bodies lie for a riser
+        // (`riserHold`) — each paired rezzer walks to its own corpse; else 5-mans
+        // keep the single rezzer/target above.
         std::vector<std::pair<ObjectGuid, ObjectGuid>> pairs;
+        bool riserHold = false;  // DcWipeHold::riser (dungeons-4 WJ20b)
     };
 
     // The corpse `bot` is assigned to raise under `plan`, or Empty when it is
     // not an elected rezzer. Honors the map scoping above: the single election
-    // everywhere, plus the parallel pairs on a raid map.
+    // everywhere, plus the parallel pairs on a raid map and in a riser's hold.
     ObjectGuid PairedTargetFor(Plan const& plan, Player* bot);
 
     // Evaluate recovery for `bot`'s run. Callable by ANY member every tick
@@ -76,7 +81,9 @@ namespace DcRezRecovery
     // the pending clock + announce dedup on the run owner's DcRunState as a
     // side effect, and emits the start/resume announcements. Returns
     // outcome None when there is no enabled+unpaused run, no deaths, or —
-    // deliberately — while the run is PAUSED (a pause holds recovery too).
+    // deliberately — while the run is PAUSED (a pause holds recovery too), but for
+    // the regroup whose bodies lie for a riser (DcWipeHold::riser): there it only
+    // raises, no verdict ends the run and its hold keeps the bound.
     // With the feature disabled and a death present it returns
     // Disable/Disabled so the party-died trigger keeps its classic behavior.
     Plan Evaluate(Player* bot);

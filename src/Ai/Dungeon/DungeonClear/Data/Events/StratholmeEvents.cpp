@@ -267,55 +267,45 @@ namespace
     }
 
     // --- Timmy the Cruel (live side, Crusaders' Square) ------------------
-    // Timmy (10808) is a STATIC spawn his SmartAI keeps INVISIBLE + passive
-    // (faction 35) until no Crimson trash — Crimson Guardsman 10418 / Crimson
-    // Conjuror 10419 / Crimson Gallant 10424 — remains within 40yd (conditions.sql
-    // source_type 22, condition 29). Only then does he flip visible + hostile and
-    // yell "TIMMY!". The dungeon-clear tank, walking straight to his boss anchor,
-    // reached his spot before the pack was cleared and stalled on an un-engageable
-    // boss (issue #5). A conditional ClearRadius — same shape as the ziggurat
-    // acolyte clears — drives the tank to clear his pack first, then he activates.
+    // Timmy (10808) is a static spawn that his SmartAI keeps invisible and immune to players (action list 1080800,
+    // core 2026_09_02_00.sql) until, out of combat, no living Crimson Guardsman 10418, Conjuror 10419, Initiate 10420
+    // or Gallant 10424 is within 70 yd of him. The farthest of the 15 stands 68.8 yd from his spawn, the next at 81.
+    // A conditional ClearRadius has the party clear all of them first (WJ7d); one radius for the test and the clear,
+    // around his own spawn place.
     constexpr uint32 STR_TIMMY = 10808;
     constexpr uint32 STR_CRIMSON_GUARDSMAN = 10418;
     constexpr uint32 STR_CRIMSON_CONJUROR = 10419;
+    constexpr uint32 STR_CRIMSON_INITIATE = 10420;
     constexpr uint32 STR_CRIMSON_GALLANT = 10424;
-    constexpr float STR_TIMMY_X = 3651.62f;
-    constexpr float STR_TIMMY_Y = -3190.08f;
-    constexpr float STR_TIMMY_Z = 126.96f;
-    constexpr float STR_TIMMY_TEST_RADIUS = 40.0f;   // matches the SmartAI gate
-    constexpr float STR_TIMMY_CLEAR_RADIUS = 44.0f;  // clear a touch wider than tested
+    constexpr float STR_TIMMY_X = 3624.6f;
+    constexpr float STR_TIMMY_Y = -3188.0f;
+    constexpr float STR_TIMMY_Z = 130.6f;
+    constexpr float STR_TIMMY_GUARD_RADIUS = 70.0f;  // the SmartAI gate's: tested and cleared
     constexpr float STR_TIMMY_ZBAND = 12.0f;
-    // Only ARM the event once the tank is in Timmy's corner of the live side.
-    // 60yd is well outside the boss engage range (so the pre-clear owns the
-    // approach before the tank tries to pull passive Timmy) yet close enough that
-    // the near edge of his pack is engage-reachable when it arms. Measured to his
-    // static spawn, so it needs no loaded creature. WHY the gate exists: unlike
-    // the ziggurat conditions (monotonic instance data that only turns true once
-    // the tank is already at the chamber), this is a CREATURE-PRESENCE test that
-    // reads true from the moment the map's grids load — i.e. with the tank still
-    // at the instance entrance. A due conditional event drives immediately, and
-    // the executor's ClearRadius step, evaluated from that far position, finds no
-    // reachable hostile and reports Done — latching the event "complete" before
-    // the tank has moved (the "Timmy room already cleared at the entrance" bug).
-    // Proximity-gating the condition keeps it un-due until the tank is actually
-    // there, exactly like the ziggurats.
-    constexpr float STR_TIMMY_NEAR = 60.0f;
+    // Armed only near his spawn: the guard is a creature-presence test that is true from the moment the grids load, and
+    // a ClearRadius step run from the entrance finds nothing reachable and latches the event done. 90 yd is past the
+    // farthest guard (68.8 yd), so a leader on his way to it stays inside.
+    constexpr float STR_TIMMY_NEAR = 90.0f;
 
-    // DUE while the tank is near Timmy AND he is still gated: any Crimson pack
-    // member alive within 40yd of him. Reads false once they're cleared (he
-    // activates), he's gone, or the tank is not yet in his corner — so the event
-    // fires exactly in the "at Timmy, pack still up" window and latches on clear.
-    bool StrTimmyGated(Player* bot, AiObjectContext* /*context*/)
+    // Where the pack's state can be judged: the arming distance (dungeons WJ19).
+    bool StrTimmyCorner(Player* bot, AiObjectContext* /*context*/)
     {
-        if (!bot ||
-            bot->GetDistance(STR_TIMMY_X, STR_TIMMY_Y, STR_TIMMY_Z) > STR_TIMMY_NEAR)
+        return bot && bot->GetDistance(STR_TIMMY_X, STR_TIMMY_Y, STR_TIMMY_Z) <= STR_TIMMY_NEAR;
+    }
+
+    // DUE while the tank is near Timmy and one of the guard lives within the gate's radius of him. Reads false once
+    // they are dead (he comes out), he is gone, or the tank is not yet near.
+    bool StrTimmyGated(Player* bot, AiObjectContext* context)
+    {
+        if (!StrTimmyCorner(bot, context))
             return false;  // not in Timmy's corner yet — don't arm from afar
         Creature* timmy = DcTargeting::FindLiveCreatureOnMap(bot, STR_TIMMY);
         if (!timmy)
             return false;  // grid not streamed in yet, or Timmy already dead
-        return timmy->FindNearestCreature(STR_CRIMSON_GUARDSMAN, STR_TIMMY_TEST_RADIUS, /*alive*/ true) ||
-               timmy->FindNearestCreature(STR_CRIMSON_CONJUROR, STR_TIMMY_TEST_RADIUS, /*alive*/ true) ||
-               timmy->FindNearestCreature(STR_CRIMSON_GALLANT, STR_TIMMY_TEST_RADIUS, /*alive*/ true);
+        return timmy->FindNearestCreature(STR_CRIMSON_GUARDSMAN, STR_TIMMY_GUARD_RADIUS, /*alive*/ true) ||
+               timmy->FindNearestCreature(STR_CRIMSON_CONJUROR, STR_TIMMY_GUARD_RADIUS, /*alive*/ true) ||
+               timmy->FindNearestCreature(STR_CRIMSON_INITIATE, STR_TIMMY_GUARD_RADIUS, /*alive*/ true) ||
+               timmy->FindNearestCreature(STR_CRIMSON_GALLANT, STR_TIMMY_GUARD_RADIUS, /*alive*/ true);
     }
 }
 
@@ -396,9 +386,10 @@ void RegisterStratholmeEvents(std::vector<DungeonEvent>& out)
     // boss anchor engages him. See the StrTimmyGated note.
     out.push_back(EventBuilder(329, 6, "Timmy the Cruel (clear his pack)")
                       .Conditional(&StrTimmyGated)
+                      .JudgedFrom(&StrTimmyCorner)
                       .PanelBeforeBoss(STR_TIMMY)
                       .ClearRadius(STR_TIMMY_X, STR_TIMMY_Y, STR_TIMMY_Z,
-                                   STR_TIMMY_CLEAR_RADIUS, STR_TIMMY_ZBAND)
+                                   STR_TIMMY_GUARD_RADIUS, STR_TIMMY_ZBAND)
                       .Build());
 
     out.push_back(EventBuilder(329, 1, "Ziggurat 1 acolytes (Baroness)")

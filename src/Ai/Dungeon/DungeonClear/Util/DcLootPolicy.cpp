@@ -201,6 +201,27 @@ bool DcLootPolicy::MaybeGiveUpCampedLoot(PlayerbotAI* botAI, uint32 campTimeoutM
     campGuid = ObjectGuid::Empty;
     return true;
 }
+// Dungeon-clear stops for creature CORPSES that hold loot the bot would take, and (only when IgnoreChests is off) for
+// genuine treasure CHESTS; everything else is skipped so the bot never detours onto it.
+bool DcLootPolicy::WorthStop(PlayerbotAI* botAI, LootObject const& target, uint32 minQuality, bool ignoreChests)
+{
+    // A corpse. Worth a stop only if it carries loot this bot can actually take (above the quality floor, not locked in
+    // someone else's roll). A skinnable-only corpse has no normal loot here, so CorpseHasTakeableLoot is false and it
+    // is skipped like a gathering node: the bot does not stop merely to skin.
+    if (Creature* const creature = botAI->GetCreature(target.guid))
+        return CorpseHasTakeableLoot(botAI->GetBot(), creature, minQuality);
+    // A gameobject. With IgnoreChests on (the default) no world object is ever worth a detour, EXCEPT an encounter
+    // chest, which holds a boss's whole reward (see DcEncounterChests). With it off, stop only for real chests.
+    // Herbalism / mining gathering veins are also chest-type gameobjects, but are gated by a profession-skill lock
+    // (skillId carries that profession), so exclude them; every non-chest gameobject (fishing hole, lever, quest
+    // object) is excluded by type.
+    if (GameObject* const go = botAI->GetGameObject(target.guid))
+        return (!ignoreChests || DcEncounterChests::IsEncounterChest(go->GetEntry())) &&
+               go->GetGoType() == GAMEOBJECT_TYPE_CHEST && target.skillId != SKILL_HERBALISM &&
+               target.skillId != SKILL_MINING;
+    return false;  // loose item loot or an unresolvable guid: not a corpse or chest
+}
+
 bool DcLootPolicy::MaybeSkipUnworthyLoot(PlayerbotAI* botAI)
 {
     if (!botAI)
@@ -254,38 +275,7 @@ bool DcLootPolicy::MaybeSkipUnworthyLoot(PlayerbotAI* botAI)
         if (target.guid.IsEmpty())
             break;  // nothing left to judge
 
-        // Classify the next pickup. Dungeon-clear stops for creature CORPSES
-        // that hold loot we'd take, and (only when IgnoreChests is off) for
-        // genuine treasure CHESTS; everything else is skipped so the bot never
-        // detours onto it.
-        bool keep = false;
-        if (Creature* creature = botAI->GetCreature(target.guid))
-        {
-            // A corpse. Worth a stop only if it carries loot this bot can
-            // actually take (above the quality floor, not locked in someone
-            // else's roll). A skinnable-only corpse has no normal loot here, so
-            // CorpseHasTakeableLoot is false and it is skipped like a gathering
-            // node — the bot does not stop merely to skin.
-            keep = CorpseHasTakeableLoot(bot, creature, minQuality);
-        }
-        else if (GameObject* go = botAI->GetGameObject(target.guid))
-        {
-            // A gameobject. With IgnoreChests on (the default) no world object
-            // is ever worth a detour — the bot stops only for corpses — EXCEPT an
-            // encounter chest, which holds a boss's whole reward (the Chest of the
-            // Seven was being skipped like trash; see DcEncounterChests). With it
-            // off, stop only for real chests. Herbalism / mining gathering veins
-            // are also chest-type gameobjects, but are gated by a profession-
-            // skill lock — skillId carries that profession — so exclude them;
-            // every non-chest gameobject (fishing hole, lever, quest object) is
-            // excluded by type.
-            keep = (!ignoreChests || DcEncounterChests::IsEncounterChest(go->GetEntry())) &&
-                   go->GetGoType() == GAMEOBJECT_TYPE_CHEST &&
-                   target.skillId != SKILL_HERBALISM && target.skillId != SKILL_MINING;
-        }
-        // else: loose item loot or an unresolvable guid -> not a corpse or chest.
-
-        if (keep)
+        if (WorthStop(botAI, target, minQuality, ignoreChests))
             break;  // nearest is worth a stop -> let the loot pipeline run
 
         // Not a corpse-with-loot or a chest -> blacklist + strip now so the loot

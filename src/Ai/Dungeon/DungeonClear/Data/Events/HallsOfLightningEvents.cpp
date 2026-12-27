@@ -246,9 +246,9 @@ void RegisterHallsOfLightningRoute()
             { 1327.91f,  -78.21f, 29.66f, 0, ToFlag(AnchorFlag::NO_STOP) },  //  7
             { 1330.26f,  -94.04f, 23.99f, 0, ToFlag(AnchorFlag::NO_STOP) },  //  8
             // --- the pit floor, z 23.88, south along the central walkway ----
-            // The walkway is the strip between two NAV_SLIME moats (x 1278-1306
-            // and x 1354-1382; see the DcNavPenaltyRegistry rows). It is 41yd
-            // wide at its narrowest and these anchors hug its middle.
+            // The walkway is raised above the floor on both sides of it. It is
+            // 41yd wide at its narrowest and these anchors hug its middle. The
+            // pit's liquid is lava, which the search leaves out by itself.
             //
             // Anchor 9 passes the pit-level archway GO 191416 at
             // (1332.2, -115.8, 24.7). NOT flagged DOOR_AHEAD: it spawns state 0

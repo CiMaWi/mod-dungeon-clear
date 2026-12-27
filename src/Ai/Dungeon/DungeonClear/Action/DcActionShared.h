@@ -20,6 +20,7 @@
 #include <unordered_set>
 
 #include "Define.h"
+#include "GroupPurposeRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWalkOutRules.h"
 
@@ -126,15 +127,18 @@ namespace DcActionShared
         float  maxRange;
     };
 
-    // Resolve the per-class pull opener to a spell id the TANK has trained, or
+    // Resolve the opener for `target` to a spell id the TANK has trained, or
     // nullopt. Used by the engage walk-in (EngageDirect) and the advanced pull.
-    std::optional<ResolvedPullSpell> ResolvePullSpell(PlayerbotAI* botAI, Player* bot);
+    std::optional<ResolvedPullSpell> ResolvePullSpell(PlayerbotAI* botAI, Player* bot, Unit* target);
 
     // The one success reason: DisableDungeonClear called with exactly this
     // string means the run ended because every boss died. Shared so the
     // all-cleared action and the `.dc test` harness classifier can never
     // drift apart on the wording.
     inline constexpr char kReasonAllCleared[] = "All bosses cleared!";
+    // A member is not coming back and too few are left to go on (dungeons-4 WJ1b)
+    inline constexpr char kReasonShortHanded[] =
+        "A member is not coming back and too few are left \xe2\x80\x94 dungeon clear ended.";
 
     // The source of the event a start from outside the party hands `dc on` (StartPartyRun: the console's `.dc start
     // <bot>`, dungeons WD1b): it has no owner, and
@@ -162,11 +166,12 @@ namespace DcActionShared
 
     // What StartPartyRun did: `started` when the run goes (started now or already running); `text` the console's
     // reply after the bot's name: `ok, leader=X map=M instance=I together=N/M`, `ok, already running, ...` or
-    // `refused: <why>`.
+    // `refused: <why>`, then with its word (dungeons-4 WJ23b).
     struct PartyStart
     {
         bool started = false;
         std::string text;
+        GroupPurposeRules::StartWord word = GroupPurposeRules::StartWord::None;
     };
 
     // World thread: starts the run of `bot`'s party (AcceptsParty) as a member's `dc on` would, from outside the
@@ -223,6 +228,11 @@ namespace DcActionShared
     // Every end but None tells the party's dungeon purpose (DcRunRowRules::OutcomeOf).
     void DisableDungeonClear(PlayerbotAI* botAI, std::string const& reason, DcRunRowRules::End end,
                              char const* cause = nullptr);
+
+    // The party cannot go on: `row` (a `stuck ...` word) at the run's place, written on the run's owner. `required`:
+    // the run ends failed with `say` and `cause`, and the party walks out.
+    void EndStuckRun(Player* bot, PlayerbotAI* botAI, std::string const& row, bool required, std::string const& say,
+                     char const* cause);
 
     // Mode stays enabled; set a stall reason the fallback trigger / `dc status`
     // read, announced once per reason change.

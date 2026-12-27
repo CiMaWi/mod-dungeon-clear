@@ -140,12 +140,43 @@ void CaseKeep()
     Check(held.size() == kHeldMax && std::count_if(held.begin(), held.end(), [](Held const& h) { return !h.pull; }) == 1,
           "a creature decided again is kept twice");
 }
+
+// A pack of two melee and two casters spread within reach of each other: cover whichever member is pulled
+void CaseShooters()
+{
+    struct Spawn
+    {
+        float x;
+        bool ranged;
+    };
+    std::vector<Spawn> const pack = {{0.0f, false}, {4.0f, false}, {8.0f, true}, {11.0f, true}, {60.0f, true}};
+    auto const around = [&pack](std::size_t pulled, bool casters)
+    {
+        std::vector<PackMember> members;
+        for (std::size_t i = 0; i < pack.size(); ++i)
+        {
+            float const dist = pack[i].x > pack[pulled].x ? pack[i].x - pack[pulled].x : pack[pulled].x - pack[i].x;
+            members.push_back({i == pulled, dist, 0.0f, casters && pack[i].ranged});
+        }
+        return Shooters(members, 12.0f, 10.0f);
+    };
+    for (std::size_t pulled = 0; pulled < 4; ++pulled)
+    {
+        Check(around(pulled, true) == std::vector<std::size_t>{2, 3},
+              "pulled " + std::to_string(pulled) + ": the pack's casters are not both named");
+        Check(around(pulled, false).empty(), "a pack of melee alone asks for cover");
+    }
+    Check(Shooters({{true, 0.0f, 0.0f, true}}, 12.0f, 10.0f).size() == 1, "a lone caster is not named");
+    Check(Shooters({{true, 40.0f, 0.0f, true}}, 12.0f, 10.0f).size() == 1, "a formation member far off is not named");
+    Check(Shooters({{false, 5.0f, -30.0f, true}}, 12.0f, 10.0f).empty(), "a caster on another floor is named");
+}
 }  // namespace
 
 int main()
 {
     CaseDecide();
     CaseKeep();
+    CaseShooters();
     std::cout << "dc-way-pull-rules: " << passed << " passed, " << failed << " failed\n";
     return failed ? 1 : 0;
 }

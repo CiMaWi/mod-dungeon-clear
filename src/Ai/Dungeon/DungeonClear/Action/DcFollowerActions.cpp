@@ -337,7 +337,7 @@ bool DungeonClearFollowTankAction::YieldsToLoot()
     // IsAnyPartyMemberLooting true, stalling the whole party on it.
     DcLootPolicy::MaybeGiveUpCampedLoot(botAI, DC_LOOT_CAMP_TIMEOUT_MS, DC_LOOT_GIVEUP_TTL_MS);
     DcLootClockRules::Clock& lootClock = context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get().lootClock;
-    bool const lootYield = AI_VALUE(bool, DcKey::Stock::HasAvailableLoot) || AI_VALUE(bool, DcKey::Stock::CanLoot);
+    bool const lootYield = DcPartyState::YieldsToOwnLoot(bot, lootClock.armed);
     uint32 const lootNow = getMSTime();
     DcLootClockRules::Result const lootClockResult =
         DcLootClockRules::Step(lootClock, lootNow, lootYield, DC_LOOT_YIELD_TIMEOUT_MS);
@@ -876,7 +876,7 @@ bool DungeonClearCampHoldActionBase::Execute(Event /*event*/)
         DcLootPolicy::MaybeSkipUnworthyLoot(botAI);
         DcLootPolicy::MaybeGiveUpCampedLoot(botAI, DC_LOOT_CAMP_TIMEOUT_MS, DC_LOOT_GIVEUP_TTL_MS);
         DcLootClockRules::Clock& lootClock = context->GetValue<DcApproachState&>(DcKey::ApproachState)->Get().lootClock;
-        bool const lootYield = AI_VALUE(bool, DcKey::Stock::HasAvailableLoot) || AI_VALUE(bool, DcKey::Stock::CanLoot);
+        bool const lootYield = DcPartyState::YieldsToOwnLoot(bot, lootClock.armed);
         uint32 const nowMs = getMSTime();
         DcLootClockRules::Result const lootClockResult =
             DcLootClockRules::Step(lootClock, nowMs, lootYield, DC_LOOT_YIELD_TIMEOUT_MS);
@@ -1447,7 +1447,9 @@ bool DungeonClearAssistCampActionBase::Execute(Event /*event*/)
         bot->SetSelection(target->GetGUID());
         context->GetValue<Unit*>(DcKey::Stock::CurrentTarget)->Set(target);
     }
-    if (!bot->IsInCombat())
+    // With the target itself: a fight with something else leaves a far target one the engine drops, seeded again each
+    // tick
+    if (!bot->IsInCombatWith(target))
         bot->SetInCombatWith(target);
 
     // This action is registered under two names — "...assist camp combat" runs in the
@@ -2407,10 +2409,22 @@ bool DungeonClearRezPartyAction::Execute(Event /*event*/)
         if (!bot->isMoving())
             DcMovement::ClearMovementWait(bot);
 
-        DcMoveTo(target->GetMapId(), target->GetPositionX(), target->GetPositionY(),
-                 target->GetPositionZ(), /*idle*/ false, /*react*/ false,
-                 /*normal_only*/ false, /*exact_waypoint*/ false,
-                 MovementPriority::MOVEMENT_COMBAT);
+        // The run's owner rests its own run during a riser's hold, and DcMoveTo refuses every move of a paused run:
+        // the raise is the one walk that goes on through this pause. The class's own raise walks only to a body in
+        // sight within twice the spell distance (dungeons-4 WJ20b).
+        if (plan.riserHold && !DcMovement::DcMovementAllowed(botAI))
+        {
+            DcMovement::ResolveEscortConflict(bot);
+            DcRawMoveTo(target->GetMapId(), target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(),
+                        /*idle*/ false, /*react*/ false, /*normal_only*/ false, /*exact_waypoint*/ false,
+                        MovementPriority::MOVEMENT_COMBAT, /*lessDelay*/ false, /*backwards*/ false,
+                        /*ignoreEnemyTargets*/ true);
+        }
+        else
+            DcMoveTo(target->GetMapId(), target->GetPositionX(), target->GetPositionY(),
+                     target->GetPositionZ(), /*idle*/ false, /*react*/ false,
+                     /*normal_only*/ false, /*exact_waypoint*/ false,
+                     MovementPriority::MOVEMENT_COMBAT);
 
         // OWN THE TICK whatever MoveTo returned — a duplicate-destination refusal
         // means the glide we want is already running, not that we have nothing to

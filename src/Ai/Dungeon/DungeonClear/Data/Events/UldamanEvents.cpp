@@ -101,6 +101,15 @@ namespace
     constexpr float  ULD_ARCH_ALTAR_Y = 269.05f;
     constexpr float  ULD_ARCH_ALTAR_Z = -52.15f;
 
+    // Judged when Ironaya is the next boss and the seal is found (dungeons WJ19).
+    bool UldamanIronayaJudged(Player* bot, AiObjectContext* context)
+    {
+        std::optional<DungeonBossInfo> const next =
+            context->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Get();
+        return next.has_value() && next->entry == ULD_IRONAYA &&
+               bot->FindNearestGameObject(ULD_SEAL_DOOR, ULD_SCAN) != nullptr;
+    }
+
     // Activation: due while the party is near the still-shut seal and Ironaya is
     // present (always spawned, just sealed). Latches DONE on completion, and also
     // reads false the instant the seal opens, so it fires exactly once.
@@ -183,6 +192,7 @@ void RegisterUldamanEvents(std::vector<DungeonEvent>& out)
 {
     out.push_back(EventBuilder(70, 1, "Unseal Ironaya (Seal of Khaz'Mul)")
                       .Conditional(&UldamanIronayaSeal)
+                      .JudgedFrom(&UldamanIronayaJudged)
                       // Render in the panel just before Ironaya (cosmetic; does not
                       // affect engine ordering — the seal is opened on her gate).
                       .PanelBeforeBoss(ULD_IRONAYA)

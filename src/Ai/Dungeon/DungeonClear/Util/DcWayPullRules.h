@@ -84,6 +84,30 @@ namespace DcWayPullRules
             held.erase(held.begin());
         held.push_back({guid, pull});
     }
+
+    // The pulled creature's pack as the camp has to answer it (dungeons-4 WJ21): whichever member is pulled, the others
+    // come along, and each that shoots has to lose sight of the camp.
+    struct PackMember
+    {
+        bool bound = false;       // the pulled creature itself, or spawned in a formation or a linked pair with it
+        float dist2dYd = 0.0f;    // to the pulled creature
+        float dzYd = 0.0f;        // height between them
+        bool ranged = false;      // it fights from afar
+    };
+
+    // The indices of the members that come along and shoot; none: the camp needs no cover
+    inline std::vector<std::size_t> Shooters(std::vector<PackMember> const& members, float radiusYd, float floorYd)
+    {
+        std::vector<std::size_t> shooters;
+        for (std::size_t i = 0; i < members.size(); ++i)
+        {
+            PackMember const& m = members[i];
+            float const height = m.dzYd < 0.0f ? -m.dzYd : m.dzYd;
+            if (m.ranged && (m.bound || (m.dist2dYd <= radiusYd && height <= floorYd)))
+                shooters.push_back(i);
+        }
+        return shooters;
+    }
 }  // namespace DcWayPullRules
 
 #endif
