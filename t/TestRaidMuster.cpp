@@ -26,7 +26,8 @@ namespace
     constexpr std::uint32_t REBUFF = 45000;
 
     // The authored defaults (DcSettingsRegistry). armed defaults to the phase's own stamp.
-    Inputs In(bool staged, bool topped, bool rebuffDone, std::uint32_t now, std::uint32_t since, std::uint32_t armed = 0)
+    Inputs In(bool staged, bool topped, bool rebuffDone, std::uint32_t now, std::uint32_t since,
+              std::uint32_t armed = 0)
     {
         Inputs in;
         in.staged = staged;
