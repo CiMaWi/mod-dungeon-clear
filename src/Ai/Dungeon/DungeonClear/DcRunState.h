@@ -21,7 +21,6 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcChessConductor.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcHoldTraceRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeftBehindRules.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcProgressWatchdog.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunProgress.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
@@ -683,18 +682,6 @@ struct DcRunState
     // the stone coordinates are right.
     uint32 chainFalls = 0;
 
-    // Blackfathom Deeps' Forgotten Pool exit (BlackfathomDeepsEvents.cpp): the
-    // swim leg from where the tank fell in to the ramp, its cursor, progress
-    // watchdog and wedge count. Built on the event's first tick, dropped when it
-    // ends. `poolExits` counts the climbs this run, published as the `poolExits`
-    // test extra.
-    std::vector<G3D::Vector3> poolExitLeg;
-    uint32 poolExitCursor = 0;
-    uint32 poolExitWedges = 0;
-    DcProgressWatchdog poolExitWatch;
-    uint32 poolExitDriveMs = 0;  // getMSTime() of the climb's last tick
-    uint32 poolExits = 0;
-
     // Stratholme's trap-alley pit rescues this run (StratholmeEvents.cpp,
     // DcStratTrapAlley.h), published as the `stratPitRescues` test extra.
     uint32 stratPitRescues = 0;
@@ -702,14 +689,6 @@ struct DcRunState
     // Karazhan's library-pit rescues this run (KarazhanEvents.cpp,
     // DcKaraLibraryPit.h), published as the `karaPitRescues` test extra.
     uint32 karaPitRescues = 0;
-
-    void ClearPoolExit()
-    {
-        poolExitLeg.clear();
-        poolExitCursor = 0;
-        poolExitWedges = 0;
-        poolExitWatch.Reset();
-    }
 
     void BumpEventProgress() { ++eventProgressSeq; }
 

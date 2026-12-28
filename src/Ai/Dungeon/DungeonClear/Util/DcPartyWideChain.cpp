@@ -26,10 +26,8 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcGrantRow.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcRawPathDrive.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
-#include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
 
 namespace
 {
@@ -38,18 +36,11 @@ namespace
     // A launched Jump that has neither landed nor is still moving after this
     // long is re-issued (the arc ended short, or the bot slid off its target).
     constexpr uint32 DC_CHAIN_JUMP_RETRY_MS = 4000;
+    // A walk that was refused or ended short is asked for again after this long: a refusal can cost milliseconds.
+    constexpr uint32 DC_CHAIN_WALK_RETRY_MS = 1000;
     // Wedges per step before the step is given up (a stall / the fall handler
     // for a chain with a fall volume).
     constexpr uint32 DC_CHAIN_MAX_WEDGES = 2;
-
-    DcRawPathDrive::Params PathParams()
-    {
-        // A land polyline (the rim) is walked at run speed over short hops;
-        // consume points tighter so a 1yd-wide rim is followed faithfully.
-        DcRawPathDrive::Params p;
-        p.pointReached = 2.0f;
-        return p;
-    }
 
     // The run owner's state, for the fall counter (published to the record).
     DcRunState* LeaderRun(Player* bot)
@@ -113,70 +104,18 @@ namespace
         return bot->GetExactDist(x, y, z) <= radius;
     }
 
-    DcPartyWideChain::StepOutcome DriveMoveTo(Player* bot, EventStep const& step)
+    DcPartyWideChain::StepOutcome DriveMoveTo(Player* bot, EventStep const& step, DcChainState& st, uint32 now)
     {
         float const radius = step.radius > 0.0f ? step.radius : DC_CHAIN_MOVE_RADIUS;
         if (Within(bot, step.x, step.y, step.z, radius))
             return DcPartyWideChain::StepOutcome::Done;
-        if (!bot->isMoving())
+        if (!bot->isMoving() && (!st.walkIssuedMs || now - st.walkIssuedMs >= DC_CHAIN_WALK_RETRY_MS))
         {
+            st.walkIssuedMs = now;
             DcMovement::ClearMovementWait(bot);
             bot->GetMotionMaster()->MovePoint(0, step.x, step.y, step.z, FORCED_MOVEMENT_NONE,
                                               0.0f, 0.0f, /*generatePath*/ true, false);
         }
-        return DcPartyWideChain::StepOutcome::Running;
-    }
-
-    DcPartyWideChain::StepOutcome DriveRawPath(Player* bot, PlayerbotAI* botAI,
-                                               DungeonEvent const& ev, EventStep const& step,
-                                               DcChainState& st, uint32 now)
-    {
-        using namespace DcRawPathDrive;
-        float const radius = step.radius > 0.0f ? step.radius : DC_CHAIN_MOVE_RADIUS;
-        G3D::Vector3 const pos(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
-        MotionMaster* mm = bot->GetMotionMaster();
-        bool const splineRunning =
-            mm && mm->GetCurrentMovementGeneratorType() == ESCORT_MOTION_TYPE && bot->isMoving();
-
-        Decision const d = Step(step.path, st.cursor, pos, radius, splineRunning, now, st.watch,
-                                PathParams());
-        st.cursor = d.cursor;
-        switch (d.verdict)
-        {
-            case Verdict::Arrived:
-                DcMovement::ResolveEscortConflict(bot);
-                return DcPartyWideChain::StepOutcome::Done;
-            case Verdict::InFlight:
-                return DcPartyWideChain::StepOutcome::Running;
-            case Verdict::OffLeg:
-                LOG_INFO("playerbots.dungeonclear",
-                         "[DC:{}] chain '{}': {:.0f}yd off the authored polyline at point {} -> abandoning",
-                         bot->GetName(), ev.name, (pos - step.path[st.cursor]).length(), st.cursor);
-                return DcPartyWideChain::StepOutcome::Stalled;
-            case Verdict::Wedged:
-                ++st.wedges;
-                st.watch.Reset();
-                LOG_INFO("playerbots.dungeonclear",
-                         "[DC:{}] chain '{}': no 3D progress toward point {} for 6s (wedge {} of {}) -> {}",
-                         bot->GetName(), ev.name, st.cursor, st.wedges, DC_CHAIN_MAX_WEDGES,
-                         st.wedges >= DC_CHAIN_MAX_WEDGES ? "giving up" : "re-issuing the spline");
-                if (st.wedges >= DC_CHAIN_MAX_WEDGES)
-                    return DcPartyWideChain::StepOutcome::Stalled;
-                DcMovement::ResolveEscortConflict(bot);
-                [[fallthrough]];
-            case Verdict::Issue:
-                break;
-        }
-
-        // Spline window from the cursor: [live pos, remaining points...] with the
-        // authored Z verbatim (no UpdateAllowedPositionZ, no navmesh).
-        Movement::PointsArray pts;
-        pts.push_back(pos);
-        for (size_t i = st.cursor;
-             i < step.path.size() && pts.size() < DungeonPathFollower::MAX_SPLINE_WINDOW_POINTS; ++i)
-            pts.push_back(step.path[i]);
-        if (!DcMovement::SplinePath(botAI, pts))
-            return DcPartyWideChain::StepOutcome::Stalled;
         return DcPartyWideChain::StepOutcome::Running;
     }
 
@@ -207,7 +146,7 @@ namespace
             // If it is no longer reachable, the authored step timeout stalls
             // the crossing instead of launching from the wrong floor.
             EventStep const& takeoff = ev.steps[st.stepIndex - 1];
-            if (DriveMoveTo(bot, takeoff) != DcPartyWideChain::StepOutcome::Done)
+            if (DriveMoveTo(bot, takeoff, st, now) != DcPartyWideChain::StepOutcome::Done)
                 return DcPartyWideChain::StepOutcome::Running;
         }
         if (st.jumpIssuedMs)
@@ -328,7 +267,7 @@ DcPartyWideChain::StepOutcome DcPartyWideChain::DriveStep(Player* bot, Playerbot
         {
             // A walk that never arrives has no watchdog of its own (dungeons WJ10). With a person in the party it goes
             // on: they see it and help.
-            StepOutcome const walked = DriveMoveTo(bot, step);
+            StepOutcome const walked = DriveMoveTo(bot, step, st, now);
             uint32 const bound = step.timeoutMs ? step.timeoutMs : DcEventStallRules::kWalkBoundMs;
             if (walked != StepOutcome::Running ||
                 CheckStepBound(st, bound, now, DungeonEventExecutor::EventStaleGapMs()) != StepOutcome::Stalled ||
@@ -340,8 +279,6 @@ DcPartyWideChain::StepOutcome DcPartyWideChain::DriveStep(Player* bot, Playerbot
                      bot->GetExactDist(step.x, step.y, step.z));
             return StepOutcome::Stalled;
         }
-        case EventStepKind::RawPath:
-            return DriveRawPath(bot, botAI, ev, step, st, now);
         case EventStepKind::Jump:
             return DriveJump(bot, ev, step, st, now);
         default:

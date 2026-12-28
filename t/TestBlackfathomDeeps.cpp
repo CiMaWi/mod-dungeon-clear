@@ -14,14 +14,11 @@
 #include "Ai/Dungeon/DungeonClear/Data/DungeonEventRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
 #include "Ai/Dungeon/DungeonClear/Overrides/BossRosterRegistry.h"
-#include "Ai/Dungeon/DungeonClear/Overrides/ObjectiveHookRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPartyWideChain.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcPoolExitDecision.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcRawPathDrive.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
 
 // Blackfathom Deeps (map 48): the pure kernels behind the party-wide chains
-// (the raw-path cursor, the follower release rule, the fall volume, the
+// (the follower release rule, the fall volume, the
 // pooled-spawn resolution) and the shape of the
 // seven authored events + the roster patch.
 
@@ -34,12 +31,6 @@ namespace
         DungeonEvent const* ev = DungeonEventRegistry::Find(BFD, id);
         EXPECT_NE(ev, nullptr) << "map 48 event " << id << " is not registered";
         return ev;
-    }
-
-    std::vector<G3D::Vector3> Line()
-    {
-        return {G3D::Vector3(0, 0, 0), G3D::Vector3(10, 0, 0), G3D::Vector3(20, 0, 0),
-                G3D::Vector3(30, 0, 0)};
     }
 
     struct WaveCreature
@@ -82,79 +73,9 @@ namespace
     }
 }
 
-// --- DcRawPathDrive ---------------------------------------------------------
-
-TEST(DcRawPathDrive, FirstTickIssuesFromTheCursorAndArmsTheWatch)
-{
-    DcProgressWatchdog w;
-    auto const d = DcRawPathDrive::Step(Line(), 0, G3D::Vector3(-5, 0, 0), 3.0f, /*spline*/ false, 1000, w);
-    EXPECT_EQ(d.verdict, DcRawPathDrive::Verdict::Issue);
-    EXPECT_EQ(d.cursor, 0u);
-    EXPECT_EQ(w.lastProgressMs, 1000u);
-}
-
-TEST(DcRawPathDrive, CursorAdvancesPastReachedPointsAndRearmsPerPoint)
-{
-    DcProgressWatchdog w;
-    DcRawPathDrive::Step(Line(), 0, G3D::Vector3(-5, 0, 0), 3.0f, false, 1000, w);
-    // Standing on point 1 (10,0,0): points 0 and 1 are consumed, the cursor
-    // moves to 2, and the watchdog is re-armed for the new point.
-    auto const d = DcRawPathDrive::Step(Line(), 0, G3D::Vector3(10.5f, 0, 0), 3.0f, true, 3000, w);
-    EXPECT_EQ(d.cursor, 2u);
-    EXPECT_EQ(d.verdict, DcRawPathDrive::Verdict::InFlight);
-    EXPECT_EQ(w.lastProgressMs, 3000u);
-}
-
-TEST(DcRawPathDrive, LastPointIsNeverConsumedShortOfTheArriveRadius)
-{
-    DcProgressWatchdog w;
-    // 2.9yd from the last point with pointReached 3 but arriveRadius 1.5: the
-    // leg is NOT done and the cursor stays on the last point.
-    auto const d = DcRawPathDrive::Step(Line(), 3, G3D::Vector3(27.1f, 0, 0), 1.5f, false, 1000, w);
-    EXPECT_NE(d.verdict, DcRawPathDrive::Verdict::Arrived);
-    EXPECT_EQ(d.cursor, 3u);
-    auto const e = DcRawPathDrive::Step(Line(), 3, G3D::Vector3(29.0f, 0, 0), 1.5f, false, 1000, w);
-    EXPECT_EQ(e.verdict, DcRawPathDrive::Verdict::Arrived);
-}
-
-TEST(DcRawPathDrive, ArrivedIsIdempotentFromAnyCursor)
-{
-    DcProgressWatchdog w;
-    auto const d = DcRawPathDrive::Step(Line(), 0, G3D::Vector3(30, 0.5f, 0), 3.0f, false, 1000, w);
-    EXPECT_EQ(d.verdict, DcRawPathDrive::Verdict::Arrived);
-}
-
-TEST(DcRawPathDrive, NoProgressForStuckMsIsAWedge)
-{
-    DcProgressWatchdog w;
-    DcRawPathDrive::Step(Line(), 0, G3D::Vector3(-5, 0, 0), 3.0f, false, 1000, w);
-    EXPECT_EQ(DcRawPathDrive::Step(Line(), 0, G3D::Vector3(-5, 0, 0), 3.0f, true, 6000, w).verdict,
-              DcRawPathDrive::Verdict::InFlight);
-    EXPECT_EQ(DcRawPathDrive::Step(Line(), 0, G3D::Vector3(-5, 0, 0), 3.0f, true, 7100, w).verdict,
-              DcRawPathDrive::Verdict::Wedged);
-    // Closing again (after the caller re-issued) is progress and clears the wedge.
-    w.Reset();
-    EXPECT_EQ(DcRawPathDrive::Step(Line(), 0, G3D::Vector3(-2, 0, 0), 3.0f, true, 7200, w).verdict,
-              DcRawPathDrive::Verdict::InFlight);
-}
-
-TEST(DcRawPathDrive, FarFromTheCurrentPointIsOffLeg)
-{
-    DcProgressWatchdog w;
-    auto const d = DcRawPathDrive::Step(Line(), 1, G3D::Vector3(10, 80, 0), 3.0f, false, 1000, w);
-    EXPECT_EQ(d.verdict, DcRawPathDrive::Verdict::OffLeg);
-}
-
-TEST(DcRawPathDrive, EmptyPathIsArrived)
-{
-    DcProgressWatchdog w;
-    EXPECT_EQ(DcRawPathDrive::Step({}, 0, G3D::Vector3(0, 0, 0), 3.0f, false, 1, w).verdict,
-              DcRawPathDrive::Verdict::Arrived);
-}
-
 // --- DcChainRelease ----------------------------------------------------------
 
-TEST(DcChainRelease, ReleaseAfterStepIsTheFirstJumpElseTheFirstRawPath)
+TEST(DcChainRelease, ReleaseAfterStepIsTheFirstJump)
 {
     DungeonEvent const* puzzle = Ev(6);
     ASSERT_NE(puzzle, nullptr);
@@ -252,7 +173,7 @@ TEST(DcFallVolume, ArmedFromTheFirstHopNotOnTheApproachSwim)
     move.kind = EventStepKind::MoveTo;
     chain.steps = {move, move};
     EXPECT_FALSE(DcPartyWideChain::FallArmed(chain, 1));
-    chain.steps[1].kind = EventStepKind::RawPath;
+    chain.steps[1].kind = EventStepKind::Jump;
     EXPECT_TRUE(DcPartyWideChain::FallArmed(chain, 1));
 }
 
@@ -487,7 +408,8 @@ TEST(DungeonEventBlackfathom, RosterSkipsSerrakisAndInsertsFourObjectivesInNatur
         EXPECT_EQ(found, r.entry != 4830) << r.name;
     }
     // The dive, surface and breath top-up events went with him.
-    for (uint32 id : {3u, 4u, 7u})
+    // The server's search leads out of the pool: no event for a fall into it.
+    for (uint32 id : {3u, 4u, 7u, 8u})
         EXPECT_EQ(DungeonEventRegistry::Find(BFD, id), nullptr) << id;
 }
 
@@ -498,7 +420,7 @@ TEST(DungeonEventBlackfathom, BuilderStampsPartyWideAndLastMovementOntoSteps)
                           .Persistent()
                           .PartyWide()
                           .MoveTo(0, 0, 0, 2)
-                          .RawPath({G3D::Vector3(1, 0, 0), G3D::Vector3(2, 0, 0)}, 1.5f)
+                          .MoveTo(2, 0, 0, 1.5f)
                           .Jump(3, 0, 0, 1.5f)
                           .JumpSpeedZ(5.0f)
                           .UseGO(7, 10)
@@ -512,104 +434,10 @@ TEST(DungeonEventBlackfathom, BuilderStampsPartyWideAndLastMovementOntoSteps)
     EXPECT_FALSE(ev.steps[1].lastMovementStep);
     EXPECT_TRUE(ev.steps[2].lastMovementStep);
     EXPECT_FALSE(ev.steps[3].lastMovementStep);
-    EXPECT_FLOAT_EQ(ev.steps[1].x, 2.0f) << "RawPath mirrors its last point into x/y/z";
     EXPECT_FLOAT_EQ(ev.steps[2].jumpSpeedZ, 5.0f);
     EXPECT_EQ(ev.steps[3].skipIfDataId, 4);
     EXPECT_EQ(ev.steps[3].skipIfDataValue, 3u);
-    EXPECT_TRUE(IsMovementStepKind(EventStepKind::RawPath));
     EXPECT_TRUE(IsOffMeshStepKind(EventStepKind::Jump));
     EXPECT_FALSE(IsOffMeshStepKind(EventStepKind::MoveTo));
     EXPECT_FALSE(IsMovementStepKind(EventStepKind::UseGameObject));
-}
-
-// --- the Forgotten Pool exit --------------------------------------------------
-// Positions are the sk-20261022-002111 timeouts' own (tank parked under Kelris,
-// swimming the pool) and the walkway they fell from; floors are the offline
-// navmesh/VMAP reads. A bot is "in the pool" only over deep water inside it.
-
-TEST(DcPoolExit, InPoolOnlyOverDeepWaterInsideThePool)
-{
-    DcPoolExit::Pool const& pool = DcBlackfathomDeeps::ForgottenPool();
-    // tr-...-1026's final tank position, on the pool floor under Kelris.
-    EXPECT_TRUE(DcPoolExit::InPool(pool, -808.3f, -153.0f, -36.2f, -38.4f, true));
-    // tr-...-690's, bobbing at the surface under the walkway overhang.
-    EXPECT_TRUE(DcPoolExit::InPool(pool, -818.8f, -154.5f, -29.5f, -40.0f, true));
-    // Swimming mid-pool where it fell in.
-    EXPECT_TRUE(DcPoolExit::InPool(pool, -689.9f, -55.9f, -36.6f, -37.2f, true));
-
-    // The walkway's north end: ankle-deep water at the surface level.
-    EXPECT_FALSE(DcPoolExit::InPool(pool, -770.1f, -14.5f, -31.3f, -31.3f, true));
-    // Kelris's walkway: above the surface.
-    EXPECT_FALSE(DcPoolExit::InPool(pool, -818.8f, -155.6f, -25.9f, -25.9f, true));
-    // The ramp top itself (the leg's end) is out, whatever is under it.
-    EXPECT_FALSE(DcPoolExit::InPool(pool, -740.39f, -2.38f, -31.28f, -40.0f, true));
-    // Outside the box: Aku'mai's lake, and the corridor in from Lorgus.
-    EXPECT_FALSE(DcPoolExit::InPool(pool, -848.4f, -453.9f, -33.9f, -50.0f, true));
-    EXPECT_FALSE(DcPoolExit::InPool(pool, -709.7f, 28.4f, -29.8f, -40.0f, true));
-}
-
-TEST(DcPoolExit, ADryLeaderIsNotInThePool)
-{
-    DcPoolExit::Pool const& pool = DcBlackfathomDeeps::ForgottenPool();
-    // The dry hall on the driver's own route that shares the pool's box (pathing-instances PI2): height alone put these
-    // in the pool.
-    G3D::Vector3 const dry[] = { { -719.5f, -22.2f, -37.7f }, { -723.1f, -17.8f, -37.8f }, { -720.8f, -24.3f, -37.7f },
-        { -723.1f, -71.2f, -37.7f }, { -721.9f, -6.4f, -34.3f }, { -735.8f, -55.9f, -34.2f } };
-    for (G3D::Vector3 const& p : dry)
-        EXPECT_FALSE(DcPoolExit::InPool(pool, p.x, p.y, p.z, p.z - 0.5f, false));
-}
-
-TEST(DcPoolExit, LegFollowsTheFloorCorridorOffTheFloorThenUpTheRamp)
-{
-    DcPoolExit::Pool const& pool = DcBlackfathomDeeps::ForgottenPool();
-    // pathq's floor corridor from the -1026 spot (start point first).
-    std::vector<G3D::Vector3> const corridor = {
-        {-808.3f, -153.0f, -38.4f}, {-801.6f, -110.7f, -37.8f}, {-768.0f, -64.0f, -44.2f},
-        {-760.8f, -49.1f, -40.5f},  {-746.7f, -10.9f, -35.2f}};
-    std::vector<G3D::Vector3> const leg = DcPoolExit::BuildLeg(pool, corridor);
-    // Start dropped, the four corridor points, then the ramp top (the foot is
-    // already the corridor's end, so it is not doubled).
-    ASSERT_EQ(leg.size(), 5u);
-    EXPECT_FLOAT_EQ(leg[0].x, -801.6f);
-    EXPECT_FLOAT_EQ(leg[1].z, -44.2f + pool.floorLift) << "swum off the floor";
-    for (G3D::Vector3 const& q : leg)
-        EXPECT_LE(q.z, pool.surfaceZ) << "never above the water";
-    EXPECT_EQ(leg.back(), pool.rampTop);
-    // It reaches the walkway (#0) at the user's .gps.
-    EXPECT_FLOAT_EQ(leg.back().x, -740.39f);
-    EXPECT_FLOAT_EQ(leg.back().y, -2.38f);
-}
-
-TEST(DcPoolExit, NoCorridorStillSwimsToTheFootAndUpTheRamp)
-{
-    DcPoolExit::Pool const& pool = DcBlackfathomDeeps::ForgottenPool();
-    std::vector<G3D::Vector3> const leg = DcPoolExit::BuildLeg(pool, {});
-    ASSERT_EQ(leg.size(), 2u);
-    EXPECT_FLOAT_EQ(leg[0].x, pool.rampFoot.x);
-    EXPECT_EQ(leg[1], pool.rampTop);
-    // A partial corridor that stops short gets the foot appended.
-    std::vector<G3D::Vector3> const partial = DcPoolExit::BuildLeg(
-        pool, {{-808.3f, -153.0f, -38.4f}, {-783.7f, -133.6f, -31.4f}});
-    ASSERT_EQ(partial.size(), 3u);
-    EXPECT_FLOAT_EQ(partial[1].x, pool.rampFoot.x);
-}
-
-TEST(DungeonEventBlackfathom, PoolExitIsARepeatableConditionalCustomHook)
-{
-    using namespace DcBlackfathomDeeps;
-    DungeonEvent const* ev = Ev(EVENT_POOL_EXIT);
-    ASSERT_NE(ev, nullptr);
-    EXPECT_EQ(ev->activation, EventActivation::Conditional);
-    EXPECT_TRUE(ev->condition != nullptr);
-    EXPECT_TRUE(ev->repeatable) << "a second fall must re-arm it";
-    EXPECT_TRUE(ev->stepsOwnMovement) << "the hook issues its own spline";
-    EXPECT_FALSE(ev->drivesInCombat) << "a fight in the water is the combat engine's";
-    ASSERT_EQ(ev->steps.size(), 1u);
-    EXPECT_EQ(ev->steps[0].kind, EventStepKind::Custom);
-    EXPECT_EQ(ev->steps[0].hookId, HOOK_POOL_EXIT);
-    EXPECT_EQ(ev->steps[0].timeoutMs, POOL_EXIT_TIMEOUT_MS);
-    EXPECT_TRUE(ObjectiveHookRegistry::Has(HOOK_POOL_EXIT));
-    // PanelBeforeBoss on a Repeatable event is a permanent pull hold.
-    EXPECT_EQ(ev->panelGatesBossEntry, 0u);
-    EXPECT_EQ(ev->panelSortAfterBossEntry, NPC_LORGUS_JETT);
 }

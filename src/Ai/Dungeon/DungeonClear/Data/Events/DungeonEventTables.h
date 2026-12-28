@@ -11,7 +11,6 @@
 #include <vector>
 
 #include "Ai/Dungeon/DungeonClear/Data/DungeonEventRegistry.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcPoolExitDecision.h"
 
 class Player;
 class Creature;
@@ -78,22 +77,6 @@ void RegisterBlackfathomDeepsEvents(std::vector<DungeonEvent>& out);
 // stands inside a scripted phase a reload cannot continue. Each reads its instance's data; world thread.
 bool ZulFarrakStopBoundaryHolds(Map* map);
 bool BlackfathomDeepsStopBoundaryHolds(Map* map);
-// Blackfathom Deeps (map 48) — the Forgotten Pool exit, shared with the gtests
-// (t/TestBlackfathomDeeps). The reasoning is in BlackfathomDeepsEvents.cpp.
-namespace DcBlackfathomDeeps
-{
-    constexpr uint32 EVENT_POOL_EXIT = 8;  // 3, 4, 7 were the removed Serra'kis legs
-    // Hook ids are one flat space across every dungeon; 63 is the next free one.
-    constexpr uint32 HOOK_POOL_EXIT = 63;
-    // Bound on one climb out (the Custom step's timeout): the longest floor
-    // route to the ramp is ~200yd, under a minute of swimming.
-    constexpr uint32 POOL_EXIT_TIMEOUT_MS = 120000;
-    constexpr uint32 NPC_LORGUS_JETT = 12902;
-
-    // The pool, its depth gate and the ramp out (defined beside the event).
-    DcPoolExit::Pool const& ForgottenPool();
-}
-
 // Hellfire Ramparts (map 543) final-approach gate — see HellfireRampartsEvents.cpp
 // for the measurements. Exposed so t/TestRampartsLedgeProbe can assert against the
 // real navmesh that the zone-in platform lies outside the gate; the numbers are

@@ -180,41 +180,21 @@ enum class EventStepKind : uint8
                              //
                              // `spellId` is the item's use-spell, kept (as in
                              // UseItemOnGO) for the cooldown probe and the log line.
-    RawPath,                 // Drive an AUTHORED POLYLINE verbatim — a raw
-                             // MoveSplinePath through `path`, no per-point navmesh
-                             // pathing, no UpdateAllowedPositionZ — from wherever the
-                             // bot stands to the last point. The off-mesh primitive
-                             // for a leg the navmesh does not carry: a 1yd-wide rock
-                             // rim the mesh never baked. Not for water: a MoveTo to a
-                             // point under water dives there by the server's search.
-                             // The preceding MoveTo/anchor must place the bot ON the
-                             // polyline's start; the points are then consumed by 3D
-                             // proximity (DcRawPathDrive) and the step is Done within
-                             // `radius` of the last point — idempotent across a
-                             // restart. DRIVEN by the action (DriveChainStep owns the
-                             // tick so the at-objective Hold cannot cancel the raw
-                             // spline, exactly as DropInHole); RunStep is the pure
-                             // completion gate. A watchdog re-issues the spline from
-                             // the cursor after 6s without 3D progress, and a second
-                             // wedge hands the bot to the event's fall handler, or
-                             // stalls the run where the event has none. Anchored+Persistent
-                             // only: the leg is one-way and a rewind would re-run
-                             // the MoveTo toward a start the bot can no longer reach.
 };
 
 // Pure classification of a step kind, shared by the chain driver, the follower
 // release rule and the registry lint.
-//   Movement: the bot physically travels (MoveTo / RawPath / Jump) — the steps a
+//   Movement: the bot physically travels (MoveTo / Jump) — the steps a
 //             PartyWide event has every bot execute from its own position.
-//   Off-mesh: the leg leaves the navmesh (RawPath / Jump) — one-way by nature.
+//   Off-mesh: the leg leaves the navmesh (Jump) — one-way by nature.
 inline bool IsMovementStepKind(EventStepKind k)
 {
-    return k == EventStepKind::MoveTo || k == EventStepKind::RawPath || k == EventStepKind::Jump;
+    return k == EventStepKind::MoveTo || k == EventStepKind::Jump;
 }
 
 inline bool IsOffMeshStepKind(EventStepKind k)
 {
-    return k == EventStepKind::RawPath || k == EventStepKind::Jump;
+    return k == EventStepKind::Jump;
 }
 
 // A FALL VOLUME for a PartyWide off-mesh chain (DungeonEvent::fall): the water
@@ -372,12 +352,6 @@ struct EventStep
     float  landX{0.0f};
     float  landY{0.0f};
     float  landZ{0.0f};
-
-    // --- RawPath only -----------------------------------------------------
-    // The authored polyline, driven verbatim (see EventStepKind::RawPath). The
-    // single-point x/y/z above mirror the LAST point so every x/y/z consumer
-    // (lint distance checks, the panel, the diag) sees the step's destination.
-    std::vector<G3D::Vector3> path;
 
     // --- Jump only --------------------------------------------------------
     // Vertical launch speed for MoveJump; 0 => the bot's run speed (the arc apex
@@ -731,7 +705,7 @@ struct DungeonEvent
     bool yieldsTheApproach{false};
 
     // PARTY-WIDE movement. Every BOT in the group executes the event's movement
-    // steps (MoveTo / RawPath / Jump) from its own position, the leader first and
+    // steps (MoveTo / Jump) from its own position, the leader first and
     // the followers released one at a time behind it (DcChainRelease: a follower
     // starts once the bot ahead of it has cleared the first off-mesh step, so
     // two bots never share a stone top). A verified single jump to a shared
@@ -887,10 +861,6 @@ public:
     // Final PartyWide Jump only, following a MoveTo to its takeoff pad.
     // Require a settled landing on the lower shelf with no teleport fallback.
     EventBuilder& VerifyPartyJumpBelow(float maxZ);
-    // Drive an authored polyline verbatim (see EventStepKind::RawPath): a raw
-    // spline through `pts` from wherever the bot stands, Done within
-    // `arriveRadius` (3D) of the last point.
-    EventBuilder& RawPath(std::vector<G3D::Vector3> pts, float arriveRadius = 3.0f);
     // MoveTo that GARRISONS: walk to (x,y,z) and HOLD there — re-moving back if a
     // later tick finds the bot displaced (combat pushed it off the spot) — until
     // `creatureEntry` matches `wantAlive`. Keeps the tank anchored at a staging

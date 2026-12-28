@@ -2573,13 +2573,12 @@ bool DcObjectiveArriveAction::Execute(Event /*event*/)
                 if (DriveDropInHole(step))
                     return true;
             }
-            // RawPath, and every movement step of a PARTY-WIDE chain: the same
-            // argument — the raw spline / stone hop must not be cancelled by the
+            // Every movement step of a PARTY-WIDE chain: the same
+            // argument — the stone hop must not be cancelled by the
             // Hold below. DriveChainStep returns false once the step is complete,
             // so we fall through to Drive and RunStep's gate (the straggler wait
             // on the last movement step) latches it.
-            else if (step.kind == EventStepKind::RawPath ||
-                     (ev->partyWide && IsMovementStepKind(step.kind)))
+            else if (ev->partyWide && IsMovementStepKind(step.kind))
             {
                 if (DriveChainStep(*ev, step, prog))
                     return true;

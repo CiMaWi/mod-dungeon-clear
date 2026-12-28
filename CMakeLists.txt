@@ -1038,10 +1038,10 @@ AC_ADD_CONFIG_FILE("${CMAKE_CURRENT_LIST_DIR}/conf/mod_dungeon_clear.conf.dist")
 #    from the portal and checks none crosses the Ring of Law arena floor, which
 #    is why map 230 needs no wing-tagged nav fence.)
 
-# New files added: Util/DcRawPathDrive.h, Util/DcPartyWideChain.{h,cpp},
+# New files added: Util/DcPartyWideChain.{h,cpp},
 #   Data/Events/BlackfathomDeepsEvents.cpp
 #   (Blackfathom Deeps, map 48: party-wide off-mesh chains — the authored
-#    RawPath / Jump steps every bot runs itself, with a fall volume.)
+#    Jump steps every bot runs itself, with a fall volume.)
 
 # New files added: Data/Events/ZulGurubEvents.cpp,
 #   Data/Events/TempleOfAhnQirajEvents.cpp, t/TestClassicRaids.cpp

@@ -295,14 +295,7 @@ namespace
         }
         if (!DcPartyWideChain::StragglersResolved(bot, *ev, st, nowMs))
             return StepResult::Running;
-        float lx = step.x, ly = step.y, lz = step.z;
-        if (step.kind == EventStepKind::RawPath && !step.path.empty())
-        {
-            lx = step.path.back().x;
-            ly = step.path.back().y;
-            lz = step.path.back().z;
-        }
-        PullStrandedFollowersAcross(bot, lx, ly, lz);
+        PullStrandedFollowersAcross(bot, step.x, step.y, step.z);
         DcPartyWideChain::FinishFollowerChains(bot, *ev);
         LOG_INFO("playerbots.dungeonclear",
                  "[DC:{}] chain '{}': complete — {} fall(s) this run",
@@ -760,27 +753,6 @@ StepResult DungeonEventExecutor::RunStep(Player* bot, AiObjectContext* context,
                           bot->GetName(), step.x, step.y, step.z);
             }
             return StepResult::Running;
-        }
-
-        case EventStepKind::RawPath:
-        {
-            // PURE completion gate: the polyline is driven by the action
-            // (DriveChainStep owns the tick so the at-objective Hold cannot
-            // cancel the raw spline). Done within `radius` (3D) of the last
-            // point — idempotent across a restart. For a party-wide chain the
-            // last movement step additionally waits for the followers' chains
-            // and nets the stragglers; a leader-only RawPath pulls them across
-            // on arrival like a Jump does.
-            if (step.path.empty())
-                return StepResult::Done;
-            float const radius = step.radius > 0.0f ? step.radius : DC_EVENT_MOVE_RADIUS;
-            G3D::Vector3 const& last = step.path.back();
-            if (bot->GetExactDist(last.x, last.y, last.z) > radius)
-                return StepResult::Running;
-            if (step.partyWide)
-                return FinishChainMovement(bot, context, step, prog, nowMs);
-            PullStrandedFollowersAcross(bot, last.x, last.y, last.z);
-            return StepResult::Done;
         }
 
         case EventStepKind::UseGameObject:
