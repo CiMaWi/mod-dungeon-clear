@@ -262,3 +262,16 @@ TEST(DcRaidMusterTest, AMemberThatNeverComesHoldsTheRaidToTheBoundOnly)
     EXPECT_EQ(v.phase, Phase::Ready);
     EXPECT_FALSE(v.hold);
 }
+
+// Landing matrix of 2026-12-29: the opener reached a large boss from 42.5yd, his gate stands at 38.5yd, and the raid
+// fought without its muster.
+TEST(DcRaidMusterTest, ReleasedOnlyForItsBossAndUntilTheNextFight)
+{
+    using DcRaidMusterDecision::Released;
+    constexpr std::uint32_t BOSS = 11982;
+    EXPECT_FALSE(Released(static_cast<std::uint8_t>(Phase::Idle), false, 0, BOSS));
+    EXPECT_FALSE(Released(static_cast<std::uint8_t>(Phase::Rebuffing), false, BOSS, BOSS));
+    EXPECT_TRUE(Released(static_cast<std::uint8_t>(Phase::Ready), false, BOSS, BOSS));
+    EXPECT_FALSE(Released(static_cast<std::uint8_t>(Phase::Ready), true, BOSS, BOSS));
+    EXPECT_FALSE(Released(static_cast<std::uint8_t>(Phase::Ready), false, 12118, BOSS));
+}

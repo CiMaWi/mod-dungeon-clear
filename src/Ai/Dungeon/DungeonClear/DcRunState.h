@@ -283,6 +283,9 @@ struct DcRunState
     uint32 musterRebuffIssuedMs = 0;  // getMSTime() the rebuff round was issued
     bool   musterRestOverride = false;
     bool   musterRestShort = false;   // its rest ran out of time
+    // getMSTime() since when the raid waits for health and mana between two fights (0 = it does not):
+    // DcPartyState::IsBetweenPullsReady ends the wait after DC_RAID_REST_MAX_MS.
+    uint32 raidRestSinceMs = 0;
     bool   musterFought = false;      // the leader entered a fight since the muster began
 
     // A fresh muster for `boss` (0: for whichever comes next, as after a wipe). The rest override is DcRaidMuster's.

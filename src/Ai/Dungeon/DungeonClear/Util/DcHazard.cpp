@@ -10,6 +10,8 @@
 #include "Playerbots.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Data/DcHazardRegistry.h"
+#include "Ai/Dungeon/DungeonClear/Util/DungeonClearMath.h"
+#include "Ai/Dungeon/DungeonClear/Util/DungeonClearTuning.h"
 
 #include <cmath>
 #include <limits>
@@ -202,6 +204,49 @@ DcHazard::VacateEmitter DcHazard::NearestVacate(LiveSet const& live, float px, f
     }
 
     return best;
+}
+
+DcHazard::FollowPlan DcHazard::PlanFollow(LiveSet const& live, float px, float py, float pz, float leaderX,
+                                          float leaderY, float ring)
+{
+    FollowPlan plan;
+    float nearest = std::numeric_limits<float>::max();
+    for (LiveHazard const& h : live)
+    {
+        if (h.vacateRadius <= 0.0f || !h.alive || std::fabs(h.z - pz) > h.zBand)
+            continue;
+
+        float const reach = h.vacateRadius + h.holdBand;
+        float const own = std::hypot(px - h.x, py - h.y);
+        float const leaders = std::hypot(leaderX - h.x, leaderY - h.y);
+        if ((own > reach + DC_HAZARD_ROUND_FROM_YD && leaders > reach + ring) || own >= nearest)
+            continue;
+        nearest = own;
+
+        plan.x = h.x;
+        plan.y = h.y;
+        plan.z = h.z;
+        plan.clear = reach + DC_HAZARD_ROUND_MARGIN_YD;
+        plan.goalX = leaderX;
+        plan.goalY = leaderY;
+        // The leader himself may stand at its edge, or in it on his way through: the goal is clear of it on his side
+        float const goal = plan.clear + DC_HAZARD_ROUND_MARGIN_YD;
+        if (leaders < goal)
+        {
+            float const side =
+                leaders > 0.1f ? std::atan2(leaderY - h.y, leaderX - h.x) : std::atan2(py - h.y, px - h.x);
+            plan.goalX = h.x + goal * std::cos(side);
+            plan.goalY = h.y + goal * std::sin(side);
+        }
+
+        if (DungeonClearMath::DistSqToSegment2D(h.x, h.y, px, py, plan.goalX, plan.goalY) < reach * reach)
+            plan.step = Follow::Around;
+        else if (std::hypot(px - leaderX, py - leaderY) <= ring || std::hypot(px - plan.goalX, py - plan.goalY) <= 3.0f)
+            plan.step = Follow::Stand;
+        else
+            plan.step = Follow::Close;
+    }
+    return plan;
 }
 
 // ---- the Player* entry points ----------------------------------------------

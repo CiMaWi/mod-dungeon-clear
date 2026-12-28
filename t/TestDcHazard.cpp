@@ -7,10 +7,13 @@
 #include "Ai/Dungeon/DungeonClear/Data/FightInPlaceRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 #include "Ai/Dungeon/DungeonClear/Data/DcHazardRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/DcNavPenaltyRegistry.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcEngageGeometry.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcHazard.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcIronHallDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearTuning.h"
 
@@ -1050,4 +1053,83 @@ TEST(DcHazardBlackrockDepthsTest, IronHallFollowerHoldsTheStopItsTankHolds)
     EXPECT_FALSE(DcIronHall::HoldFollow(g1.x, g1.y, g2b.x, g2b.y)) << "the tank moved on a stop";
     EXPECT_FALSE(DcIronHall::HoldFollow(g2a.x, g2a.y, 1380.5f, -677.5f)) << "the tank is crossing";
     EXPECT_FALSE(DcIronHall::HoldFollow(1380.5f, -632.6f, g2b.x, g2b.y)) << "a follower in the fire follows";
+}
+
+// tr-20261229-050541-46: the raid's leader rested at the edge of the trap's zone, the others stood on its far side. The
+// follow led them through it, the retreat led them back, and the rest lasted 701 s.
+namespace
+{
+    constexpr float kTrapX = 736.65f, kTrapY = -1176.32f, kTrapZ = -119.0f;
+    constexpr float kLeaderX = 726.4f, kLeaderY = -1168.7f;
+    constexpr float kRing = 16.4f;
+
+    DcHazard::LiveSet RaidTrap()
+    {
+        DcTrapHazard const* const t = DcHazardRegistry::FindTrap(409, 178164);
+        return {{kTrapX, kTrapY, kTrapZ, t->radius, t->zBand, t->vacateRadius, t->holdBand, t->retreatSlack, true}};
+    }
+
+    DcHazard::FollowPlan Plan(float x, float y, float leaderX = kLeaderX, float leaderY = kLeaderY)
+    {
+        return DcHazard::PlanFollow(RaidTrap(), x, y, kTrapZ, leaderX, leaderY, kRing);
+    }
+}
+
+TEST(DcHazardFollowTest, AMemberOnTheFarSideGoesRoundTheZoneAndStaysOutOfIt)
+{
+    // Each starts where the retreat puts him, 16.5yd from the trap, all round it
+    for (float bearing = 0.0f; bearing < 6.28f; bearing += 0.2f)
+    {
+        float x = kTrapX + 16.5f * std::cos(bearing), y = kTrapY + 16.5f * std::sin(bearing);
+        int steps = 0;
+        for (; steps < 20; ++steps)
+        {
+            DcHazard::FollowPlan const plan = Plan(x, y);
+            ASSERT_NE(plan.step, DcHazard::Follow::Free);
+            if (plan.step == DcHazard::Follow::Stand)
+                break;
+            float toX = plan.goalX, toY = plan.goalY;
+            if (plan.step == DcHazard::Follow::Around)
+            {
+                float const own = std::hypot(x - plan.x, y - plan.y);
+                DcEngageGeometry::OrbitStep const orbit = DcEngageGeometry::OrbitRing(
+                    DcEngageGeometry::OrbitProfile::Bystander, plan.clear, own, 0.0f, DC_ORBIT_MAX_LEG_YARDS);
+                float const at = std::atan2(y - plan.y, x - plan.x);
+                float const goal = std::atan2(plan.goalY - plan.y, plan.goalX - plan.x);
+                float const turn = std::atan2(std::sin(goal - at), std::cos(goal - at));
+                float const next = at + std::clamp(turn, -orbit.step, orbit.step);
+                toX = plan.x + orbit.radius * std::cos(next);
+                toY = plan.y + orbit.radius * std::sin(next);
+            }
+            for (int i = 1; i <= 20; ++i)
+                ASSERT_FALSE(DcHazard::PointIsInVacateBand(RaidTrap(), x + (toX - x) * i / 20.0f,
+                                                           y + (toY - y) * i / 20.0f, kTrapZ))
+                    << "bearing " << bearing << " step " << steps;
+            x = toX;
+            y = toY;
+        }
+        EXPECT_LT(steps, 20) << "bearing " << bearing;
+    }
+}
+
+TEST(DcHazardFollowTest, BesideTheLeaderHeStaysWhereverHisPlaceOnTheRingIs)
+{
+    EXPECT_EQ(Plan(734.6f, -1163.3f).step, DcHazard::Follow::Stand);
+}
+
+TEST(DcHazardFollowTest, ALeaderInTheZoneIsFollowedToTheClearGroundOnHisSide)
+{
+    DcHazard::FollowPlan const plan = Plan(760.0f, -1176.32f, kTrapX - 5.0f, kTrapY);
+    EXPECT_EQ(plan.step, DcHazard::Follow::Around);
+    EXPECT_LT(plan.goalX, kTrapX);
+    EXPECT_FALSE(DcHazard::PointIsInVacateBand(RaidTrap(), plan.goalX, plan.goalY, kTrapZ));
+}
+
+TEST(DcHazardFollowTest, AwayFromTheZoneAndOnAnotherFloorTheFollowIsFree)
+{
+    EXPECT_EQ(Plan(800.0f, -1100.0f, 790.0f, -1110.0f).step, DcHazard::Follow::Free);
+    EXPECT_EQ(DcHazard::PlanFollow(RaidTrap(), kTrapX, kTrapY, -148.0f, kLeaderX, kLeaderY, kRing).step,
+              DcHazard::Follow::Free);
+    EXPECT_EQ(DcHazard::PlanFollow({}, kTrapX, kTrapY, kTrapZ, kLeaderX, kLeaderY, kRing).step,
+              DcHazard::Follow::Free);
 }

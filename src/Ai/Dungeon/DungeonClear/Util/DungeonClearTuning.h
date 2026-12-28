@@ -532,6 +532,15 @@ constexpr uint32 DC_STUCK_TICK_LIMIT = 5;
 // unbounded travel if the ready/not-ready flicker repeats. See the note there.
 constexpr uint32 DC_PARTY_YIELD_DEBOUNCE_TICKS = 3;
 
+// The longest one rest of a raid between two fights. A raid that is still short after it does not get better where it
+// stands (raiders who burn while the healers heal them), so its leader goes on, with whoever is in reach.
+constexpr uint32 DC_RAID_REST_MAX_MS = 90 * 1000;
+
+// A raid follower goes round a zone it must leave (DcHazard::PlanFollow) from this far outside of it on, and stays this
+// far off while it does.
+constexpr float DC_HAZARD_ROUND_FROM_YD = 10.0f;
+constexpr float DC_HAZARD_ROUND_MARGIN_YD = 1.5f;
+
 // Consecutive Resnap recoveries allowed before the stuck ladder stops trusting
 // the cached route and forces a rebuild. Resnap only proves the bot's position
 // can be snapped ONTO the polyline — never that it can walk ALONG it — so a bot

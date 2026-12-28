@@ -418,6 +418,11 @@ public:
     // The raid of the leader `bot` is mustered for a boss that walks a path and lives: he looks out for him.
     static bool WatchesBossWalk(Player* bot, AiObjectContext* ctx);
 
+    // The walk-in's ranged opener may fire at `target`. At the run's next boss only once the hand-off to the at-boss
+    // gate is reached, in a raid once that gate's muster released the pull: the opener can reach further than the
+    // hand-off, and a walk-in on his trash or along his way may name him.
+    static bool OpenerMayFire(Player* bot, AiObjectContext* ctx, Unit const* target);
+
     // The leader tagged `target` from the stand. Does nothing unless it is the boss HasWalkedUp waited for.
     static void NoteTagAtStand(Player* leader, AiObjectContext* ctx, Unit const* target);
 

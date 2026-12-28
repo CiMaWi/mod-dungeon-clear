@@ -81,6 +81,13 @@ namespace DcRaidMusterDecision
                              : "mustered";
     }
 
+    // The muster stored in DcRunState (phase, fought, boss) released the pull of `boss`, and it still holds: a fight
+    // since then asks for a new one.
+    inline bool Released(std::uint8_t phase, bool fought, std::uint32_t musterBoss, std::uint32_t boss)
+    {
+        return phase == static_cast<std::uint8_t>(Phase::Ready) && !fought && musterBoss == boss;
+    }
+
     // One evaluation. The glue calls this only while a raid BOSS engage is
     // imminent (raid map, next anchor is a boss, boss resolved); Idle therefore
     // arms straight into Gathering.

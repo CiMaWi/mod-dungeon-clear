@@ -1088,6 +1088,21 @@ bool DcEngageGeometry::WatchesBossWalk(Player* bot, AiObjectContext* ctx)
            WalksInRaid(bot, DcTargeting::GetLiveBoss(bot, ctx, run.musterBossEntry));
 }
 
+bool DcEngageGeometry::OpenerMayFire(Player* bot, AiObjectContext* ctx, Unit const* target)
+{
+    if (!target || target->IsInCombat())
+        return true;
+    std::optional<DungeonBossInfo> const next =
+        ctx->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Get();
+    if (!next || next->kind != DungeonAnchorKind::Boss || DcTargeting::GetLiveBoss(bot, ctx, next->entry) != target)
+        return true;
+    if (!bot->GetMap()->IsRaid())
+        return IsAtBossEngage(bot, ctx, *next, DC_ENGAGE_RANGE);
+
+    DcRunState const& run = DcRun::Of(ctx);
+    return DcRaidMusterDecision::Released(run.musterPhase, run.musterFought, run.musterBossEntry, next->entry);
+}
+
 void DcEngageGeometry::NoteTagAtStand(Player* leader, AiObjectContext* ctx, Unit const* target)
 {
     Creature const* const live = target ? target->ToCreature() : nullptr;

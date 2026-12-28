@@ -433,10 +433,15 @@ private:
     bool YieldsToLoot();
     // Behind the tank of a running run: its transits, its camp-to-camp lag, its breadcrumbs
     bool FollowRun(Player* tank);
+    // A raid's follow near a zone its members must leave (DcHazard::PlanFollow); `yields`: this rung leaves the tick to
+    // the lower ones, so a member that stands there eats and drinks. False: nothing of the kind is near.
+    bool FollowRoundHazard(Player* tank, bool& yields);
     // The close follow beside whoever goes first, each bot at its own angle
     bool FollowFan(Player* leader);
     // The fan's distance from whom it follows: a raid's grows with its members here
     float FanDistance() const;
+
+    int8 _roundHazard = 0;  // the way round that the last tick chose (DcEngageGeometry::AggroSafeApproachPoint)
 };
 
 // ALL bots, non-combat — paired with DungeonClearRezPartyTrigger (which fires

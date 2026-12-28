@@ -451,8 +451,22 @@ bool DcPartyState::IsBetweenPullsReady(Player* bot, AiObjectContext* context, bo
         return false;
     SpreadGate const gate = GetSpreadGate(bot, context);
     RestGate const rest = GetRestGate(bot, context);
-    return IsPartyReady(bot, rest.minHp, rest.minMp, gate.maxSpread, gate.anchor,
-                        gate.maxTankGap);
+    bool const rested = IsPartyReady(bot, rest.minHp, rest.minMp, gate.maxSpread, gate.anchor, gate.maxTankGap);
+    if (!bot->GetMap() || !bot->GetMap()->IsRaid())
+        return rested;
+
+    // A raid's rest has an end (DC_RAID_REST_MAX_MS); the next fight or a full recovery starts its time anew
+    DcRunState& run = DcRun::Of(context);
+    if (rested)
+    {
+        run.raidRestSinceMs = 0;
+        return true;
+    }
+    uint32 const now = getMSTime();
+    if (!run.raidRestSinceMs)
+        run.raidRestSinceMs = now ? now : 1u;
+    return getMSTimeDiff(run.raidRestSinceMs, now) >= DC_RAID_REST_MAX_MS &&
+           IsPartyReady(bot, 0.0f, 0.0f, gate.maxSpread, gate.anchor, gate.maxTankGap);
 }
 bool DcPartyState::IsScriptedStageMustering(Player* bot, AiObjectContext* context)
 {

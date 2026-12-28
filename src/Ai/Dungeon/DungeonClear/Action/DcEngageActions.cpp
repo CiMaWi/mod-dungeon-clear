@@ -454,7 +454,7 @@ bool DungeonClearEngageActionBase::EngageDirect(Unit* target)
                 {
                     if (DungeonClearMath::OpenerInReach(distance, pick->minRange, pick->maxRange, botReach,
                                                         targetReach) &&
-                        bot->IsWithinLOSInMap(target))
+                        bot->IsWithinLOSInMap(target) && DcEngageGeometry::OpenerMayFire(bot, context, target))
                     {
                         bot->SetSelection(target->GetGUID());
                         if (botAI->CastSpell(pick->spellId, target))

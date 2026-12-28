@@ -41,6 +41,7 @@
 #include "SpellMgr.h"
 #include "Ai/Dungeon/DungeonClear/DcApproachState.h"
 #include "Ai/Dungeon/DungeonClear/Data/DcEventDoorRegistry.h"
+#include "Ai/Dungeon/DungeonClear/Data/DcHazardRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
 #include "Ai/Dungeon/DungeonClear/Data/HealLeashRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
@@ -454,6 +455,9 @@ bool DungeonClearFollowTankAction::FollowRun(Player* tank)
         return moved || (horse && horse->isMoving());
     }
 
+    if (bool yields = false; FollowRoundHazard(tank, yields))
+        return !yields;
+
     // In DYNAMIC pull mode, trail the tank at a lag distance while it scouts toward
     // the next pack and decides Leeroy vs Advanced (leader out of combat, phase
     // Idle). The tight follow bubble otherwise dragged the party onto the tank's
@@ -758,6 +762,45 @@ bool DungeonClearFollowTankAction::FollowRun(Player* tank)
     }
 
     return FollowFan(tank);
+}
+
+bool DungeonClearFollowTankAction::FollowRoundHazard(Player* tank, bool& yields)
+{
+    Map const* const map = bot->GetMap();
+    if (!map || !map->IsRaid() || !DcHazardRegistry::HasAnyHazard(map->GetId()) || tank->GetMap() != map)
+        return false;
+
+    DcHazard::FollowPlan const plan =
+        DcHazard::PlanFollow(DcHazard::Sample(bot), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+                             tank->GetPositionX(), tank->GetPositionY(), FanDistance() + CONTACT_DISTANCE);
+    if (plan.step != DcHazard::Follow::Around)
+        _roundHazard = 0;
+    if (plan.step == DcHazard::Follow::Free)
+        return false;
+
+    context->GetValue<ObjectGuid>(DcKey::FollowedTank)->RefGet() = tank->GetGUID();
+    DcFollowerLifecycle::MarkFollowing(bot->GetGUID());
+    if (plan.step == DcHazard::Follow::Stand)
+    {
+        // An installed follow would lead him to his place on the ring, in the zone or not
+        DcMovement::StopBot(bot, DcMovement::Stop::Hold);
+        yields = true;
+        return true;
+    }
+
+    Position to(plan.goalX, plan.goalY, tank->GetPositionZ());
+    if (plan.step == DcHazard::Follow::Around)
+    {
+        std::optional<Position> const round =
+            DcEngageGeometry::AggroSafeApproachPoint(bot, plan.x, plan.y, plan.z, plan.clear, plan.goalX, plan.goalY,
+                                                     &_roundHazard, DcEngageGeometry::OrbitProfile::Bystander);
+        if (!round)
+            return false;
+        to = *round;
+    }
+    return DcMoveTo(map->GetId(), to.GetPositionX(), to.GetPositionY(), to.GetPositionZ(), false, false,
+                    /*normal_only=*/false) ||
+           bot->isMoving();
 }
 
 float DungeonClearFollowTankAction::FanDistance() const

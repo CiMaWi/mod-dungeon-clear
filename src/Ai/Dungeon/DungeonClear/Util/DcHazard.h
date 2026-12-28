@@ -8,6 +8,7 @@
 
 #include "Define.h"
 
+#include <cstdint>
 #include <vector>
 
 class Player;
@@ -183,6 +184,27 @@ namespace DcHazard
     // the retreat can ask "which pulse am I in" and "which pulse would I be in
     // there" against the same sample.
     VacateEmitter NearestVacate(LiveSet const& live, float px, float py, float pz);
+
+    // How a raid's member follows its leader near a zone that members must leave. The follow's own ways (the leader's
+    // breadcrumbs, a place on the ring behind him) know nothing of the zone: they led members into it, the retreat led
+    // them out again, and the raid's rest beside it never ended.
+    enum class Follow : std::uint8_t
+    {
+        Free,    // no such zone near him or the leader: follow as ever
+        Around,  // the zone lies between them: round its centre (x, y, z), `clear` yards off, towards the goal
+        Stand,   // beside the leader: stay
+        Close    // nothing between them: straight to the goal
+    };
+    struct FollowPlan
+    {
+        Follow step{Follow::Free};
+        float x{0.0f}, y{0.0f}, z{0.0f};
+        float clear{0.0f};
+        float goalX{0.0f}, goalY{0.0f};  // the leader, or the clear ground next to him
+    };
+    // `ring`: how far from the leader the follow ends.
+    FollowPlan PlanFollow(LiveSet const& live, float px, float py, float pz, float leaderX, float leaderY,
+                          float ring);
 }
 
 #endif
