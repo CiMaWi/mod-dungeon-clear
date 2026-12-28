@@ -12,7 +12,6 @@
 #include "DcZoneLine.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcRaidMusterDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
 #include <algorithm>
@@ -1048,8 +1047,7 @@ void DcLeaderSignal::NoteLeaderEnterCombat(Player* player)
     run.leaderCombatSinceMs = now != 0 ? now : 1u;
     run.leaderFirstHitMs = 0;
     // Read at the next muster check, which no fight of the boss's own reaches.
-    if (run.musterPhase == static_cast<uint8>(DcRaidMusterDecision::Phase::Ready))
-        run.musterFought = true;
+    run.musterFought = true;
 }
 
 bool DcLeaderSignal::ShouldHoldDpsDamage(Player* bot)

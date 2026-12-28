@@ -80,6 +80,17 @@ namespace DcWalkGoal
 #endif
     }
 
+    // The bot's AI looks again this soon: out of combat it looks every 1.5 to 4.5 s by itself. Said anew in each look
+    inline void LookIn(PlayerbotAI* botAI, uint32 ms)
+    {
+#ifdef DC_HAS_WALK_GOAL
+        botAI->LookAgainIn(ms);
+#else
+        (void)botAI;
+        (void)ms;
+#endif
+    }
+
     // After a walk's order was given: it ends at that place
     inline void NoteEnd(PlayerbotAI* botAI, Position const& end)
     {

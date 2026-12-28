@@ -255,24 +255,24 @@ bool DungeonClearIdleTrigger::IsActive()
     return true;
 }
 
-bool DungeonClearAtBossTrigger::IsActive()
+char const* DungeonClearAtBossTrigger::HeldBy()
 {
     if (!IsEnabled(context, bot))
-        return false;
+        return "off";
     if (!bot || bot->isDead() || !MayDrive(bot, context))
-        return false;
+        return "not the driver";
     Map* map = bot->GetMap();
     if (!map || !map->IsDungeon())
-        return false;
+        return "no dungeon";
 
     std::optional<DungeonBossInfo> next = AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);
     if (!next.has_value())
-        return false;
+        return "no next anchor";
 
     // Travel objectives are not combat targets — the at-objective trigger owns
     // arrival. Stand down so engage-boss never fires on a non-creature anchor.
     if (next->kind != DungeonAnchorKind::Boss)
-        return false;
+        return "no boss anchor";
 
     // Blackwing Lair, phase 1: the anchor behind us (Grethok) has cleared and
     // the next boss is a POSSESSED Razorgore our own runner is walking egg to
@@ -284,7 +284,7 @@ bool DungeonClearAtBossTrigger::IsActive()
     // the whole egg run; the camp rung holds the raid meanwhile, and this reopens
     // within ~3s of the last egg. See DcBlackwingLair::EggRunHoldsTheRaid.
     if (DcBlackwingLair::EggRunHoldsTheRaid(bot))
-        return false;
+        return "scripted phase";
 
     // Mid-maneuver the pull owns the tank — same window, same bound, same reason as
     // the idle rung above. A trash pull taken within engage range of the boss must
@@ -293,17 +293,17 @@ bool DungeonClearAtBossTrigger::IsActive()
     DcPullContext const& pullCtx = AI_VALUE(DcPullContext&, DcKey::PullContext);
     if (pullCtx.phase != DcPullPhase::Idle &&
         getMSTimeDiff(pullCtx.phaseSince, getMSTime()) < DC_PULL_ADVANCE_STANDDOWN_MAX_MS)
-        return false;
+        return "pull under way";
     // And unconditionally while a scripted row is latched, for the reason spelled out
     // on the idle rung: the plan owns the tank, and for THIS rung the destination it
     // would drive to is the very boss the plan is peeling trash away from.
     if (pullCtx.scriptedStage >= 0)
-        return false;
+        return "scripted pull";
 
     // Close enough AND on the boss's own floor (not just 3D-near while passing
     // under an upper-floor boss). See IsAtBossEngage.
     if (!DcTickMemoAccess::AtBossEngage(bot, context, *next))
-        return false;
+        return "not at the boss";
 
     // Room-wide-aggro boss (RoomAggroRegistry): on engage it force-pulls the
     // whole room, so HOLD the boss pull while any room trash remains. The
@@ -312,7 +312,7 @@ bool DungeonClearAtBossTrigger::IsActive()
     // RoomClearTimeout valve fires inside the value). An empty set read before the
     // room was examined holds too (WD24): it is no "clear". Cheap cached read.
     if (DcTargeting::RoomHoldsBossPull(bot, context, *next))
-        return false;
+        return "room not clear";
 
     // A closed door between us and the boss means it's BEYOND it and not actually
     // reachable yet — even when it's within straight-line engage range (a boss or
@@ -343,7 +343,7 @@ bool DungeonClearAtBossTrigger::IsActive()
     // `caged`), so letting this through does not walk anyone into the gate.
     if (DcEngageGeometry::ClosedDoorBetween(bot, bx, by, bz) &&
         !DcEngageGeometry::OnlyEventGatesBetween(bot, bx, by, bz))
-        return false;
+        return "closed door";
 
     // When the long-path cache is anchored (registered route), make sure the
     // intermediate anchors STILL AHEAD OF US have been resolved before firing.
@@ -372,7 +372,7 @@ bool DungeonClearAtBossTrigger::IsActive()
     // gate the engage.
     if (DcEngageGeometry::AnchoredHopsPending(
             bot, path, AI_VALUE(DungeonFollowerState&, DcKey::FollowerState).segmentIdx))
-        return false;
+        return "route anchors ahead";
 
     // SEALED ENCOUNTER MUSTER. This boss's room locks the instant the encounter
     // starts — an InstanceScript DOOR_TYPE_ROOM door, held `open &= (state !=
@@ -454,7 +454,7 @@ bool DungeonClearAtBossTrigger::IsActive()
                               "is still outside the room ({} ms of {})",
                               bot->GetName(), outside->GetName(),
                               now - run.sealedMusterSince, DC_SEALED_MUSTER_TIMEOUT_MS);
-                return false;
+                return "members outside the room";
             }
             if (outside)
                 LOG_INFO("playerbots.dungeonclear",
@@ -517,22 +517,55 @@ bool DungeonClearAtBossTrigger::IsActive()
                      bot->GetName(), next->name, liveBoss->GetVictim() ? liveBoss->GetVictim()->GetName() : "-");
         }
     }
+    char const* unready = nullptr;
     auto const partyReady = [&]() -> bool
     {
         if (map->IsRaid())
         {
-            if (DcRezRecovery::IsPending(bot))
-                return false;
             // Released beside the boss's walk (DcEngageGeometry::MusterPlace), he may be far along it: the ladder below
             // walks there first. Asked anew, since the tick's memo was taken before the release.
-            return !DcRaidMuster::Holds(bot, botAI, context, *next) &&
-                   DcEngageGeometry::IsAtBossEngage(bot, context, *next, DC_ENGAGE_RANGE);
+            if (DcRezRecovery::IsPending(bot))
+                unready = "raise pending";
+            else if (DcRaidMuster::Holds(bot, botAI, context, *next))
+                unready = "raid muster";
+            else if (!DcEngageGeometry::IsAtBossEngage(bot, context, *next, DC_ENGAGE_RANGE))
+                unready = "mustered, not at the boss";
         }
         // Don't pull while party is still recovering or tank-side loot is pending.
         // The idle-trigger's advance action holds the tank in place meanwhile.
-        return IsBetweenPullsReady(bot, context);
+        else if (!IsBetweenPullsReady(bot, context))
+            unready = "party not ready";
+        return !unready;
     };
-    return DcStuckCombatRules::EngageAtBoss(bossFights, !bossFights && partyReady());
+    if (DcStuckCombatRules::EngageAtBoss(bossFights, !bossFights && partyReady()))
+        return nullptr;
+    return unready ? unready : "held";
+}
+
+bool DungeonClearAtBossTrigger::IsActive()
+{
+    char const* const heldBy = HeldBy();
+
+    // One line per change near a raid's boss: a raid that reaches him without its muster names the gate that held.
+    // The words are literals, so the pointers compare
+    Map const* const map = bot ? bot->GetMap() : nullptr;
+    if (heldBy == lastHeldBy || !map || !map->IsRaid() || !bot->IsAlive() || !IsEnabled(context, bot))
+        return !heldBy;
+    std::optional<DungeonBossInfo> const next =
+        AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);
+    Creature const* const boss = next && next->kind == DungeonAnchorKind::Boss
+                                     ? DcTargeting::GetLiveBoss(bot, context, next->entry)
+                                     : nullptr;
+    if (!boss || bot->GetExactDist(boss) > DC_RAID_BOSS_TRACE_YD)
+        return !heldBy;
+    lastHeldBy = heldBy;
+    LOG_INFO("playerbots.dungeonclear",
+             "[DC:{}] at-boss gate: {} for {}, {:.1f}yd off, hand-off {:.1f}yd, at ({:.1f}, {:.1f}, {:.1f}), "
+             "moving {}",
+             bot->GetName(), heldBy ? heldBy : "open", next->name, bot->GetExactDist(boss),
+             DcEngageGeometry::BossEngageRange(bot, context, *next, DC_ENGAGE_RANGE), bot->GetPositionX(),
+             bot->GetPositionY(), bot->GetPositionZ(), bot->isMoving());
+    return !heldBy;
 }
 
 bool DungeonClearAtObjectiveTrigger::IsActive()

@@ -12,12 +12,14 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcStatusPublisher.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearUtil.h"
 #include "Creature.h"
+#include "Engine.h"
 #include "Group.h"
 #include "Log.h"
 #include "Map.h"
 #include "Player.h"
 #include "PlayerbotAI.h"
 #include "Playerbots.h"
+#include "StringFormat.h"
 #include "Timer.h"
 #include <algorithm>
 #include <string>
@@ -27,8 +29,11 @@ namespace
 // --- RAID pre-boss muster (Plan C; see DcRaidMusterDecision.h) -----------
 
 // The muster pushed the rest targets to full so bots actually eat/drink to
-// the bars; retract on release — but never clobber an override the player
-// set by hand (we only retract what we applied).
+// the bars; retract when the rebuff round begins — but never clobber an
+// override the player set by hand (we only retract what we applied). Kept
+// through the round, it stops it: a stamina buff leaves its target below full,
+// and the meal (DcRel::NeedsRest) outranks the buffs and the reply that ends
+// the member's window.
 void RetractMusterRestOverride(Player* bot, DcRunState& run)
 {
     if (!run.musterRestOverride)
@@ -118,9 +123,12 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
     DcRunState& run = DcRun::Of(context);
     uint32 const now = getMSTime();
 
-    // A different boss re-arms a fresh muster (kill/skip/`dc go`), and so does a fight since the release: it spent
-    // health, mana and buffs.
-    if (run.musterBossEntry != next.entry || run.musterFought)
+    Creature* const boss = DcTargeting::GetLiveBoss(bot, context, next.entry);
+
+    // A different boss re-arms a fresh muster (kill/skip/`dc go`), and so does a fight since it began, the release
+    // included: it spent health, mana, buffs and the muster's own time. Not the fight that killed him: the next boss
+    // arms his own.
+    if (run.musterBossEntry != next.entry || (run.musterFought && boss))
     {
         RetractMusterRestOverride(bot, run);
         run.ArmMuster(next.entry);
@@ -136,9 +144,9 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
     uint32 buffingCount = 0;
     uint32 atStandoff = 0;  // the living here within the spread, for the log
     uint32 ahead = 0;       // the living here nearer to the boss than the tank, in place or not, for the log
-    Creature* const boss = DcTargeting::GetLiveBoss(bot, context, next.entry);
     float const tankToBoss = boss ? bot->GetExactDist(boss) : 0.0f;
     float nearest = tankToBoss;
+    uint32 low = 0;  // the living here under 80% health or mana, for the log
     float const spread = DcSettings::GetFloat(bot, "PartyMaxSpread");
     if (Group* group = bot->GetGroup())
     {
@@ -156,6 +164,9 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
             if (member->GetMaxPower(POWER_MANA) > 0 &&
                 member->GetPowerPct(POWER_MANA) < mpBar)
                 topped = false;
+            if (member->GetHealthPct() < 80.0f ||
+                (member->GetMaxPower(POWER_MANA) > 0 && member->GetPowerPct(POWER_MANA) < 80.0f))
+                ++low;
             bool const atHand = member == bot || bot->GetDistance(member) <= spread;
             if (atHand)
                 ++atStandoff;
@@ -172,7 +183,13 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
             {
                 rebuffPending = true;
                 if (++buffingCount <= 8)
-                    buffing += " " + member->GetName() + "(class " + std::to_string(member->getClass()) + ")";
+                    buffing += Acore::StringFormat(
+                        " {}(class {}, {:.0f}yd off, {} last tried '{}'{}{})", member->GetName(), member->getClass(),
+                        bot->GetDistance(member),
+                        memberAI->GetState() == BOT_STATE_NON_COMBAT ? "calm" : "fighting",
+                        memberAI->GetCurrentEngine() ? memberAI->GetCurrentEngine()->GetLastTried() : "",
+                        member->isMoving() ? ", moving" : "",
+                        memberAI->forceRebuff.IsBuffPendingThisCycle() ? ", buff work" : "");
             }
         }
     }
@@ -211,6 +228,7 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
                                " — topping off before the pull.");
                 break;
             case DcRaidMusterDecision::Phase::Rebuffing:
+                RetractMusterRestOverride(bot, run);
                 LOG_INFO("playerbots.dungeonclear",
                          "[DC:{}] raid muster: {}rebuff round for {}",
                          bot->GetName(), v.timedOut ? "(rest timed out) " : "",
@@ -220,7 +238,8 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
                 RetractMusterRestOverride(bot, run);
                 LOG_INFO("playerbots.dungeonclear",
                          "[DC:{}] raid muster: {} for {}, {} of {} stand mustered — releasing the pull "
-                         "(boss {:.1f}yd off, {} members nearer, down to {:.1f}yd)",
+                         "(rebuff {:.1f}s, {} under 80% health or mana, boss {:.1f}yd off, {} members nearer, "
+                         "down to {:.1f}yd)",
                          bot->GetName(),
                          !v.timedOut ? "raid staged, topped and buffed"
                          : DcRaidMusterDecision::Expired(now, run.musterArmedMs,
@@ -229,7 +248,8 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
                                "what we have"
                              : "rebuff timed out; going with what we have",
                          next.name, atStandoff, bot->GetGroup() ? bot->GetGroup()->GetMembersCount() : 1u,
-                         tankToBoss, ahead, nearest);
+                         run.musterRebuffIssuedMs ? getMSTimeDiff(run.musterRebuffIssuedMs, now) / 1000.0f : 0.0f,
+                         low, tankToBoss, ahead, nearest);
                 if (v.timedOut && buffingCount)
                     LOG_INFO("playerbots.dungeonclear", "[DC:{}] raid muster: {} still buffing:{}", bot->GetName(),
                              buffingCount, buffing);

@@ -48,6 +48,12 @@ constexpr float DC_PI = 3.14159265358979323846f;
 // hand-off, so they must agree.
 constexpr float DC_ENGAGE_RANGE = 22.0f;
 
+// How near a raid's next boss the at-boss gate is logged on every change (DungeonClearAtBossTrigger).
+constexpr float DC_RAID_BOSS_TRACE_YD = 60.0f;
+
+// How long after a straight run would reach a boss's hand-off the leader looks (DungeonClearAdvanceAction).
+constexpr std::uint32_t DC_HAND_OFF_LOOK_MS = 100;
+
 // How many consecutive engage-trash ticks may hand a far, long-route pack to Advance
 // WITHOUT the gap closing before this action takes the tick back and walks in itself.
 // The hand-off is only sound while Advance is travelling toward the pack; for one

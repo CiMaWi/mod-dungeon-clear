@@ -271,14 +271,14 @@ struct DcRunState
     // musterPhaseSinceMs stamps the per-phase ones. musterRestOverride remembers
     // that the muster itself pushed the RestHealthPct/RestManaPct per-run
     // overrides to full (so bots actually eat/drink to the bars) and must retract
-    // them on release without clobbering an override the player set by hand.
+    // them when the rebuff begins, without clobbering an override the player set by hand.
     uint8  musterPhase = 0;           // DcRaidMusterDecision::Phase
     uint32 musterPhaseSinceMs = 0;    // getMSTime() the phase was entered
     uint32 musterBossEntry = 0;       // boss this muster belongs to (0 = none)
     uint32 musterArmedMs = 0;         // getMSTime() the muster armed for this boss
     uint32 musterRebuffIssuedMs = 0;  // getMSTime() the rebuff round was issued
     bool   musterRestOverride = false;
-    bool   musterFought = false;      // the leader entered a fight after the release
+    bool   musterFought = false;      // the leader entered a fight since the muster began
 
     // A fresh muster for `boss` (0: for whichever comes next, as after a wipe). The rest override is DcRaidMuster's.
     void ArmMuster(uint32 boss)
