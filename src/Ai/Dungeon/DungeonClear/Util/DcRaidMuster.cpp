@@ -10,6 +10,8 @@
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRaidMusterDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStatusPublisher.h"
+#include "Ai/Dungeon/DungeonClear/Util/DungeonClearUtil.h"
+#include "Creature.h"
 #include "Group.h"
 #include "Log.h"
 #include "Map.h"
@@ -17,6 +19,7 @@
 #include "PlayerbotAI.h"
 #include "Playerbots.h"
 #include "Timer.h"
+#include <algorithm>
 #include <string>
 
 namespace
@@ -129,6 +132,10 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
     bool topped = true;
     bool rebuffPending = false;
     uint32 atStandoff = 0;  // the living here within the spread, for the log
+    uint32 ahead = 0;       // of them, the ones nearer to the boss than the tank, for the log
+    Creature* const boss = DcTargeting::GetLiveBoss(bot, context, next.entry);
+    float const tankToBoss = boss ? bot->GetExactDist(boss) : 0.0f;
+    float nearest = tankToBoss;
     float const spread = DcSettings::GetFloat(bot, "PartyMaxSpread");
     if (Group* group = bot->GetGroup())
     {
@@ -149,6 +156,11 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
             bool const atHand = member == bot || bot->GetDistance(member) <= spread;
             if (atHand)
                 ++atStandoff;
+            if (float const toBoss = boss ? member->GetExactDist(boss) : tankToBoss; toBoss < tankToBoss)
+            {
+                ++ahead;
+                nearest = std::min(nearest, toBoss);
+            }
             if (!isBot)
                 continue;
             if (!atHand)
@@ -185,7 +197,8 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
                 ApplyMusterRestOverride(bot, run);
                 LOG_INFO("playerbots.dungeonclear",
                          "[DC:{}] raid muster: staging at {} — topping the raid "
-                         "off to full before the pull", bot->GetName(), next.name);
+                         "off to full before the pull ({} in place, boss {:.1f}yd off, {} members nearer, down to "
+                         "{:.1f}yd)", bot->GetName(), next.name, atStandoff, tankToBoss, ahead, nearest);
                 DcStatusPublisher::SendAddonMessage(
                     botAI, "CHAT	Mustering at " + next.name +
                                " — topping off before the pull.");
@@ -199,7 +212,8 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
             case DcRaidMusterDecision::Phase::Ready:
                 RetractMusterRestOverride(bot, run);
                 LOG_INFO("playerbots.dungeonclear",
-                         "[DC:{}] raid muster: {} for {}, {} of {} stand mustered — releasing the pull",
+                         "[DC:{}] raid muster: {} for {}, {} of {} stand mustered — releasing the pull "
+                         "(boss {:.1f}yd off, {} members nearer, down to {:.1f}yd)",
                          bot->GetName(),
                          !v.timedOut ? "raid staged, topped and buffed"
                          : DcRaidMusterDecision::Expired(now, run.musterArmedMs,
@@ -207,7 +221,8 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
                              ? "muster budget spent; buffs cancelled, going with "
                                "what we have"
                              : "rebuff timed out; going with what we have",
-                         next.name, atStandoff, bot->GetGroup() ? bot->GetGroup()->GetMembersCount() : 1u);
+                         next.name, atStandoff, bot->GetGroup() ? bot->GetGroup()->GetMembersCount() : 1u,
+                         tankToBoss, ahead, nearest);
                 break;
             default:
                 break;

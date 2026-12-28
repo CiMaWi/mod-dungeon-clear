@@ -659,8 +659,9 @@ bool DungeonClearFollowTankAction::FollowRun(Player* tank)
         }
     }
 
-    // The fan's distance (FollowFan)
-    float const dist = std::min<float>(DC_PB_CONFIG(FollowDistance, followDistance), FOLLOW_FAN_YARDS);
+    // The fan's own distance, a raid's too: a leash inside the ring would glide each member off its place there and
+    // the fan would send it back
+    float const dist = FanDistance();
 
     // Trail-follow. Stock Follow() / MoveFollow re-paths to the follow slot through
     // the core PathGenerator, so followers would each derive a parallel path of
@@ -758,13 +759,26 @@ bool DungeonClearFollowTankAction::FollowRun(Player* tank)
     return FollowFan(tank);
 }
 
-bool DungeonClearFollowTankAction::FollowFan(Player* leader)
+float DungeonClearFollowTankAction::FanDistance() const
 {
     // Tighter cluster than default. Keeps followers in healer LOS and out
     // of mob aggro-radius arcs during the advance. Default followDistance
     // (~10yd) had them strung out by the time the tank engaged.
     float const dist = std::min<float>(DC_PB_CONFIG(FollowDistance, followDistance), FOLLOW_FAN_YARDS);
+    if (!bot->GetMap() || !bot->GetMap()->IsRaid())
+        return dist;
 
+    // RAID: grows with the same-map population, so forty bots do not stand on one spot.
+    uint32 sameMap = 0;
+    if (Group* group = bot->GetGroup())
+        for (GroupReference* gref = group->GetFirstMember(); gref; gref = gref->next())
+            if (gref->GetSource() && gref->GetSource()->GetMapId() == bot->GetMapId())
+                ++sameMap;
+    return DcFormation::RingRadius(sameMap, dist) + DcFormation::RaidRowOffset(bot->GetSubGroup());
+}
+
+bool DungeonClearFollowTankAction::FollowFan(Player* leader)
+{
     // Remember who we're chasing so the teardown branch above can cancel this
     // continuous MoveFollow once the DC tank goes away.
     context->GetValue<ObjectGuid>(DcKey::FollowedTank)->RefGet() = leader->GetGUID();
@@ -781,24 +795,14 @@ bool DungeonClearFollowTankAction::FollowFan(Player* leader)
     // golden-angle fan as ComputeCampSlot, so the cluster spreads evenly and
     // each bot's slot never moves between ticks.
     //
-    // RAID: the subgroup picks one of eight ring segments and the seed fans
-    // within it, and the follow distance grows with the same-map population —
-    // 40 bots on one golden spiral at 5-man distance is a conga line whose
-    // tail laps the corridor (DcFormation::RaidFollowAngle).
+    // RAID: two half rows behind the leader (DcFormation::RaidFollowAngle,
+    // FanDistance) — 40 bots on one golden spiral at 5-man distance is a conga
+    // line whose tail laps the corridor.
     uint32 const seed = static_cast<uint32>(bot->GetGUID().GetCounter());
     float angle = Position::NormalizeOrientation(static_cast<float>(seed) * 2.39996323f);
-    float followDist = dist;
     if (bot->GetMap() && bot->GetMap()->IsRaid())
-    {
         angle = DcFormation::RaidFollowAngle(bot->GetSubGroup(), seed);
-        uint32 sameMap = 0;
-        if (Group* group = bot->GetGroup())
-            for (GroupReference* gref = group->GetFirstMember(); gref; gref = gref->next())
-                if (gref->GetSource() && gref->GetSource()->GetMapId() == bot->GetMapId())
-                    ++sameMap;
-        followDist = std::max(followDist, DcFormation::RingRadius(sameMap, followDist));
-    }
-    return Follow(leader, followDist, angle);
+    return Follow(leader, FanDistance(), angle);
 }
 
 bool DungeonClearFilterLootAction::Execute(Event /*event*/)

@@ -435,6 +435,8 @@ private:
     bool FollowRun(Player* tank);
     // The close follow beside whoever goes first, each bot at its own angle
     bool FollowFan(Player* leader);
+    // The fan's distance from whom it follows: a raid's grows with its members here
+    float FanDistance() const;
 };
 
 // ALL bots, non-combat — paired with DungeonClearRezPartyTrigger (which fires

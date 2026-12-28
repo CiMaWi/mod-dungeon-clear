@@ -407,6 +407,10 @@ public:
     static bool IsAtBossEngage(Player* bot, AiObjectContext* ctx,
                                DungeonBossInfo const& boss, float staticRange);
 
+    // Where the boss counts as standing for that: where he is now, and until his raid muster is through (raid maps,
+    // DcRaidMuster) the point of his walk nearest to `bot`, for a boss that walks a path.
+    static Position MusterPlace(Player* bot, AiObjectContext* ctx, DungeonBossInfo const& boss, Creature const* live);
+
     // True when the tank is inside the room-clear ENVELOPE of a room-aggro boss —
     // the whole region the deliberate room-clear roams: max(room radius, skirt
     // orbit ring) + a buffer, on the boss's own floor. WIDER than IsAtBossEngage

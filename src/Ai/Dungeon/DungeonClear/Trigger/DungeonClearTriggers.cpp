@@ -323,9 +323,11 @@ bool DungeonClearAtBossTrigger::IsActive()
     // door opens. Checked fresh, not via the 500ms-cached blocking-door value,
     // which can still read empty the moment the boss first comes into range.
     Creature* const liveBoss = DcTargeting::GetLiveBoss(bot, context, next->entry);
-    float const bx = liveBoss ? liveBoss->GetPositionX() : next->x;
-    float const by = liveBoss ? liveBoss->GetPositionY() : next->y;
-    float const bz = liveBoss ? liveBoss->GetPositionZ() : next->z;
+    // To the place the range above was measured to.
+    Position const place = DcEngageGeometry::MusterPlace(bot, context, *next, liveBoss);
+    float const bx = place.GetPositionX();
+    float const by = place.GetPositionY();
+    float const bz = place.GetPositionZ();
     //
     // EXCEPT an interact-through GATE (DcEventDoorRegistry::IsNavigationIgnored).
     // The ray is entry-blind, and for that handful of doors standing down is the
@@ -521,7 +523,10 @@ bool DungeonClearAtBossTrigger::IsActive()
         {
             if (DcRezRecovery::IsPending(bot))
                 return false;
-            return !DcRaidMuster::Holds(bot, botAI, context, *next);
+            // Released beside the boss's walk (DcEngageGeometry::MusterPlace), he may be far along it: the ladder below
+            // walks there first. Asked anew, since the tick's memo was taken before the release.
+            return !DcRaidMuster::Holds(bot, botAI, context, *next) &&
+                   DcEngageGeometry::IsAtBossEngage(bot, context, *next, DC_ENGAGE_RANGE);
         }
         // Don't pull while party is still recovering or tank-side loot is pending.
         // The idle-trigger's advance action holds the tank in place meanwhile.

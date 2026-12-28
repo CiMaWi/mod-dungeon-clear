@@ -197,14 +197,13 @@ TEST(DcFormationTest, SlotOffsetIsDeterministicAndBounded)
 
 TEST(DcFormationTest, RaidFollowAngleSegmentsBySubgroup)
 {
-    constexpr float kTwoPi = 2.0f * 3.14159265f;
+    // Nobody ahead of the tank: every place lies in the half behind its facing.
     for (uint8 sg = 0; sg < 8; ++sg)
-    {
-        float const a = DcFormation::RaidFollowAngle(sg, 42);
-        EXPECT_GE(a, 0.0f);
-        EXPECT_LT(a, kTwoPi);
-    }
-    // Distinct subgroups with the same seed land in distinct segments.
-    EXPECT_NE(DcFormation::RaidFollowAngle(0, 7),
-              DcFormation::RaidFollowAngle(4, 7));
+        for (uint32 seed = 0; seed <= 100; ++seed)
+            EXPECT_LE(std::cos(DcFormation::RaidFollowAngle(sg, seed)), 0.001f) << int(sg) << " " << seed;
+    // Distinct subgroups with the same seed land in distinct segments or in another row.
+    for (uint8 a = 0; a < 8; ++a)
+        for (uint8 b = a + 1; b < 8; ++b)
+            EXPECT_TRUE(std::fabs(DcFormation::RaidFollowAngle(a, 7) - DcFormation::RaidFollowAngle(b, 7)) > 0.1f ||
+                        DcFormation::RaidRowOffset(a) != DcFormation::RaidRowOffset(b));
 }

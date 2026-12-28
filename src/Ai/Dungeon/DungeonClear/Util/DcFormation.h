@@ -85,22 +85,27 @@ namespace DcFormation
         return { radius * std::cos(angle), radius * std::sin(angle) };
     }
 
-    // Follow-fan angle for a raid: the member's SUBGROUP picks one of eight
-    // ring segments behind/around the tank, and the seed fans within it — a
-    // 40-bot raid trails as eight short arcs instead of one conga line whose
-    // tail laps the corridor. `subGroup` is Player::GetSubGroup() (0..7).
+    // A raid's follow fan lies BEHIND the tank, in two half rows: nobody walks ahead of the tank into the aggro reach
+    // of what it stops for. The member's SUBGROUP picks the row and one of four 45 degree segments of it, the middle
+    // ones first, and the seed fans within the segment. Four subgroups on half a ring stand as close as eight on a
+    // whole one, so RingRadius holds for both.
+    inline constexpr uint8 kRaidRowSegments = 4;
+
+    // The angle from the tank's facing, straight behind = pi. `subGroup` is Player::GetSubGroup() (0..7).
     inline float RaidFollowAngle(uint8 subGroup, uint32 seed)
     {
-        constexpr float kTwoPi = 2.0f * 3.14159265f;
-        constexpr float kSegment = kTwoPi / 8.0f;
-        float const center = static_cast<float>(subGroup % 8) * kSegment;
-        // Seeded fan within ±kSegment/2 of the segment center.
-        float const within =
-            (static_cast<float>(seed % 101) / 100.0f - 0.5f) * kSegment;
-        float angle = std::fmod(center + within, kTwoPi);
-        if (angle < 0.0f)
-            angle += kTwoPi;
-        return angle;
+        constexpr float kPi = 3.14159265f;
+        constexpr float kSegment = kPi / kRaidRowSegments;
+        constexpr float kCenters[kRaidRowSegments] = { -0.5f, 0.5f, -1.5f, 1.5f };
+        // Seeded fan within half a segment of the segment's center.
+        float const within = static_cast<float>(seed % 101) / 100.0f - 0.5f;
+        return kPi + (kCenters[subGroup % kRaidRowSegments] + within) * kSegment;
+    }
+
+    // How far behind the first row the member's row stands.
+    inline float RaidRowOffset(uint8 subGroup)
+    {
+        return static_cast<float>((subGroup / kRaidRowSegments) % 2) * kRingGapYd;
     }
 }
 

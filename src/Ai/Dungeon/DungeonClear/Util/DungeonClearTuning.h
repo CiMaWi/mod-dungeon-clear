@@ -103,7 +103,7 @@ static_assert(DC_ROOM_AGGRO_STANDOFF_BUFFER > 0.0f,
 
 // Extra standoff added to a raid boss's capped engage hand-off (DcEngageGeometry::
 // BossEngageRange): the raid musters there, and needs room for the tank's last
-// stride and for members or pets ahead of it. The size of the room-aggro margin
+// stride and for members a fight left ahead of it. The size of the room-aggro margin
 // (RoomAggroPathPadding 3 + DC_ROOM_AGGRO_STANDOFF_BUFFER 4).
 constexpr float DC_RAID_MUSTER_STANDOFF_BUFFER = 7.0f;
 
