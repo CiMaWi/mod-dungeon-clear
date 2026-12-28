@@ -540,7 +540,7 @@ char const* DungeonClearAtBossTrigger::HeldBy()
                 // Mustered beside the boss's walk he may be far along it. The raid waits for him where it stands: he
                 // would join any fight it began there meanwhile
                 DcWalkGoal::LookIn(botAI, DC_RAID_WALK_LOOK_MS);
-                if (!DcEngageGeometry::HasWalkedUp(bot, liveBoss))
+                if (!DcEngageGeometry::HasWalkedUp(bot, context, *next, DC_ENGAGE_RANGE, liveBoss))
                     unready = "mustered, the boss is on his walk";
             }
         }

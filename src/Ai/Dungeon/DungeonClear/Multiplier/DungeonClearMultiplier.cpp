@@ -15,6 +15,7 @@
 #include "Group.h"
 #include "GroupPurposeMgr.h"
 #include "InstanceScript.h"
+#include "MovementActions.h"
 #include "Player.h"
 #include "Playerbots.h"
 #include "Position.h"
@@ -27,6 +28,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcEscapeLeap.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFlightLeg.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFollowerLifecycle.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcEngageGeometry.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLyceumCloseUpDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcOculusPlan.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcExitWalk.h"
@@ -315,6 +317,19 @@ static bool ChaseWakesSleepingRoomBoss(Player* bot, AiObjectContext* context, Ac
         chaseEnd, DcEngageGeometry::RoomAggroSphereRadius(tank, boss), boss->IsInCombat());
 }
 
+// Every move at an enemy: the chases, the leaps, the pet's order and the walk to a fight out of sight; and the step
+// away from a neighbour, which may lead forward as well.
+static bool RunsAtTheEnemy(AiObjectContext* context, Action* action, std::string const& name)
+{
+    if (auto* reach = dynamic_cast<ReachTargetAction*>(action))
+    {
+        Unit* const target = context->GetValue<Unit*>(reach->GetTargetName())->Get();
+        return target && !target->IsPlayer();
+    }
+    return dynamic_cast<CastReachTargetSpellAction*>(action) || dynamic_cast<CombatFormationMoveAction*>(action) ||
+           name == "pet attack target" || name == "dungeon clear assist camp combat";
+}
+
 static bool ConflictsWithHealerHold(Player* bot, std::string const& name)
 {
     return DcCampHolds::Blocks(name,
@@ -335,6 +350,10 @@ float DungeonClearMultiplier::GetValue(Action* action)
     std::string const& name = action->getName();
 
     if (ConflictsWithHealerHold(bot, name))
+        return 0.0f;
+
+    // The non-combat twin of the hold in the combat multiplier below
+    if (name == "dungeon clear assist camp" && DcEngageGeometry::RaidLetsBossCome(bot))
         return 0.0f;
 
     if (float const clamp = RazorgorePossessionClamp(bot, name); clamp != 1.0f)
@@ -624,6 +643,10 @@ float DungeonClearCombatMultiplier::GetValue(Action* action)
     // The sleeping room-aggro boss's sphere — see ChaseWakesSleepingRoomBoss above.
     // A raid encounter's stand-down hands the fight to the raid strategy.
     if (ChaseWakesSleepingRoomBoss(bot, context, action) && !DcBossStandDown::IsActive(bot))
+        return 0.0f;
+
+    // The raid stands where it mustered until the boss it tagged has come, see RaidLetsBossCome
+    if (bot->GetMap()->IsRaid() && RunsAtTheEnemy(context, action, name) && DcEngageGeometry::RaidLetsBossCome(bot))
         return 0.0f;
 
     bool const isDcAction = name.compare(0, 13, "dungeon clear") == 0;

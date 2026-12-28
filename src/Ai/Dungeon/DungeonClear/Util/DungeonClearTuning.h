@@ -55,11 +55,15 @@ constexpr float DC_RAID_BOSS_TRACE_YD = 60.0f;
 constexpr std::uint32_t DC_HAND_OFF_LOOK_MS = 100;
 
 // A raid's boss that walks a path (DcEngageGeometry::MusterPlace). The raid musters this much nearer to his walk than
-// to a boss who stands: still out of his aggro, and so near that he comes within this range of the leader, who tags him
-// from the stand. He is there for a few seconds: the waiting leader looks this often.
+// to a boss who stands, still out of his aggro. The leader tags him from this much further (HasWalkedUp): he turns
+// where he is nearest, and is there for a few seconds. The waiting leader looks this often.
 constexpr float DC_RAID_WALK_NEARER_YD = 3.0f;
-constexpr float DC_RAID_WALK_TAG_YD = 29.5f;
+constexpr float DC_RAID_WALK_TAG_MORE_YD = 2.0f;
 constexpr std::uint32_t DC_RAID_WALK_LOOK_MS = 500;
+
+// The longest the raid stands and lets the boss it tagged come to it (DcEngageGeometry::RaidLetsBossCome): about
+// twice his run to the stand.
+constexpr std::uint32_t DC_RAID_BOSS_COMES_MS = 10000;
 
 // On the last yards to that stand, trash whose aggro ends this far before the stand waits until the boss is dead
 // (DcEngageGeometry::WaitsForMuster).

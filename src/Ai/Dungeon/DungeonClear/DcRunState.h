@@ -261,6 +261,11 @@ struct DcRunState
     uint32 standDownSignalMs = 0;      // getMSTime() an encounter signal last read true
     uint32 standDownEvalMs   = 0;      // memo stamp of the last leader evaluation
 
+    // The walking raid boss the leader tagged from the stand, who is let come to the raid
+    // (DcEngageGeometry::RaidLetsBossCome); empty: none.
+    ObjectGuid comingBoss;
+    uint32 comingBossSinceMs = 0;  // getMSTime() of the tag
+
     // === raid pre-boss muster (leader-owned) ======================================
     // Phase machine state for DcRaidMusterDecision (Plan C): the full-stop that
     // stages, tops off and rebuffs the raid before every boss pull. Keyed to the

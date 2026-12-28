@@ -7,6 +7,8 @@
 
 #include "DcDoorIndex.h"
 #include "DcHazard.h"
+#include "DcLeaderSignal.h"
+#include "DcRun.h"
 #include "DungeonClearUtil.h"   // DcTargeting::GetLiveBoss (until DcTargeting moves)
 #include "DungeonClearMath.h"
 #include "DungeonClearTuning.h"
@@ -962,7 +964,8 @@ namespace
 {
     bool WalksInRaid(Player const* bot, Creature const* live)
     {
-        return bot && live && bot->GetMap()->IsRaid() && live->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE;
+        return bot && live && bot->GetMap()->IsRaid() && live->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE &&
+               live->GetWaypointPath();
     }
 
     // Shared body for the boss-proximity predicates (IsAtBossEngage at the engage
@@ -1069,9 +1072,55 @@ Position DcEngageGeometry::MusterPlace(Player* bot, DungeonBossInfo const& boss,
     return place;
 }
 
-bool DcEngageGeometry::HasWalkedUp(Player* bot, Creature const* live)
+bool DcEngageGeometry::HasWalkedUp(Player* bot, AiObjectContext* ctx, DungeonBossInfo const& boss, float staticRange,
+                                   Creature const* live)
 {
-    return !WalksInRaid(bot, live) || bot->GetExactDist(live) <= DC_RAID_WALK_TAG_YD;
+    return !WalksInRaid(bot, live) ||
+           bot->GetDistance(live->GetPositionX(), live->GetPositionY(), live->GetPositionZ()) <=
+               BossEngageRange(bot, ctx, boss, staticRange) - DC_RAID_WALK_NEARER_YD + DC_RAID_WALK_TAG_MORE_YD;
+}
+
+void DcEngageGeometry::NoteTagAtStand(Player* leader, AiObjectContext* ctx, Unit const* target)
+{
+    Creature const* const live = target ? target->ToCreature() : nullptr;
+    if (!WalksInRaid(leader, live))
+        return;
+
+    std::optional<DungeonBossInfo> const next =
+        ctx->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Get();
+    if (!next || DcTargeting::GetLiveBoss(leader, ctx, next->entry) != live)
+        return;
+
+    DcRunState& run = DcRun::Of(ctx);
+    run.comingBoss = live->GetGUID();
+    run.comingBossSinceMs = getMSTime();
+}
+
+bool DcEngageGeometry::RaidLetsBossCome(Player* bot)
+{
+    Map const* const map = bot ? bot->FindMap() : nullptr;
+    if (!map || !map->IsRaid())
+        return false;
+
+    Player* const leader = DcLeaderSignal::FindRunOwner(bot);
+    PlayerbotAI* const leaderAI = leader && leader->FindMap() == map ? GET_PLAYERBOT_AI(leader) : nullptr;
+    if (!leaderAI)
+        return false;
+
+    DcRunState& run = DcRun::Of(leaderAI);
+    if (run.comingBoss.IsEmpty())
+        return false;
+
+    Creature* const boss = ObjectAccessor::GetCreature(*leader, run.comingBoss);
+    if (boss && boss->IsAlive() && leader->IsAlive() && !leader->IsWithinMeleeRange(boss) &&
+        getMSTimeDiff(run.comingBossSinceMs, getMSTime()) < DC_RAID_BOSS_COMES_MS)
+        return true;
+
+    LOG_INFO("playerbots.dungeonclear", "[DC:{}] the raid let {} come: {} ms after the tag, {:.1f}yd off",
+             leader->GetName(), boss ? boss->GetName() : "the boss",
+             getMSTimeDiff(run.comingBossSinceMs, getMSTime()), boss ? leader->GetExactDist(boss) : 0.0f);
+    run.comingBoss.Clear();
+    return false;
 }
 
 bool DcEngageGeometry::WaitsForMuster(Player* bot, AiObjectContext* ctx, DungeonBossInfo const& boss,

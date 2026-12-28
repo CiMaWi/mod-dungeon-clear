@@ -456,6 +456,7 @@ bool DungeonClearEngageActionBase::EngageDirect(Unit* target)
                         {
                             context->GetValue<DcPullContext&>(DcKey::PullContext)
                                 ->Get().tagTarget = target->GetGUID();
+                            DcEngageGeometry::NoteTagAtStand(bot, context, target);
                             context->GetValue<Unit*>(DcKey::Stock::CurrentTarget)->Set(target);
                             DC_PULL_INFO("[DC:{}] engage: ranged tag spell {} at {:.1f}yd", bot->GetName(),
                                          pick->spellId, distance);
@@ -465,6 +466,13 @@ bool DungeonClearEngageActionBase::EngageDirect(Unit* target)
                     }
                 }
             }
+        }
+
+        if (DcEngageGeometry::RaidLetsBossCome(bot))
+        {
+            DcWalkGoal::Drop(botAI);
+            DcMovement::StopBot(bot, DcMovement::Stop::Soft);
+            return true;
         }
 
         // Walk into range. We deliberately skip the pull pipeline's reach-pull

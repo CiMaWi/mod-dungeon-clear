@@ -410,8 +410,18 @@ public:
     // his walk nearest to `bot`. The raid musters off that point (DcRaidMuster) and waits there until he walks up.
     static Position MusterPlace(Player* bot, DungeonBossInfo const& boss, Creature const* live);
 
-    // The boss is in the leader's tag range. Always true of a boss that walks no path.
-    static bool HasWalkedUp(Player* bot, Creature const* live);
+    // The boss is about as near as the stand is to his walk (IsAtBossEngage), so his walk always brings him there,
+    // however large he is or far he notices. Always true of a boss that walks no path.
+    static bool HasWalkedUp(Player* bot, AiObjectContext* ctx, DungeonBossInfo const& boss, float staticRange,
+                            Creature const* live);
+
+    // The leader tagged `target` from the stand. Does nothing unless it is the boss HasWalkedUp waited for.
+    static void NoteTagAtStand(Player* leader, AiObjectContext* ctx, Unit const* target);
+
+    // From that tag until the boss is in melee of the leader, DC_RAID_BOSS_COMES_MS at most: nobody runs at him, since
+    // the trash left beside his walk would join (WaitsForMuster). Trash within 10 yd of his escort joins even so: it
+    // answers the escort's call. `bot` is any member.
+    static bool RaidLetsBossCome(Player* bot);
 
     // Trash that is left alone until the raid's walking boss is dead, since he would join its fight: `bot` is at the
     // stand for the muster, or about to reach it and the trash does not reach that stand.
