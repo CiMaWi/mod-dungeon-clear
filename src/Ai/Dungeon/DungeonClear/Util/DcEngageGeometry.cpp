@@ -151,14 +151,11 @@ float DcEngageGeometry::BossEngageRange(Player* bot, AiObjectContext* ctx,
     float range = AggroReach(bot, live, 0.0f);
     if (range < floorYd)
         range = floorYd;
-    if (range > capYd)
-        range = capYd;
-
     // A raid musters where this hands over (DcRaidMuster) and stands there for up
-    // to a minute, so at the edge of the aggro reach the boss engages during the
-    // staging. Raid maps stand off further, after the cap.
-    if (bot->GetMap()->IsRaid())
-        range += DC_RAID_MUSTER_STANDOFF_BUFFER;
+    // to a minute: no cap on raid maps, a boss that notices from further than the
+    // cap would engage during the staging.
+    if (range > capYd && !bot->GetMap()->IsRaid())
+        range = capYd;
 
     // Room-wide-aggro boss (RoomAggroRegistry): engaging it force-pulls the WHOLE
     // room, so the tank must clear the room from OUTSIDE the boss's aggro sphere

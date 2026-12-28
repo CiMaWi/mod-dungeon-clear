@@ -118,8 +118,9 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
     DcRunState& run = DcRun::Of(context);
     uint32 const now = getMSTime();
 
-    // A different boss re-arms a fresh muster (kill/skip/`dc go`).
-    if (run.musterBossEntry != next.entry)
+    // A different boss re-arms a fresh muster (kill/skip/`dc go`), and so does a fight since the release: it spent
+    // health, mana and buffs.
+    if (run.musterBossEntry != next.entry || run.musterFought)
     {
         RetractMusterRestOverride(bot, run);
         run.ArmMuster(next.entry);
@@ -131,8 +132,10 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
     bool staged = true;
     bool topped = true;
     bool rebuffPending = false;
+    std::string buffing;    // who still is, for the log
+    uint32 buffingCount = 0;
     uint32 atStandoff = 0;  // the living here within the spread, for the log
-    uint32 ahead = 0;       // of them, the ones nearer to the boss than the tank, for the log
+    uint32 ahead = 0;       // the living here nearer to the boss than the tank, in place or not, for the log
     Creature* const boss = DcTargeting::GetLiveBoss(bot, context, next.entry);
     float const tankToBoss = boss ? bot->GetExactDist(boss) : 0.0f;
     float nearest = tankToBoss;
@@ -166,7 +169,11 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
             if (!atHand)
                 staged = false;
             if (memberAI->forceRebuff.IsPending())
+            {
                 rebuffPending = true;
+                if (++buffingCount <= 8)
+                    buffing += " " + member->GetName() + "(class " + std::to_string(member->getClass()) + ")";
+            }
         }
     }
 
@@ -223,6 +230,9 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
                              : "rebuff timed out; going with what we have",
                          next.name, atStandoff, bot->GetGroup() ? bot->GetGroup()->GetMembersCount() : 1u,
                          tankToBoss, ahead, nearest);
+                if (v.timedOut && buffingCount)
+                    LOG_INFO("playerbots.dungeonclear", "[DC:{}] raid muster: {} still buffing:{}", bot->GetName(),
+                             buffingCount, buffing);
                 break;
             default:
                 break;

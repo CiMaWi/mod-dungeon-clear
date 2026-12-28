@@ -798,9 +798,18 @@ bool DungeonClearFollowTankAction::FollowFan(Player* leader)
     // RAID: two half rows behind the leader (DcFormation::RaidFollowAngle,
     // FanDistance) — 40 bots on one golden spiral at 5-man distance is a conga
     // line whose tail laps the corridor.
+    bool const raid = bot->GetMap() && bot->GetMap()->IsRaid();
+    // A raid member stands far outside Follow()'s own "beside" distance, so ordering the follow anew would take every
+    // tick and stop its casts: nothing left to eat, drink or buff with. Standing inside the fan, the installed follow
+    // needs no order.
+    if (raid && !bot->isMoving() &&
+        bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == FOLLOW_MOTION_TYPE &&
+        bot->GetDistance(leader) <= FanDistance() + CONTACT_DISTANCE)
+        return false;
+
     uint32 const seed = static_cast<uint32>(bot->GetGUID().GetCounter());
     float angle = Position::NormalizeOrientation(static_cast<float>(seed) * 2.39996323f);
-    if (bot->GetMap() && bot->GetMap()->IsRaid())
+    if (raid)
         angle = DcFormation::RaidFollowAngle(bot->GetSubGroup(), seed);
     return Follow(leader, FanDistance(), angle);
 }

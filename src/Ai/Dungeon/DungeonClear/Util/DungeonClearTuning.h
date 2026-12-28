@@ -101,12 +101,6 @@ constexpr float DC_ROOM_AGGRO_STANDOFF_BUFFER = 4.0f;
 static_assert(DC_ROOM_AGGRO_STANDOFF_BUFFER > 0.0f,
               "room-aggro standoff must sit OUTSIDE the avoid sphere");
 
-// Extra standoff added to a raid boss's capped engage hand-off (DcEngageGeometry::
-// BossEngageRange): the raid musters there, and needs room for the tank's last
-// stride and for members a fight left ahead of it. The size of the room-aggro margin
-// (RoomAggroPathPadding 3 + DC_ROOM_AGGRO_STANDOFF_BUFFER 4).
-constexpr float DC_RAID_MUSTER_STANDOFF_BUFFER = 7.0f;
-
 // Cone scan for "blocking trash" — the geometric fallback the trigger uses and
 // the action falls back to when the corridor path scan can't run (boss off-mesh,
 // etc.). 35yd catches packs one tick-cycle earlier than the engage range. Both

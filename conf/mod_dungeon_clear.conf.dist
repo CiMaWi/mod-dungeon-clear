@@ -706,9 +706,9 @@ DungeonClear.EventStepTimeout = 30
 #        Clamp the dynamic boss engage hand-off distance to [floor, cap] yards.
 #        The floor keeps the tank from having to reach point-blank melee on a
 #        tiny-aggro boss; the cap stops a huge level-gap aggro radius from
-#        committing the pull from absurdly far. On raid maps a fixed 7 yards
-#        are added after the clamp, so the raid musters before the pull outside
-#        the boss's aggro reach. Only used when DynamicAggroRange = 1.
+#        committing the pull from absurdly far. On raid maps the cap does not
+#        apply: the raid musters there before the pull, outside the boss's aggro
+#        reach. Only used when DynamicAggroRange = 1.
 #
 #        Defaults: 12.0 / 30.0
 #

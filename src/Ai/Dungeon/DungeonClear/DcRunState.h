@@ -278,6 +278,7 @@ struct DcRunState
     uint32 musterArmedMs = 0;         // getMSTime() the muster armed for this boss
     uint32 musterRebuffIssuedMs = 0;  // getMSTime() the rebuff round was issued
     bool   musterRestOverride = false;
+    bool   musterFought = false;      // the leader entered a fight after the release
 
     // A fresh muster for `boss` (0: for whichever comes next, as after a wipe). The rest override is DcRaidMuster's.
     void ArmMuster(uint32 boss)
@@ -287,6 +288,7 @@ struct DcRunState
         musterBossEntry = boss;
         musterArmedMs = 0;
         musterRebuffIssuedMs = 0;
+        musterFought = false;
     }
 
     // === the run's no-progress clocks (leader-owned) ==============================

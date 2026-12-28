@@ -71,9 +71,8 @@ public:
     // one (the tank commits to the pull right as it would aggro anyway). Falls
     // back to `staticRange` when the boss isn't loaded yet or the dynamic-aggro
     // config is off. The trigger ladder and the advance action MUST both read
-    // this so they agree on "are we at the boss". On a raid map the hand-off lies
-    // DC_RAID_MUSTER_STANDOFF_BUFFER beyond that, outside the bubble, where the
-    // raid musters before the pull.
+    // this so they agree on "are we at the boss". On a raid map the cap
+    // does not apply: the raid musters here before the pull.
     // Is an anchored hop still ahead of the route cursor and out of reach? The
     // last segment is the boss anchor itself and never counts. Three rungs must
     // agree on this: the at-boss trigger and TryEngageHold (both gate the engage
