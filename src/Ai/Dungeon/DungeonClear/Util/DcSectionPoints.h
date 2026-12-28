@@ -77,6 +77,9 @@ namespace DcSectionPoints
         std::vector<DcSectionRules::Hint> starts;
         if (mapId == 429)
             starts.push_back({13280, 11.9f, -444.4f, -58.6f});
+        // Blackfathom Deeps: Old Serra'kis swims at a pool's floor. The next section starts at the pool's ramp
+        if (mapId == 48)
+            starts.push_back({4830, -740.39f, -2.38f, -31.28f});
         return starts;
     }
 }

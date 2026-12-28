@@ -1471,7 +1471,10 @@ bool DcDoorStandAction::Execute(Event event)
 bool DcDoorStandAction::ExecuteNoWay(Event event, DcRunState& run)
 {
     uint32 const entry = run.way.target;
-    if (run.way.stand.looked)
+    bool const givenUp =
+        run.way.stand.looked && run.optionalBoss.entry == entry &&
+        DcActionShared::GiveUpOptionalBoss(botAI, bot->GetMap(), DcOptionalBossRules::Lost::NoWay);
+    if (run.way.stand.looked && !givenUp)
     {
         LOG_INFO("playerbots.dungeonclear", "[DC:{}] stand: still no way to boss {} after a return -> run ended",
                  bot->GetName(), entry);

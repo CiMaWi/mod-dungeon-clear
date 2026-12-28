@@ -21,11 +21,11 @@
 // on map 48 (DungeonEncounter.dbc). The order is kept natural (user decision,
 // 2026-10-21): Kelris and Aku'mai last.
 //
-// OLD SERRA'KIS IS SKIPPED (user decision, 2026-10-21). He patrols the floor
-// of the Forgotten Pool, 20-25yd under water in a cave with no air pocket;
-// the authored dive / underwater fight / surface legs did not hold up and left
-// the party stranded on the pool floor. He is removed from the roster, so the
-// run never targets him and the all-cleared contract does not wait on him.
+// OLD SERRA'KIS IS OPTIONAL (water-movement WM17b). He patrols the floor of the
+// Forgotten Pool, 20-25yd under water in a cave with no air pocket. The party
+// reaches him by the ordinary route: the server's search and the bots' own
+// movement dive, and each bot goes up for air by itself. The first attempt that
+// fails gives him up (DcOptionalBossRules) and the run goes on to Kelris.
 //
 // The navmesh (190 components; tools/bfd_islands in the research notes) makes
 // Ghamoo-ra's lake -> Gelihast -> Lorgus -> Kelris -> Portal -> Aku'mai ONE
@@ -230,16 +230,16 @@ void RegisterBlackfathomDeepsEvents(std::vector<DungeonEvent>& out)
 // Four travel OBJECTIVES, each sharing its ordering key with the boss it
 // precedes (the objective-before-boss tie-break runs it first); every kept
 // boss keeps its DungeonEncounter bit and position. Old Serra'kis (bit 5) is
-// removed — see the header. Final order:
+// optional — see the header. Final order:
 //   0 jump puzzle -> Ghamoo-ra | 1 dive -> Sarevess | 2 swim back -> Gelihast |
-//   3 Lorgus (live spawn) | 6 Kelris | 7 fires -> Aku'mai.
+//   3 Lorgus (live spawn) | 5 Serra'kis | 6 Kelris | 7 fires -> Aku'mai.
 void RegisterBlackfathomDeepsRoster(std::vector<BossRosterPatch>& t)
 {
     using namespace DcRoster;
 
     BossRosterPatch p;
     p.mapId = 48;
-    p.remove = { BFD_NPC_SERRAKIS };
+    p.optional = { BFD_NPC_SERRAKIS };
     p.add = {
         MakeObjective(OBJ(0), /*encounterIndex*/ 0, 48, "Cross the jump puzzle",
                       BFD_TAKEOFF_X, BFD_TAKEOFF_Y, BFD_TAKEOFF_Z, /*arriveRadius*/ 4.0f,

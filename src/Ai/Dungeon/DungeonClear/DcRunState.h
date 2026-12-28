@@ -24,6 +24,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRunProgress.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcOptionalBossRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSectionRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStandRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStuckCombatRules.h"
@@ -213,6 +214,11 @@ struct DcRunState
     // section that credit ended), written and cleared by DcRunStop::NoteFights on the world tick at the party's next
     // fight start. Moves with the run to another tank; a server stop between the kill and the next pull loses it.
     DcSectionRules::Watch section;
+
+    // The attempt at an optional boss (water-movement WM17b), kept by the target picker on the run's owner. And when
+    // the party's breathing was last looked at before a boss under water (DcActionShared::PrepareBreath).
+    DcOptionalBossRules::Attempt optionalBoss;
+    uint32 breathLookMs = 0;
 
     // === Smart Rest hysteresis latch (leader-owned, read cross-bot) ================
     // Maintained by DcSmartRest::UpdateLatch from the leader's between-pulls gate;

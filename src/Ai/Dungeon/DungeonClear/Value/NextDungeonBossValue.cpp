@@ -17,6 +17,7 @@
 #include "Log.h"
 #include "Map.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonWingRegistry.h"
+#include "Ai/Dungeon/DungeonClear/Action/DcActionShared.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcAnchorDone.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcBossOrdering.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
@@ -24,6 +25,7 @@
 #include "Ai/Dungeon/DungeonClear/Value/DungeonClearStateValues.h"
 #include "Playerbots.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
+#include "Mgr/Move/BotMotion.h"
 
 namespace
 {
@@ -137,6 +139,16 @@ std::optional<DungeonBossInfo> NextDungeonBossValue::Calculate()
     std::vector<DungeonBossInfo> const& bosses =
         context->GetValue<std::vector<DungeonBossInfo>>(DcKey::DungeonBosses)->Get();
 
+    // The attempt at an optional boss: given up here, it is no candidate below
+    DcRunState& state = DcRun::Of(context);
+    if (state.enabled)
+    {
+        bool const rising = BotMotion::StoreOf(*botAI).breath.holding;
+        DcActionShared::GiveUpOptionalBoss(botAI, map, DcOptionalBossRules::OnLook(state.optionalBoss, rising));
+    }
+    auto const aim = [&state](DungeonBossInfo const* info)
+    { DcOptionalBossRules::Aim(state.optionalBoss, info && info->optional ? info->entry : 0u); };
+
     std::unordered_set<uint32> const& skipped =
         context->GetValue<std::unordered_set<uint32>&>(DcKey::Skipped)->Get();
 
@@ -225,6 +237,7 @@ std::optional<DungeonBossInfo> NextDungeonBossValue::Calculate()
                 // Force return this boss and update sticky, unless he only stood in the way
                 if (override.movePlace)
                     context->GetValue<uint32>(DcKey::StickyBoss)->Set(info.entry);
+                aim(&info);
                 return info;
             }
         }
@@ -339,5 +352,6 @@ std::optional<DungeonBossInfo> NextDungeonBossValue::Calculate()
     // result releases the commit cleanly when the dungeon is cleared or every
     // boss is skipped.
     context->GetValue<uint32>(DcKey::StickyBoss)->Set(pick ? pick->entry : 0u);
+    aim(pick ? &*pick : nullptr);
     return pick;
 }

@@ -3023,6 +3023,13 @@ bool DungeonClearDisableOnDeathAction::Execute(Event /*event*/)
     // The DungeonRun wipe row (dungeons WD1b), on the run owner, whether the run
     // regroups or ends below; point index 0 until checkpoints exist.
     PlayerbotAI* const ownerAI = RunOwnerAI(bot, botAI);
+    // A body nobody raised at an optional boss: the boss is given up and the party gets its time anew
+    if (ownerAI && plan.verdict.reason == DcRezDecision::Reason::TimedOut &&
+        DcActionShared::GiveUpOptionalBoss(ownerAI, bot->GetMap(), DcOptionalBossRules::Lost::Rez))
+    {
+        DcRun::Of(ownerAI).rezPendingSinceMs = 0;
+        return true;
+    }
     if (Player* const owner = ownerAI ? ownerAI->GetBot() : nullptr)
         if (DcRun::Of(ownerAI).enabled)
             EventLog::DungeonRun(owner, DcRun::Of(ownerAI).runMap ? DcRun::Of(ownerAI).runMap : owner->GetMapId(),

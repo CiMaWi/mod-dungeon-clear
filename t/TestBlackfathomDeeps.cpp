@@ -7,6 +7,7 @@
 
 #include <cmath>
 #include <initializer_list>
+#include <string>
 #include <vector>
 
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
@@ -14,6 +15,7 @@
 #include "Ai/Dungeon/DungeonClear/Data/DungeonEventRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
 #include "Ai/Dungeon/DungeonClear/Overrides/BossRosterRegistry.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcOptionalBossRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPartyWideChain.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
 
@@ -346,7 +348,7 @@ TEST(DungeonEventBlackfathom, StaticCrustaceanDoesNotHoldCompletedWaveThree)
     EXPECT_EQ(ev->steps[prog.stepIndex].goEntry, 21121u);
 }
 
-TEST(DungeonEventBlackfathom, RosterSkipsSerrakisAndInsertsFourObjectivesInNaturalOrder)
+TEST(DungeonEventBlackfathom, SerrakisIsOptionalAndFourObjectivesStandInNaturalOrder)
 {
     ASSERT_TRUE(BossRosterRegistry::HasPatch(BFD));
     // A stand-in derived roster with the seven real bosses on their DBC bits
@@ -366,8 +368,8 @@ TEST(DungeonEventBlackfathom, RosterSkipsSerrakisAndInsertsFourObjectivesInNatur
         base.push_back(b);
     }
     std::vector<DungeonBossInfo> roster = BossRosterRegistry::Apply(BFD, DcDiffKey::Dungeon(DUNGEON_DIFFICULTY_NORMAL), base);
-    // Seven bosses less Old Serra'kis, plus four objectives.
-    ASSERT_EQ(roster.size(), 10u);
+    // Seven bosses plus four objectives.
+    ASSERT_EQ(roster.size(), 11u);
     uint32 objectives = 0;
     for (DungeonBossInfo const& b : roster)
     {
@@ -397,20 +399,59 @@ TEST(DungeonEventBlackfathom, RosterSkipsSerrakisAndInsertsFourObjectivesInNatur
     ASSERT_GE(fires, 0);
     EXPECT_LT(kelris, fires);
     EXPECT_EQ(fires + 1, akumai);
-    // Old Serra'kis is removed (the underwater fight is skipped); no other boss
-    // was removed or reordered: every other bit survives on its entry.
+    // No boss was removed or reordered, and only Old Serra'kis is optional.
     for (Row const& r : rows)
     {
         bool found = false;
         for (DungeonBossInfo const& b : roster)
             if (b.entry == r.entry && b.encounterIndex == r.bit && b.orderOverride < 0)
-                found = true;
-        EXPECT_EQ(found, r.entry != 4830) << r.name;
+                found = b.optional == (r.entry == 4830) && !b.skipByDesign;
+        EXPECT_TRUE(found) << r.name;
     }
     // The dive, surface and breath top-up events went with him.
     // The server's search leads out of the pool: no event for a fall into it.
     for (uint32 id : {3u, 4u, 7u, 8u})
         EXPECT_EQ(DungeonEventRegistry::Find(BFD, id), nullptr) << id;
+}
+
+TEST(DungeonEventBlackfathom, AnOptionalBossIsGivenUpAtTheSecondRise)
+{
+    using namespace DcOptionalBossRules;
+    Attempt attempt;
+    // No optional target: rises count for nothing
+    EXPECT_EQ(OnLook(attempt, true), Lost::None);
+    EXPECT_EQ(OnLook(attempt, false), Lost::None);
+    EXPECT_EQ(OnLook(attempt, true), Lost::None);
+    EXPECT_EQ(attempt.rises, 0u);
+
+    // A rise that goes on when the target changes is not the new target's
+    Aim(attempt, 4830);
+    EXPECT_EQ(OnLook(attempt, true), Lost::None);
+    EXPECT_EQ(attempt.rises, 0u);
+    EXPECT_EQ(OnLook(attempt, false), Lost::None);
+
+    // One rise, seen over many looks, is one; the same target keeps it
+    for (int i = 0; i < 5; ++i)
+    {
+        Aim(attempt, 4830);
+        EXPECT_EQ(OnLook(attempt, true), Lost::None);
+    }
+    EXPECT_EQ(OnLook(attempt, false), Lost::None);
+    EXPECT_EQ(attempt.rises, 1u);
+    EXPECT_EQ(OnLook(attempt, true), Lost::Air);
+
+    // The next target starts anew
+    Aim(attempt, 0);
+    EXPECT_EQ(attempt.entry, 0u);
+    EXPECT_EQ(attempt.rises, 0u);
+
+    for (Lost const lost : {Lost::Wipe, Lost::Air, Lost::NoWay, Lost::Rez})
+        EXPECT_EQ(std::string(RowWord(lost)).rfind("gave_up ", 0), 0u);
+    EXPECT_EQ(RowWord(Lost::None), nullptr);
+
+    // Three dealers share the fight; a party without any counts as one
+    EXPECT_FLOAT_EQ(FightSeconds(12.0f, 5.0f, 3), 20.0f);
+    EXPECT_FLOAT_EQ(FightSeconds(12.0f, 0.5f, 0), 12.0f);
 }
 
 TEST(DungeonEventBlackfathom, BuilderStampsPartyWideAndLastMovementOntoSteps)

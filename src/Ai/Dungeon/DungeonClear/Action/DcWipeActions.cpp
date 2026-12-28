@@ -613,7 +613,11 @@ void DcWipe::NoteBody(Player* bot, bool heldForRaiser)
     // The place, the wipe row, the decision. A wipe while the party still holds for its retry counts at the same
     // place, so it ends the run.
     uint32 const point = DcActionShared::RunPoint(ownerAI, map);
-    DcWipeRules::Next const next = DcWipeRules::OnWipe(run.wipeCount, point);
+    // A wipe at an optional boss gives that boss up; it is not counted against the place
+    DcWipeRules::Next const next =
+        DcActionShared::GiveUpOptionalBoss(ownerAI, map, DcOptionalBossRules::Lost::Wipe)
+            ? DcWipeRules::Next::Recover
+            : DcWipeRules::OnWipe(run.wipeCount, point);
     // The run's ending wipe: the party regroups, then leaves together (WD.39, DcWalkOutRules *After a wipe*)
     DcWalkOutRules::AtWipe const atWipe =
         DcWalkOutRules::OnWipeDecided(next == DcWipeRules::Next::End, run.wipeHold.active && run.wipeHold.endsRun,
@@ -963,8 +967,11 @@ void DungeonClearWipeRecoveryAction::Risen(DcWipeRecovery const& way, Map* map, 
             // A boss the members killed before they died gets its rows first.
             WriteMissedBossRows(bot, botAI, map);
             uint32 const point = DcActionShared::RunPoint(botAI, map);
+            // As in NoteBody
+            bool const givenUp =
+                DcActionShared::GiveUpOptionalBoss(botAI, map, DcOptionalBossRules::Lost::Wipe);
             DcWalkOutRules::AtWipe const atWipe = DcWalkOutRules::OnWipeDecided(
-                DcWipeRules::OnWipe(run.wipeCount, point) == DcWipeRules::Next::End,
+                !givenUp && DcWipeRules::OnWipe(run.wipeCount, point) == DcWipeRules::Next::End,
                 run.wipeHold.active && run.wipeHold.endsRun, run.wayOut.stage,
                 sight.PartyOf(DcActionShared::IsAllBotParty(bot)));
             bool const end = atWipe == DcWalkOutRules::AtWipe::EndNow;
