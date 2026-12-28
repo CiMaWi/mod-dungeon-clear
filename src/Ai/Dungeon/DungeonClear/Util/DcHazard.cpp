@@ -207,19 +207,20 @@ DcHazard::VacateEmitter DcHazard::NearestVacate(LiveSet const& live, float px, f
 }
 
 DcHazard::FollowPlan DcHazard::PlanFollow(LiveSet const& live, float px, float py, float pz, float leaderX,
-                                          float leaderY, float ring)
+                                          float leaderY, float leaderZ, float ring)
 {
     FollowPlan plan;
     float nearest = std::numeric_limits<float>::max();
     for (LiveHazard const& h : live)
     {
-        if (h.vacateRadius <= 0.0f || !h.alive || std::fabs(h.z - pz) > h.zBand)
+        if (h.vacateRadius <= 0.0f || !h.alive || std::fabs(h.z - pz) > h.zBand ||
+            std::fabs(h.z - leaderZ) > h.zBand)
             continue;
 
         float const reach = h.vacateRadius + h.holdBand;
         float const own = std::hypot(px - h.x, py - h.y);
         float const leaders = std::hypot(leaderX - h.x, leaderY - h.y);
-        if ((own > reach + DC_HAZARD_ROUND_FROM_YD && leaders > reach + ring) || own >= nearest)
+        if (own > reach + ring || leaders > reach + ring || own >= nearest)
             continue;
         nearest = own;
 

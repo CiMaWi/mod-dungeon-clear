@@ -533,12 +533,11 @@ constexpr uint32 DC_STUCK_TICK_LIMIT = 5;
 constexpr uint32 DC_PARTY_YIELD_DEBOUNCE_TICKS = 3;
 
 // The longest one rest of a raid between two fights. A raid that is still short after it does not get better where it
-// stands (raiders who burn while the healers heal them), so its leader goes on, with whoever is in reach.
-constexpr uint32 DC_RAID_REST_MAX_MS = 90 * 1000;
+// stands (raiders who burn while the healers heal them), so its leader goes on, with whoever is in reach. A raid that
+// starts drained rests 60 to 115 s.
+constexpr uint32 DC_RAID_REST_MAX_MS = 120 * 1000;
 
-// A raid follower goes round a zone it must leave (DcHazard::PlanFollow) from this far outside of it on, and stays this
-// far off while it does.
-constexpr float DC_HAZARD_ROUND_FROM_YD = 10.0f;
+// How far off a raid follower stays while it goes round a zone it must leave (DcHazard::PlanFollow).
 constexpr float DC_HAZARD_ROUND_MARGIN_YD = 1.5f;
 
 // Consecutive Resnap recoveries allowed before the stuck ladder stops trusting

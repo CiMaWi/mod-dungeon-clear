@@ -1071,7 +1071,7 @@ namespace
 
     DcHazard::FollowPlan Plan(float x, float y, float leaderX = kLeaderX, float leaderY = kLeaderY)
     {
-        return DcHazard::PlanFollow(RaidTrap(), x, y, kTrapZ, leaderX, leaderY, kRing);
+        return DcHazard::PlanFollow(RaidTrap(), x, y, kTrapZ, leaderX, leaderY, kTrapZ, kRing);
     }
 }
 
@@ -1128,8 +1128,15 @@ TEST(DcHazardFollowTest, ALeaderInTheZoneIsFollowedToTheClearGroundOnHisSide)
 TEST(DcHazardFollowTest, AwayFromTheZoneAndOnAnotherFloorTheFollowIsFree)
 {
     EXPECT_EQ(Plan(800.0f, -1100.0f, 790.0f, -1110.0f).step, DcHazard::Follow::Free);
-    EXPECT_EQ(DcHazard::PlanFollow(RaidTrap(), kTrapX, kTrapY, -148.0f, kLeaderX, kLeaderY, kRing).step,
+    EXPECT_EQ(DcHazard::PlanFollow(RaidTrap(), kTrapX, kTrapY, -148.0f, kLeaderX, kLeaderY, kTrapZ, kRing).step,
               DcHazard::Follow::Free);
-    EXPECT_EQ(DcHazard::PlanFollow({}, kTrapX, kTrapY, kTrapZ, kLeaderX, kLeaderY, kRing).step,
+    EXPECT_EQ(DcHazard::PlanFollow({}, kTrapX, kTrapY, kTrapZ, kLeaderX, kLeaderY, kTrapZ, kRing).step,
               DcHazard::Follow::Free);
+}
+
+// tr-20261229-070720-4: the leader had gone on up the ramp, 49yd from the trap. Members beside the zone walked straight
+// at him, against a wall, until the recovery fetched them.
+TEST(DcHazardFollowTest, ALeaderWhoWentOnIsFollowedOnHisTrail)
+{
+    EXPECT_EQ(Plan(714.6f, -1174.3f, 708.5f, -1136.2f).step, DcHazard::Follow::Free);
 }

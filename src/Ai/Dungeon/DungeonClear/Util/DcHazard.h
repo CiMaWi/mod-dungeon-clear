@@ -190,7 +190,8 @@ namespace DcHazard
     // them out again, and the raid's rest beside it never ended.
     enum class Follow : std::uint8_t
     {
-        Free,    // no such zone near him or the leader: follow as ever
+        Free,    // no such zone near both: follow as ever. A leader who went on is followed on his trail alone: the
+                 // straight way to him may end at a wall
         Around,  // the zone lies between them: round its centre (x, y, z), `clear` yards off, towards the goal
         Stand,   // beside the leader: stay
         Close    // nothing between them: straight to the goal
@@ -204,7 +205,7 @@ namespace DcHazard
     };
     // `ring`: how far from the leader the follow ends.
     FollowPlan PlanFollow(LiveSet const& live, float px, float py, float pz, float leaderX, float leaderY,
-                          float ring);
+                          float leaderZ, float ring);
 }
 
 #endif

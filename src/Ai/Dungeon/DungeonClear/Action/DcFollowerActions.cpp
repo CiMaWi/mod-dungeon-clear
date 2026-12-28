@@ -772,7 +772,8 @@ bool DungeonClearFollowTankAction::FollowRoundHazard(Player* tank, bool& yields)
 
     DcHazard::FollowPlan const plan =
         DcHazard::PlanFollow(DcHazard::Sample(bot), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
-                             tank->GetPositionX(), tank->GetPositionY(), FanDistance() + CONTACT_DISTANCE);
+                             tank->GetPositionX(), tank->GetPositionY(), tank->GetPositionZ(),
+                             FanDistance() + CONTACT_DISTANCE);
     if (plan.step != DcHazard::Follow::Around)
         _roundHazard = 0;
     if (plan.step == DcHazard::Follow::Free)
@@ -788,6 +789,9 @@ bool DungeonClearFollowTankAction::FollowRoundHazard(Player* tank, bool& yields)
         return true;
     }
 
+    // The glide along the leader's trail leads through the zone, and the walk below would not break it off
+    if (TrailSplineRunning(bot))
+        DcMovement::StopBot(bot, DcMovement::Stop::Hold);
     Position to(plan.goalX, plan.goalY, tank->GetPositionZ());
     if (plan.step == DcHazard::Follow::Around)
     {
