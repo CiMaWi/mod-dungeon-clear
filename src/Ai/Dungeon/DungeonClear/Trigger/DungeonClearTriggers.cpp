@@ -66,6 +66,7 @@
 #include "Playerbots.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Util/DcPlayerbotsConfig.h"
+#include "Util/DcWalkGoalCompat.h"
 
 namespace
 {
@@ -303,7 +304,15 @@ char const* DungeonClearAtBossTrigger::HeldBy()
     // Close enough AND on the boss's own floor (not just 3D-near while passing
     // under an upper-floor boss). See IsAtBossEngage.
     if (!DcTickMemoAccess::AtBossEngage(bot, context, *next))
+    {
+        // The next look is due where the walk reaches the hand-off: a run covers up to 30 yd between two looks of a
+        // calm bot, more than lies between a boss's hand-off and his aggro range, and the leader would run through it.
+        // Said here and not in Advance: a walk-in on trash passes the hand-off too
+        if (float const yards = DcEngageGeometry::YardsToHandOff(bot, context, *next, DC_ENGAGE_RANGE); yards > 0.0f)
+            DcWalkGoal::LookIn(botAI, DC_HAND_OFF_LOOK_MS +
+                                          static_cast<uint32>(yards / bot->GetSpeed(MOVE_RUN) * IN_MILLISECONDS));
         return "not at the boss";
+    }
 
     // Room-wide-aggro boss (RoomAggroRegistry): on engage it force-pulls the
     // whole room, so HOLD the boss pull while any room trash remains. The
@@ -324,7 +333,7 @@ char const* DungeonClearAtBossTrigger::HeldBy()
     // which can still read empty the moment the boss first comes into range.
     Creature* const liveBoss = DcTargeting::GetLiveBoss(bot, context, next->entry);
     // To the place the range above was measured to.
-    Position const place = DcEngageGeometry::MusterPlace(bot, context, *next, liveBoss);
+    Position const place = DcEngageGeometry::MusterPlace(bot, *next, liveBoss);
     float const bx = place.GetPositionX();
     float const by = place.GetPositionY();
     float const bz = place.GetPositionZ();
@@ -522,14 +531,18 @@ char const* DungeonClearAtBossTrigger::HeldBy()
     {
         if (map->IsRaid())
         {
-            // Released beside the boss's walk (DcEngageGeometry::MusterPlace), he may be far along it: the ladder below
-            // walks there first. Asked anew, since the tick's memo was taken before the release.
             if (DcRezRecovery::IsPending(bot))
                 unready = "raise pending";
             else if (DcRaidMuster::Holds(bot, botAI, context, *next))
                 unready = "raid muster";
-            else if (!DcEngageGeometry::IsAtBossEngage(bot, context, *next, DC_ENGAGE_RANGE))
-                unready = "mustered, not at the boss";
+            else
+            {
+                // Mustered beside the boss's walk he may be far along it. The raid waits for him where it stands: he
+                // would join any fight it began there meanwhile
+                DcWalkGoal::LookIn(botAI, DC_RAID_WALK_LOOK_MS);
+                if (!DcEngageGeometry::HasWalkedUp(bot, liveBoss))
+                    unready = "mustered, the boss is on his walk";
+            }
         }
         // Don't pull while party is still recovering or tank-side loot is pending.
         // The idle-trigger's advance action holds the tank in place meanwhile.
@@ -761,7 +774,7 @@ bool DungeonClearBlockingTrashTrigger::IsActive()
         trash = DcTargeting::FindBlockingTrash(
             bot, *next, DC_TRASH_CONE_RANGE, DC_TRASH_CONE_HALF_ANGLE, candidates);
 
-    if (!trash)
+    if (!trash || DcEngageGeometry::WaitsForMuster(bot, context, *next, DC_ENGAGE_RANGE, trash))
         return false;
 
     // Don't engage a pack on the FAR side of a closed door. Some doors aren't

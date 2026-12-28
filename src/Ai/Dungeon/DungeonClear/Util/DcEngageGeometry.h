@@ -406,9 +406,20 @@ public:
     static bool IsAtBossEngage(Player* bot, AiObjectContext* ctx,
                                DungeonBossInfo const& boss, float staticRange);
 
-    // Where the boss counts as standing for that: where he is now, and until his raid muster is through (raid maps,
-    // DcRaidMuster) the point of his walk nearest to `bot`, for a boss that walks a path.
-    static Position MusterPlace(Player* bot, AiObjectContext* ctx, DungeonBossInfo const& boss, Creature const* live);
+    // Where the boss counts as standing for that: where he is now, and for a raid's boss that walks a path the point of
+    // his walk nearest to `bot`. The raid musters off that point (DcRaidMuster) and waits there until he walks up.
+    static Position MusterPlace(Player* bot, DungeonBossInfo const& boss, Creature const* live);
+
+    // The boss is in the leader's tag range. Always true of a boss that walks no path.
+    static bool HasWalkedUp(Player* bot, Creature const* live);
+
+    // Trash that is left alone until the raid's walking boss is dead, since he would join its fight: `bot` is at the
+    // stand for the muster, or about to reach it and the trash does not reach that stand.
+    static bool WaitsForMuster(Player* bot, AiObjectContext* ctx, DungeonBossInfo const& boss, float staticRange,
+                               Unit const* trash);
+
+    // Yards `bot` still has to go until IsAtBossEngage; 0: there, or no live boss to walk to.
+    static float YardsToHandOff(Player* bot, AiObjectContext* ctx, DungeonBossInfo const& boss, float staticRange);
 
     // True when the tank is inside the room-clear ENVELOPE of a room-aggro boss —
     // the whole region the deliberate room-clear roams: max(room radius, skirt

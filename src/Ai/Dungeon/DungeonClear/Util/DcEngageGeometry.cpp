@@ -7,8 +7,6 @@
 
 #include "DcDoorIndex.h"
 #include "DcHazard.h"
-#include "DcRaidMusterDecision.h"
-#include "DcRun.h"
 #include "DungeonClearUtil.h"   // DcTargeting::GetLiveBoss (until DcTargeting moves)
 #include "DungeonClearMath.h"
 #include "DungeonClearTuning.h"
@@ -70,7 +68,6 @@
 #include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
 #include "Ai/Dungeon/DungeonClear/Util/NavmeshSnap.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Value/DungeonClearLiveBossValue.h"
 
 float DcEngageGeometry::AggroReachYards(float aggroRange, float mobReach,
@@ -963,6 +960,11 @@ bool DcEngageGeometry::NeedsRoomAggroSkirt(float botX, float botY,
 }
 namespace
 {
+    bool WalksInRaid(Player const* bot, Creature const* live)
+    {
+        return bot && live && bot->GetMap()->IsRaid() && live->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE;
+    }
+
     // Shared body for the boss-proximity predicates (IsAtBossEngage at the engage
     // standoff; WithinRoomClearWindow at the wider room envelope): within `range`
     // of the boss AND on a navigable SAME level — not a floor up/down. `live` may
@@ -1033,25 +1035,21 @@ bool DcEngageGeometry::IsAtBossEngage(Player* bot, AiObjectContext* ctx,
         return true;
 
     // The muster stands off a walking boss's whole walk: measured to where he is now, the tank stops as he comes near,
-    // goes on to the trash beside his walk as he leaves, and he meets the raid there
-    Position const place = MusterPlace(bot, ctx, boss, live);
-    return place.GetExactDist(bx, by, bz) > 0.1f &&
-           WithinBossRangeOnFloor(bot, live, place.GetPositionX(), place.GetPositionY(), place.GetPositionZ(),
-                                  engageRange);
+    // goes on to the trash beside his walk as he leaves, and he joins its fight
+    if (!WalksInRaid(bot, live))
+        return false;
+    Position const place = MusterPlace(bot, boss, live);
+    return WithinBossRangeOnFloor(bot, live, place.GetPositionX(), place.GetPositionY(), place.GetPositionZ(),
+                                  engageRange - DC_RAID_WALK_NEARER_YD);
 }
 
-Position DcEngageGeometry::MusterPlace(Player* bot, AiObjectContext* ctx, DungeonBossInfo const& boss,
-                                     Creature const* live)
+Position DcEngageGeometry::MusterPlace(Player* bot, DungeonBossInfo const& boss, Creature const* live)
 {
     if (!live)
         return Position(boss.x, boss.y, boss.z);
 
     Position place = live->GetPosition();
-    if (!bot || !ctx || !bot->GetMap()->IsRaid() || live->GetDefaultMovementType() != WAYPOINT_MOTION_TYPE)
-        return place;
-    DcRunState const& run = DcRun::Of(ctx);
-    if (run.musterBossEntry == boss.entry &&
-        run.musterPhase == static_cast<uint8>(DcRaidMusterDecision::Phase::Ready))
+    if (!WalksInRaid(bot, live))
         return place;
 
     if (WaypointPath const* const walk = sWaypointMgr->GetPath(live->GetWaypointPath()))
@@ -1069,6 +1067,53 @@ Position DcEngageGeometry::MusterPlace(Player* bot, AiObjectContext* ctx, Dungeo
         }
     }
     return place;
+}
+
+bool DcEngageGeometry::HasWalkedUp(Player* bot, Creature const* live)
+{
+    return !WalksInRaid(bot, live) || bot->GetExactDist(live) <= DC_RAID_WALK_TAG_YD;
+}
+
+bool DcEngageGeometry::WaitsForMuster(Player* bot, AiObjectContext* ctx, DungeonBossInfo const& boss,
+                                      float staticRange, Unit const* trash)
+{
+    Creature const* const pack = trash ? trash->ToCreature() : nullptr;
+    Creature const* const live = pack ? DcTargeting::GetLiveBoss(bot, ctx, boss.entry) : nullptr;
+    if (!WalksInRaid(bot, live) || pack->IsInCombat())
+        return false;
+    float const yards = YardsToHandOff(bot, ctx, boss, staticRange);
+    if (yards <= 0.0f || yards > DC_RAID_STAND_LAST_YD)
+        return yards <= 0.0f;
+
+    Position const place = MusterPlace(bot, boss, live);
+    Position stand = bot->GetPosition();
+    if (float const whole = bot->GetExactDist(&place); whole > yards)
+        stand.Relocate(stand.GetPositionX() + (place.GetPositionX() - stand.GetPositionX()) * yards / whole,
+                       stand.GetPositionY() + (place.GetPositionY() - stand.GetPositionY()) * yards / whole,
+                       stand.GetPositionZ() + (place.GetPositionZ() - stand.GetPositionZ()) * yards / whole);
+    return pack->GetExactDist(&stand) > pack->GetAggroRange(bot) + DC_RAID_STAND_CLEAR_YD;
+}
+
+float DcEngageGeometry::YardsToHandOff(Player* bot, AiObjectContext* ctx, DungeonBossInfo const& boss,
+                                       float staticRange)
+{
+    // A pull-back boss is walked to at his anchor, not where he is
+    Creature const* const live =
+        bot && ctx && !BossPullbackRegistry::Find(bot, bot->GetMapId(), boss.entry)
+            ? DcTargeting::GetLiveBoss(bot, ctx, boss.entry)
+            : nullptr;
+    if (!live)
+        return 0.0f;
+
+    float const range = BossEngageRange(bot, ctx, boss, staticRange);
+    float yards = bot->GetDistance(live->GetPositionX(), live->GetPositionY(), live->GetPositionZ()) - range;
+    if (WalksInRaid(bot, live))
+    {
+        Position const place = MusterPlace(bot, boss, live);
+        yards = std::min(yards, bot->GetDistance(place.GetPositionX(), place.GetPositionY(), place.GetPositionZ()) -
+                                    range + DC_RAID_WALK_NEARER_YD);
+    }
+    return std::max(yards, 0.0f);
 }
 
 bool DcEngageGeometry::WithinRoomClearWindow(Player* bot, AiObjectContext* ctx,

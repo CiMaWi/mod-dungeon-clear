@@ -101,6 +101,15 @@ void CancelRebuffRound(Player* bot)
             memberAI->forceRebuff.End();
     }
 }
+
+// A fresh muster for `boss`. What the old one still had open ends with it; a rebuff somebody else asked for goes on.
+void BeginAnew(Player* owner, DcRunState& run, uint32 boss)
+{
+    RetractMusterRestOverride(owner, run);
+    if (run.musterPhase == static_cast<uint8>(DcRaidMusterDecision::Phase::Rebuffing))
+        CancelRebuffRound(owner);
+    run.ArmMuster(boss);
+}
 }
 
 // Full-stop muster gate: stage the raid at the standoff, top off to full, run
@@ -129,10 +138,7 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
     // included: it spent health, mana, buffs and the muster's own time. Not the fight that killed him: the next boss
     // arms his own.
     if (run.musterBossEntry != next.entry || (run.musterFought && boss))
-    {
-        RetractMusterRestOverride(bot, run);
-        run.ArmMuster(next.entry);
-    }
+        BeginAnew(bot, run, next.entry);
 
     // Snapshots. Humans are never gated on for staging, and only held to
     // loose margins for topping — a muster must not deadlock on a player
@@ -270,6 +276,5 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
 
 void DcRaidMuster::Rearm(Player* owner, DcRunState& run)
 {
-    RetractMusterRestOverride(owner, run);
-    run.ArmMuster(0);
+    BeginAnew(owner, run, 0);
 }

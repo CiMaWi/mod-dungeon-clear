@@ -8,6 +8,8 @@
 #include "ObjectAccessor.h"
 #include "Playerbots.h"
 #include "Ai/Dungeon/DungeonClear/DcPullContext.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcEngageGeometry.h"
+#include "Ai/Dungeon/DungeonClear/Util/DungeonClearTuning.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearUtil.h"
 #include "Ai/Dungeon/DungeonClear/Value/DungeonBossesValue.h"
 #include "Ai/Dungeon/DungeonClear/Data/ScriptedPullRegistry.h"
@@ -37,6 +39,14 @@ ObjectGuid DungeonClearPullTargetValue::Calculate()
         if (Unit* member = ScriptedPullRegistry::NearestPackMember(bot, context, *stage))
             return member->GetGUID();
 
+    std::optional<DungeonBossInfo> next =
+        context->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Get();
+
+    // Trash that waits for the boss is no pull target either: a verdict on it would call the raid out of its muster to
+    // the camp of a pull that is not made
+    auto const waits = [&](Unit const* pack)
+    { return next && DcEngageGeometry::WaitsForMuster(bot, context, *next, DC_ENGAGE_RANGE, pack); };
+
     // Sticky fast path: the governor's per-pack latch IS the target while it
     // still resolves to a valid pull. Deliberately does NOT require it to still
     // be the closest blocker nor to still sit inside the scan corridor — packs
@@ -47,15 +57,13 @@ ObjectGuid DungeonClearPullTargetValue::Calculate()
     if (!pull.decisionTarget.IsEmpty())
     {
         Unit* sticky = ObjectAccessor::GetUnit(*bot, pull.decisionTarget);
-        if (sticky && DcTargeting::IsStickyPullTargetValid(bot, context, sticky))
+        if (sticky && DcTargeting::IsStickyPullTargetValid(bot, context, sticky) && !waits(sticky))
             return pull.decisionTarget;
     }
 
-    std::optional<DungeonBossInfo> next =
-        context->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Get();
     if (!next.has_value())
         return ObjectGuid::Empty;
 
     Unit* fresh = DcTargeting::FindPullTarget(botAI, *next);
-    return fresh ? fresh->GetGUID() : ObjectGuid::Empty;
+    return fresh && !waits(fresh) ? fresh->GetGUID() : ObjectGuid::Empty;
 }

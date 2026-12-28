@@ -653,6 +653,9 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::TryEngageHold(Advance
                         break;
                 }
             }
+            // A walk the movement layer leads (a walk-in on trash begun before the hand-off) refuses the stop and would
+            // lead the leader on
+            DcWalkGoal::Drop(botAI);
             DcMovement::StopBot(bot, DcMovement::Stop::Hold);
             ClearStall(context);
             // Parked at the boss waiting for the at-boss pull — not navigating,
@@ -2246,18 +2249,6 @@ bool DungeonClearAdvanceAction::Execute(Event /*event*/)
     // Emperor Thaurissan's throne, against a 32yd room-aggro hand-off.
     if (atBoss)
         appr.OnEnteredEngageRange();
-    else if (liveBoss)
-    {
-        // The next look is due where the walk reaches the hand-off: a run covers up to 30 yd between two looks of a
-        // calm bot, more than lies between a boss's hand-off and his aggro range, and the leader would run through it
-        Position const place = DcEngageGeometry::MusterPlace(bot, context, *next, liveBoss);
-        float const yards =
-            std::min(engageDist, bot->GetDistance(place.GetPositionX(), place.GetPositionY(), place.GetPositionZ())) -
-            engageRange;
-        if (yards > 0.0f)
-            DcWalkGoal::LookIn(botAI, DC_HAND_OFF_LOOK_MS +
-                                          static_cast<uint32>(yards / bot->GetSpeed(MOVE_RUN) * IN_MILLISECONDS));
-    }
 
     // Bundle the per-tick approach state for the extracted phase steps below.
     AdvanceState st;

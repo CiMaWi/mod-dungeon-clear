@@ -51,8 +51,20 @@ constexpr float DC_ENGAGE_RANGE = 22.0f;
 // How near a raid's next boss the at-boss gate is logged on every change (DungeonClearAtBossTrigger).
 constexpr float DC_RAID_BOSS_TRACE_YD = 60.0f;
 
-// How long after a straight run would reach a boss's hand-off the leader looks (DungeonClearAdvanceAction).
+// How long after a straight run would reach a boss's hand-off the leader looks (DungeonClearAtBossTrigger).
 constexpr std::uint32_t DC_HAND_OFF_LOOK_MS = 100;
+
+// A raid's boss that walks a path (DcEngageGeometry::MusterPlace). The raid musters this much nearer to his walk than
+// to a boss who stands: still out of his aggro, and so near that he comes within this range of the leader, who tags him
+// from the stand. He is there for a few seconds: the waiting leader looks this often.
+constexpr float DC_RAID_WALK_NEARER_YD = 3.0f;
+constexpr float DC_RAID_WALK_TAG_YD = 29.5f;
+constexpr std::uint32_t DC_RAID_WALK_LOOK_MS = 500;
+
+// On the last yards to that stand, trash whose aggro ends this far before the stand waits until the boss is dead
+// (DcEngageGeometry::WaitsForMuster).
+constexpr float DC_RAID_STAND_LAST_YD = 20.0f;
+constexpr float DC_RAID_STAND_CLEAR_YD = 3.0f;
 
 // How many consecutive engage-trash ticks may hand a far, long-route pack to Advance
 // WITHOUT the gap closing before this action takes the tick back and walks in itself.
