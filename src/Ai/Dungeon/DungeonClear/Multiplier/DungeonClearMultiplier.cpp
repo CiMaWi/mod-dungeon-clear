@@ -352,6 +352,11 @@ float DungeonClearMultiplier::GetValue(Action* action)
     if (ConflictsWithHealerHold(bot, name))
         return 0.0f;
 
+    // A buff meal holds its eater for 11 s, and a boss who walks past the raid's stand is in reach for about 3: the
+    // leader of a mustered raid starts none, or he misses the round
+    if (name == "use buff items" && DcEngageGeometry::WatchesBossWalk(bot, context))
+        return 0.0f;
+
     // The non-combat twin of the hold in the combat multiplier below
     if (name == "dungeon clear assist camp" && DcEngageGeometry::RaidLetsBossCome(bot))
         return 0.0f;

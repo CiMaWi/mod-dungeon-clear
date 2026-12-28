@@ -68,6 +68,7 @@
 #include "World.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
 #include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRaidMusterDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
 #include "Ai/Dungeon/DungeonClear/Util/NavmeshSnap.h"
 #include "Ai/Dungeon/DungeonClear/Value/DungeonClearLiveBossValue.h"
@@ -1078,6 +1079,13 @@ bool DcEngageGeometry::HasWalkedUp(Player* bot, AiObjectContext* ctx, DungeonBos
     return !WalksInRaid(bot, live) ||
            bot->GetDistance(live->GetPositionX(), live->GetPositionY(), live->GetPositionZ()) <=
                BossEngageRange(bot, ctx, boss, staticRange) - DC_RAID_WALK_NEARER_YD + DC_RAID_WALK_TAG_MORE_YD;
+}
+
+bool DcEngageGeometry::WatchesBossWalk(Player* bot, AiObjectContext* ctx)
+{
+    DcRunState const& run = DcRun::Of(ctx);
+    return run.musterPhase == static_cast<uint8>(DcRaidMusterDecision::Phase::Ready) &&
+           WalksInRaid(bot, DcTargeting::GetLiveBoss(bot, ctx, run.musterBossEntry));
 }
 
 void DcEngageGeometry::NoteTagAtStand(Player* leader, AiObjectContext* ctx, Unit const* target)

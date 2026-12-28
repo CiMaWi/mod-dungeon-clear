@@ -415,6 +415,9 @@ public:
     static bool HasWalkedUp(Player* bot, AiObjectContext* ctx, DungeonBossInfo const& boss, float staticRange,
                             Creature const* live);
 
+    // The raid of the leader `bot` is mustered for a boss that walks a path and lives: he looks out for him.
+    static bool WatchesBossWalk(Player* bot, AiObjectContext* ctx);
+
     // The leader tagged `target` from the stand. Does nothing unless it is the boss HasWalkedUp waited for.
     static void NoteTagAtStand(Player* leader, AiObjectContext* ctx, Unit const* target);
 
