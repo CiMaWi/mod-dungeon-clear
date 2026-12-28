@@ -195,6 +195,10 @@ constexpr float DC_CORRIDOR_WIDTH = 18.0f;
 // trigger and the pull action must agree on when a pull starts.
 constexpr float DC_PULL_START_RANGE = 26.0f;
 
+// The range of the tanks' class openers. The walk-in has the tank in its form from this far on, plus both combat
+// reaches (DungeonClearMath::OpenerInReach).
+constexpr float DC_CLASS_OPENER_YD = 30.0f;
+
 // How long the route-driving rungs (idle/advance and at-boss) stand down for a
 // pull maneuver that has left phase Idle.
 //

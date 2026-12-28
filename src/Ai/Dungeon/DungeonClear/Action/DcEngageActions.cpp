@@ -380,12 +380,16 @@ bool DungeonClearEngageActionBase::EngageDirect(Unit* target)
     // opener on a caster-form tank. Shift on the way in; the form is instant and
     // costs the approach nothing. See DcTankForm.
     //
-    // Ranged-gated at the pull commit distance rather than fired the moment a
+    // Ranged-gated at the opener's reach rather than fired the moment a
     // target exists: past that the tank is still crossing open ground where the
     // between-pulls machinery (Smart Rest drinking) needs caster form, and
     // nothing can aggro it yet anyway. Inside it, the opener — the class pull
     // spell below, or the committed run-in — is the very next thing to happen.
-    if (distance <= DC_PULL_START_RANGE)
+    // Not nearer: a bear's openers need the form, and a raid's leader may never
+    // stand nearer to a boss who walks by than the opener reaches.
+    float const botReach = bot->GetCombatReach();
+    float const targetReach = target->GetCombatReach();
+    if (DungeonClearMath::OpenerInReach(distance, 0.0f, DC_CLASS_OPENER_YD, botReach, targetReach))
         DcTankForm::EnsureBearForm(botAI);
 
     if (distance > attackRange)
@@ -448,7 +452,8 @@ bool DungeonClearEngageActionBase::EngageDirect(Unit* target)
             {
                 if (auto pick = ResolvePullSpell(botAI, bot, target))
                 {
-                    if (distance >= pick->minRange && distance <= pick->maxRange &&
+                    if (DungeonClearMath::OpenerInReach(distance, pick->minRange, pick->maxRange, botReach,
+                                                        targetReach) &&
                         bot->IsWithinLOSInMap(target))
                     {
                         bot->SetSelection(target->GetGUID());

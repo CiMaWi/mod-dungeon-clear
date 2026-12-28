@@ -357,6 +357,10 @@ namespace DungeonClearMath
                                    float maxRange, std::uint32_t refusedSinceMs,
                                    std::uint32_t now, std::uint32_t graceMs);
 
+    // Whether the walk-in's ranged opener reaches (pure). `distance` is centre to centre; the engine measures a
+    // spell's range between the combat reaches (Unit::IsWithinCombatRange), so both are added to the longest range.
+    bool OpenerInReach(float distance, float minRange, float maxRange, float casterReach, float targetReach);
+
     // Engage-trash sticky staleness (pure). The sticky pins a walk-in target so the
     // pick does not bounce between two equidistant corridor mobs, and it never
     // releases on distance. But the trigger fires on its OWN fresh pick: once the
