@@ -10,9 +10,11 @@
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRaidMusterDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStatusPublisher.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcStrandedDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearUtil.h"
 #include "Creature.h"
 #include "Engine.h"
+#include "EventLog.h"
 #include "Group.h"
 #include "Log.h"
 #include "Map.h"
@@ -209,7 +211,9 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
     in.armedSinceMs = run.musterArmedMs;
     in.restTimeoutMs = DcSettings::GetUInt(bot, "RaidMusterRestTimeoutSecs") * 1000;
     in.rebuffTimeoutMs = DcSettings::GetUInt(bot, "RaidMusterRebuffTimeoutSecs") * 1000;
-    in.totalTimeoutMs = DcSettings::GetUInt(bot, "RaidMusterTotalTimeoutSecs") * 1000;
+    // By then the stranded recovery has fetched any member that can be fetched.
+    in.gatherTimeoutMs =
+        DcSettings::GetUInt(bot, "StrandedRecoveryNoProgressSecs") * 1000 * DcStrandedDecision::kWaitBoundFactor;
 
     auto const before = static_cast<DcRaidMusterDecision::Phase>(run.musterPhase);
     DcRaidMusterDecision::Verdict const v = DcRaidMusterDecision::Decide(before, in);
@@ -220,9 +224,10 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
         run.musterPhaseSinceMs = now;
         switch (v.phase)
         {
-            case DcRaidMusterDecision::Phase::Resting:
-                // Only reachable as Idle -> Resting: the muster arming for
-                // this boss. Stamp the whole-muster budget here.
+            case DcRaidMusterDecision::Phase::Gathering:
+                if (before != DcRaidMusterDecision::Phase::Idle)
+                    break;  // a member left again while the raid rested
+                // The muster arming for this boss: the arrivals' time runs from here.
                 run.musterArmedMs = now;
                 ApplyMusterRestOverride(bot, run);
                 LOG_INFO("playerbots.dungeonclear",
@@ -235,24 +240,27 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
                 break;
             case DcRaidMusterDecision::Phase::Rebuffing:
                 RetractMusterRestOverride(bot, run);
+                run.musterRestShort = v.timedOut;
                 LOG_INFO("playerbots.dungeonclear",
-                         "[DC:{}] raid muster: {}rebuff round for {}",
+                         "[DC:{}] raid muster: {}rebuff round for {}, {} in place, {:.1f}s after the muster began",
                          bot->GetName(), v.timedOut ? "(rest timed out) " : "",
-                         next.name);
+                         next.name, atStandoff, getMSTimeDiff(run.musterArmedMs, now) / 1000.0f);
                 break;
             case DcRaidMusterDecision::Phase::Ready:
+            {
                 RetractMusterRestOverride(bot, run);
+                char const* const word = DcRaidMusterDecision::ReleaseWord(staged, run.musterRestShort, v.timedOut);
+                EventLog::DungeonRun(bot, run.runMap ? run.runMap : map->GetId(), word, next.entry,
+                                     getMSTimeDiff(run.musterArmedMs, now) / 1000);
                 LOG_INFO("playerbots.dungeonclear",
                          "[DC:{}] raid muster: {} for {}, {} of {} stand mustered — releasing the pull "
                          "(rebuff {:.1f}s, {} under 80% health or mana, boss {:.1f}yd off, {} members nearer, "
                          "down to {:.1f}yd)",
                          bot->GetName(),
-                         !v.timedOut ? "raid staged, topped and buffed"
-                         : DcRaidMusterDecision::Expired(now, run.musterArmedMs,
-                                                         in.totalTimeoutMs)
-                             ? "muster budget spent; buffs cancelled, going with "
-                               "what we have"
-                             : "rebuff timed out; going with what we have",
+                         v.timedOut             ? "rebuff timed out; going with what we have"
+                         : !staged              ? "members missing; going with what we have"
+                         : run.musterRestShort  ? "rest timed out; going with what we have"
+                                                : "raid staged, topped and buffed",
                          next.name, atStandoff, bot->GetGroup() ? bot->GetGroup()->GetMembersCount() : 1u,
                          run.musterRebuffIssuedMs ? getMSTimeDiff(run.musterRebuffIssuedMs, now) / 1000.0f : 0.0f,
                          low, tankToBoss, ahead, nearest);
@@ -260,6 +268,7 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
                     LOG_INFO("playerbots.dungeonclear", "[DC:{}] raid muster: {} still buffing:{}", bot->GetName(),
                              buffingCount, buffing);
                 break;
+            }
             default:
                 break;
         }

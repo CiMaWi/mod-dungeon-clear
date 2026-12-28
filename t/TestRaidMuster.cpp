@@ -21,12 +21,12 @@ using DcRaidMusterDecision::Phase;
 
 namespace
 {
-    // The authored defaults (DcSettingsRegistry): 35s rest, 25s rebuff, 60s for
-    // the whole muster. armedSinceMs defaults to the phase stamp — the tests
-    // that care about the whole-muster ceiling set it apart explicitly.
-    Inputs In(bool staged, bool topped, bool rebuffDone, std::uint32_t now,
-              std::uint32_t since, std::uint32_t restMs = 35000, std::uint32_t rebuffMs = 25000,
-              std::uint32_t totalMs = 60000, std::uint32_t armed = 0)
+    constexpr std::uint32_t GATHER = 120000;
+    constexpr std::uint32_t REST = 35000;
+    constexpr std::uint32_t REBUFF = 45000;
+
+    // The authored defaults (DcSettingsRegistry). armed defaults to the phase's own stamp.
+    Inputs In(bool staged, bool topped, bool rebuffDone, std::uint32_t now, std::uint32_t since, std::uint32_t armed = 0)
     {
         Inputs in;
         in.staged = staged;
@@ -35,32 +35,30 @@ namespace
         in.nowMs = now;
         in.phaseSinceMs = since;
         in.armedSinceMs = armed ? armed : since;
-        in.restTimeoutMs = restMs;
-        in.rebuffTimeoutMs = rebuffMs;
-        in.totalTimeoutMs = totalMs;
+        in.gatherTimeoutMs = GATHER;
+        in.restTimeoutMs = REST;
+        in.rebuffTimeoutMs = REBUFF;
         return in;
     }
 }
 
-TEST(DcRaidMusterTest, IdleArmsIntoRestingAndHolds)
+TEST(DcRaidMusterTest, IdleArmsIntoGatheringAndHolds)
 {
-    auto const v = Decide(Phase::Idle, In(false, false, false, 1000, 0));
-    EXPECT_EQ(v.phase, Phase::Resting);
+    // Any stamps left over are not read.
+    auto const v = Decide(Phase::Idle, In(false, false, false, 999999, 0));
+    EXPECT_EQ(v.phase, Phase::Gathering);
     EXPECT_TRUE(v.hold);
     EXPECT_FALSE(v.beginRebuff);
 }
 
-TEST(DcRaidMusterTest, RestingHoldsUntilStagedAndTopped)
+TEST(DcRaidMusterTest, HoldsUntilStagedAndTopped)
 {
-    // Staged but not topped: hold.
-    auto v = Decide(Phase::Resting, In(true, false, false, 5000, 1000));
+    auto v = Decide(Phase::Gathering, In(true, false, false, 5000, 1000));
     EXPECT_EQ(v.phase, Phase::Resting);
     EXPECT_TRUE(v.hold);
-    // Topped but a straggler outside: hold — the boss gate is strict.
-    v = Decide(Phase::Resting, In(false, true, false, 5000, 1000));
-    EXPECT_EQ(v.phase, Phase::Resting);
+    v = Decide(Phase::Gathering, In(false, true, false, 5000, 1000));
+    EXPECT_EQ(v.phase, Phase::Gathering);
     EXPECT_TRUE(v.hold);
-    // Both: advance to the rebuff round, still holding this tick.
     v = Decide(Phase::Resting, In(true, true, false, 5000, 1000));
     EXPECT_EQ(v.phase, Phase::Rebuffing);
     EXPECT_TRUE(v.hold);
@@ -68,17 +66,44 @@ TEST(DcRaidMusterTest, RestingHoldsUntilStagedAndTopped)
     EXPECT_FALSE(v.timedOut);
 }
 
-TEST(DcRaidMusterTest, RestingTimesOutIntoRebuff)
+TEST(DcRaidMusterTest, AWaitForAMemberCostsNoRest)
 {
-    // 35s of resting spent, but the 60s whole-muster budget still has room:
-    // hand the rebuff round its share rather than skipping the buffs.
-    auto const v = Decide(Phase::Resting, In(false, false, false,
-                                             /*now*/ 36001, /*since*/ 1000));
+    // 119 s on the way, longer than the rest may take: the rest has all its time from the arrival on.
+    std::uint32_t const armed = 1000;
+    EXPECT_EQ(Decide(Phase::Gathering, In(false, true, false, armed + 119000, armed)).phase, Phase::Gathering);
+    auto v = Decide(Phase::Gathering, In(true, false, false, armed + 119000, armed));
+    EXPECT_EQ(v.phase, Phase::Resting);
+    EXPECT_FALSE(v.timedOut);
+    std::uint32_t const here = armed + 119000;
+    EXPECT_EQ(Decide(Phase::Resting, In(true, false, false, here + REST - 1, here, armed)).phase, Phase::Resting);
+    v = Decide(Phase::Resting, In(true, false, false, here + REST, here, armed));
     EXPECT_EQ(v.phase, Phase::Rebuffing);
     EXPECT_TRUE(v.beginRebuff);
     EXPECT_TRUE(v.timedOut);
-    EXPECT_TRUE(v.hold);
-    EXPECT_FALSE(v.cancelRebuff);
+    // and the round its own after that
+    std::uint32_t const buffing = here + REST;
+    EXPECT_TRUE(Decide(Phase::Rebuffing, In(true, true, false, buffing + REBUFF - 1, buffing, armed)).hold);
+}
+
+TEST(DcRaidMusterTest, AMemberWhoLeavesTheRestIsWaitedForWithinTheSameBound)
+{
+    std::uint32_t const armed = 1000;
+    EXPECT_EQ(Decide(Phase::Resting, In(false, true, false, 50000, 40000, armed)).phase, Phase::Gathering);
+    EXPECT_EQ(Decide(Phase::Resting, In(false, true, false, armed + GATHER, 40000, armed)).phase, Phase::Rebuffing);
+}
+
+TEST(DcRaidMusterTest, AMemberWhoNeverComesEndsTheWaitAtItsBound)
+{
+    // The raid here has rested meanwhile: it buffs at once.
+    auto v = Decide(Phase::Gathering, In(false, true, false, 1000 + GATHER, 1000));
+    EXPECT_EQ(v.phase, Phase::Rebuffing);
+    EXPECT_TRUE(v.beginRebuff);
+    // One who is low is given the rest's own time, not more.
+    v = Decide(Phase::Gathering, In(false, false, false, 1000 + GATHER, 1000));
+    EXPECT_EQ(v.phase, Phase::Resting);
+    v = Decide(Phase::Resting, In(false, false, false, 1000 + GATHER + REST, 1000 + GATHER, 1000));
+    EXPECT_EQ(v.phase, Phase::Rebuffing);
+    EXPECT_TRUE(v.timedOut);
 }
 
 TEST(DcRaidMusterTest, RebuffHoldsUntilDoneThenReleases)
@@ -86,108 +111,48 @@ TEST(DcRaidMusterTest, RebuffHoldsUntilDoneThenReleases)
     auto v = Decide(Phase::Rebuffing, In(true, true, false, 10000, 6000));
     EXPECT_EQ(v.phase, Phase::Rebuffing);
     EXPECT_TRUE(v.hold);
-    v = Decide(Phase::Rebuffing, In(true, true, true, 12000, 6000));
+    // done, however long ago the muster began
+    v = Decide(Phase::Rebuffing, In(true, true, true, 400000, 390000, 1000));
     EXPECT_EQ(v.phase, Phase::Ready);
     EXPECT_FALSE(v.hold);
     EXPECT_FALSE(v.timedOut);
+    EXPECT_FALSE(v.cancelRebuff);
 }
 
 TEST(DcRaidMusterTest, RebuffTimesOutIntoReady)
 {
-    // Rebuff phase entered at 6000 with 25s to spend; the muster armed at 5000
-    // so the 60s ceiling is nowhere near — the phase bound is what fires, and
-    // the still-open buff windows are cancelled with it.
-    auto const v = Decide(Phase::Rebuffing, In(true, true, false,
-                                               /*now*/ 31001, /*since*/ 6000,
-                                               35000, 25000, 60000, /*armed*/ 5000));
+    auto const v = Decide(Phase::Rebuffing, In(true, true, false, 6000 + REBUFF, 6000));
     EXPECT_EQ(v.phase, Phase::Ready);
     EXPECT_FALSE(v.hold);
     EXPECT_TRUE(v.timedOut);
     EXPECT_TRUE(v.cancelRebuff);
-}
-
-TEST(DcRaidMusterTest, TotalBudgetReleasesFromResting)
-{
-    // A raid that can never top off: the rest bound would only hand it to the
-    // buff round, but the whole-muster ceiling is spent — pull now.
-    auto const v = Decide(Phase::Resting, In(false, false, false,
-                                             /*now*/ 61001, /*since*/ 1000,
-                                             /*rest*/ 0, 25000, 60000, /*armed*/ 1000));
-    EXPECT_EQ(v.phase, Phase::Ready);
-    EXPECT_FALSE(v.hold);
-    EXPECT_TRUE(v.timedOut);
-    EXPECT_TRUE(v.cancelRebuff);
-    EXPECT_FALSE(v.beginRebuff);
-}
-
-TEST(DcRaidMusterTest, TotalBudgetReleasesFromRebuffing)
-{
-    // Buffs that will not land: 60s after the muster armed the pull goes out
-    // and the open windows are cancelled, even though this phase's own 25s
-    // bound has not expired.
-    auto const v = Decide(Phase::Rebuffing, In(true, true, false,
-                                               /*now*/ 61001, /*since*/ 50000,
-                                               35000, 25000, 60000, /*armed*/ 1000));
-    EXPECT_EQ(v.phase, Phase::Ready);
-    EXPECT_FALSE(v.hold);
-    EXPECT_TRUE(v.timedOut);
-    EXPECT_TRUE(v.cancelRebuff);
-}
-
-TEST(DcRaidMusterTest, TotalBudgetNeverPreemptsAFinishedMuster)
-{
-    // The ceiling only fires from a pre-Ready phase, and a muster that finished
-    // on its own merits never reports a cancel.
-    auto v = Decide(Phase::Rebuffing, In(true, true, /*rebuffDone*/ true,
-                                         /*now*/ 20000, /*since*/ 10000,
-                                         35000, 25000, 60000, /*armed*/ 1000));
-    EXPECT_EQ(v.phase, Phase::Ready);
-    EXPECT_FALSE(v.timedOut);
-    EXPECT_FALSE(v.cancelRebuff);
-
-    v = Decide(Phase::Ready, In(false, false, false, /*now*/ 999999, /*since*/ 1000,
-                                35000, 25000, 60000, /*armed*/ 1000));
-    EXPECT_EQ(v.phase, Phase::Ready);
-    EXPECT_FALSE(v.hold);
-    EXPECT_FALSE(v.cancelRebuff);
-}
-
-TEST(DcRaidMusterTest, ZeroTotalBudgetNeverExpires)
-{
-    auto const v = Decide(Phase::Rebuffing, In(true, true, false,
-                                               /*now*/ 999999, /*since*/ 999000,
-                                               35000, /*rebuff*/ 0, /*total*/ 0,
-                                               /*armed*/ 1));
-    EXPECT_EQ(v.phase, Phase::Rebuffing);
-    EXPECT_TRUE(v.hold);
-    EXPECT_FALSE(v.cancelRebuff);
-}
-
-TEST(DcRaidMusterTest, IdleArmingIgnoresAStaleTotalClock)
-{
-    // Re-arming for a new boss clears the armed stamp; a 0 stamp must never
-    // read as "budget spent" and skip the muster outright.
-    auto const v = Decide(Phase::Idle, In(false, false, false, /*now*/ 999999,
-                                          /*since*/ 0, 35000, 25000, 60000,
-                                          /*armed*/ 0));
-    EXPECT_EQ(v.phase, Phase::Resting);
-    EXPECT_TRUE(v.hold);
 }
 
 TEST(DcRaidMusterTest, ReadyStaysReleased)
 {
-    auto const v = Decide(Phase::Ready, In(false, false, false, 99000, 50000));
+    auto const v = Decide(Phase::Ready, In(false, false, false, 999999, 50000));
     EXPECT_EQ(v.phase, Phase::Ready);
     EXPECT_FALSE(v.hold);
+    EXPECT_FALSE(v.cancelRebuff);
 }
 
 TEST(DcRaidMusterTest, ZeroTimeoutNeverExpires)
 {
-    auto const v = Decide(Phase::Resting,
-                          In(false, false, false, 999999, 1, /*rest*/ 0,
-                             /*rebuff*/ 25000, /*total*/ 0));
-    EXPECT_EQ(v.phase, Phase::Resting);
-    EXPECT_TRUE(v.hold);
+    Inputs in = In(false, false, false, 999999, 1);
+    in.gatherTimeoutMs = in.restTimeoutMs = in.rebuffTimeoutMs = 0;
+    EXPECT_EQ(Decide(Phase::Gathering, in).phase, Phase::Gathering);
+    EXPECT_EQ(Decide(Phase::Rebuffing, in).phase, Phase::Rebuffing);
+    in.staged = true;
+    EXPECT_EQ(Decide(Phase::Resting, in).phase, Phase::Resting);
+}
+
+TEST(DcRaidMusterTest, TheReleaseNamesWhatWasShort)
+{
+    using DcRaidMusterDecision::ReleaseWord;
+    EXPECT_STREQ(ReleaseWord(true, false, false), "mustered");
+    EXPECT_STREQ(ReleaseWord(true, true, false), "mustered short rest");
+    EXPECT_STREQ(ReleaseWord(true, true, true), "mustered short rebuff");
+    EXPECT_STREQ(ReleaseWord(false, true, true), "mustered short missing");
 }
 
 // --- THE BUDGET ONLY EXISTS WHERE THE KERNEL IS ASKED -----------------------
@@ -223,16 +188,15 @@ namespace
         for (std::uint32_t off : offsetsMs)
         {
             std::uint32_t const now = kEpoch + off;
-            Inputs in = In(false, false, false, now, phaseSince, 35000, 25000, 60000,
-                           /*armed*/ 1);
+            Inputs in = In(false, false, false, now, phaseSince);
             in.armedSinceMs = armed;
             auto const v = Decide(phase, in);
             if (v.phase != phase)
             {
                 phase = v.phase;
                 phaseSince = now;
-                if (phase == Phase::Resting)
-                    armed = now;   // the glue stamps the ceiling on the arming tick
+                if (phase == Phase::Gathering)
+                    armed = now;   // as the glue does on the arming tick
             }
             if (phase == Phase::Ready)
                 return now - armed;
@@ -241,22 +205,19 @@ namespace
     }
 }
 
-TEST(DcRaidMusterTest, SparseSamplingReleasesLongPastTheCeiling)
+TEST(DcRaidMusterTest, SparseSamplingReleasesLongPastTheBounds)
 {
-    // The live Vaelastrasz sample times (13:28:40 / 13:29:32 / 13:30:46, in ms
-    // from the arming tick). The kernel does the right thing at every one of
-    // them and the raid still stands there 126s on a 60s budget.
-    EXPECT_EQ(ReleaseDelayOverSamples({0, 52000, 126000}), 126000u);
+    // Asked three times a minute apart after the arrivals' time, the raid stands there far longer than its bounds.
+    EXPECT_EQ(ReleaseDelayOverSamples({0, 179000, 299000, 419000}), 419000u);
 }
 
-TEST(DcRaidMusterTest, PerTickSamplingReleasesOnTheCeiling)
+TEST(DcRaidMusterTest, PerTickSamplingReleasesOnTheBounds)
 {
     std::vector<std::uint32_t> ticks;
-    for (std::uint32_t t = 0; t <= 200000; t += 100)
+    for (std::uint32_t t = 0; t <= 300000; t += 100)
         ticks.push_back(t);
-    // 35s rest bound hands to the buff round, then the 60s ceiling fires from
-    // Rebuffing — released within one tick of the budget, not two minutes past.
-    EXPECT_EQ(ReleaseDelayOverSamples(ticks), 60000u);
+    // Nobody comes, eats or buffs: each phase ends at its own bound.
+    EXPECT_EQ(ReleaseDelayOverSamples(ticks), GATHER + REST + REBUFF);
 }
 
 // ---- after a wipe (PvE development WPE41) ------------------------------------------
@@ -277,7 +238,7 @@ TEST(DcRaidMusterTest, AfterAWipeTheSameBossGetsAFreshMuster)
     EXPECT_EQ(run.musterArmedMs, 0u);
     EXPECT_EQ(run.musterRebuffIssuedMs, 0u);
     auto const v = Decide(static_cast<Phase>(run.musterPhase), In(false, false, false, 900000, run.musterPhaseSinceMs));
-    EXPECT_EQ(v.phase, Phase::Resting);
+    EXPECT_EQ(v.phase, Phase::Gathering);
     EXPECT_TRUE(v.hold);
 }
 

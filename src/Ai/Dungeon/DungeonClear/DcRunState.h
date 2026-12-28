@@ -271,9 +271,8 @@ struct DcRunState
     // stages, tops off and rebuffs the raid before every boss pull. Keyed to the
     // boss entry so a kill / skip / boss change re-arms a fresh muster, as does a
     // wipe (DcRaidMuster::Rearm); cleared
-    // wholesale by Reset(). musterArmedMs stamps the whole-muster budget (the
-    // hard ceiling that releases the pull from any phase), while
-    // musterPhaseSinceMs stamps the per-phase ones. musterRestOverride remembers
+    // wholesale by Reset(). musterArmedMs stamps the time the members have to
+    // arrive, musterPhaseSinceMs that of the rest and of the rebuff. musterRestOverride remembers
     // that the muster itself pushed the RestHealthPct/RestManaPct per-run
     // overrides to full (so bots actually eat/drink to the bars) and must retract
     // them when the rebuff begins, without clobbering an override the player set by hand.
@@ -283,6 +282,7 @@ struct DcRunState
     uint32 musterArmedMs = 0;         // getMSTime() the muster armed for this boss
     uint32 musterRebuffIssuedMs = 0;  // getMSTime() the rebuff round was issued
     bool   musterRestOverride = false;
+    bool   musterRestShort = false;   // its rest ran out of time
     bool   musterFought = false;      // the leader entered a fight since the muster began
 
     // A fresh muster for `boss` (0: for whichever comes next, as after a wipe). The rest override is DcRaidMuster's.
@@ -294,6 +294,7 @@ struct DcRunState
         musterArmedMs = 0;
         musterRebuffIssuedMs = 0;
         musterFought = false;
+        musterRestShort = false;
     }
 
     // === the run's no-progress clocks (leader-owned) ==============================

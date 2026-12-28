@@ -18,7 +18,7 @@ struct DungeonBossInfo;
 //
 // It lives out here rather than inside DungeonClearEngageBossAction because the
 // engage action is the WRONG and ONLY place it used to be called from. Every
-// budget the muster owns — rest, rebuff, whole-muster ceiling — is compared
+// budget the muster owns — arrival, rest, rebuff — is compared
 // against getMSTime() on the tick it is evaluated, so a muster that is only
 // evaluated when the at-boss trigger lets the engage action run has no budget at
 // all: the trigger's last gate is DcPartyState::IsBetweenPullsReady, and the

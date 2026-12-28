@@ -23,21 +23,19 @@
 // sits AFTER this gate — the human gets a raid that is already staged and
 // buffed.
 //
-// Every phase is timeout-bounded AND the muster as a whole is bounded: a muster
-// must never deadlock a run on a bot that cannot eat or a buff that cannot
-// land, and it must never spend more wall-clock standing around than the raid
-// would spend fighting. The per-phase bounds (restTimeoutMs, rebuffTimeoutMs)
-// hand the phase forward; the WHOLE-muster bound (totalTimeoutMs, measured from
-// the tick the muster armed for this boss) is the hard ceiling that fires from
-// any phase and goes straight to Ready. On expiry the muster advances with what
-// it has, cancels any rebuff window still open (verdict.cancelRebuff — buffing
-// must not bleed into the pull), and the verdict says so (announce, never hang).
+// Each phase has a time of its own, and none eats another's: waiting for the members to arrive (gatherTimeoutMs, from
+// the tick the muster armed), topping off (restTimeoutMs, from the tick the last one was in range) and the rebuff
+// round (rebuffTimeoutMs). A muster must never deadlock a run on a bot that cannot come, cannot eat or cannot land a
+// buff, so on expiry it goes on with what it has and says so. One clock over all of them (until WPE48's second fix)
+// let a member held up on the way spend the raid's rest and buffs. A rebuff window still open at the release is
+// closed (verdict.cancelRebuff): buffing must not bleed into the pull.
 namespace DcRaidMusterDecision
 {
     enum class Phase : std::uint8_t
     {
         Idle = 0,   // no muster armed (not a raid boss engage)
-        Resting,    // staging + topping off (members walk in while they eat)
+        Gathering,  // members still on their way in; those here already rest
+        Resting,    // all here (or their time is up): topping off
         Rebuffing,  // ForceRebuff round running
         Ready,      // gate passed — release the pull
     };
@@ -50,9 +48,9 @@ namespace DcRaidMusterDecision
         std::uint32_t nowMs = 0;
         std::uint32_t phaseSinceMs = 0;    // DcRunState::musterPhaseSinceMs (0 = fresh)
         std::uint32_t armedSinceMs = 0;    // DcRunState::musterArmedMs (0 = fresh)
+        std::uint32_t gatherTimeoutMs = 0; // bound on Gathering, from armedSinceMs (0 = none)
         std::uint32_t restTimeoutMs = 0;   // bound on Resting (0 = none)
         std::uint32_t rebuffTimeoutMs = 0; // bound on Rebuffing (0 = none)
-        std::uint32_t totalTimeoutMs = 0;  // bound on the whole muster (0 = none)
     };
 
     struct Verdict
@@ -74,47 +72,47 @@ namespace DcRaidMusterDecision
         return Expired(in.nowMs, in.phaseSinceMs, budgetMs);
     }
 
+    // Why a raid was released short of "staged, topped and buffed", as the `DungeonRun mustered` row names it.
+    inline char const* ReleaseWord(bool staged, bool restShort, bool rebuffShort)
+    {
+        return !staged ? "mustered short missing"
+               : rebuffShort ? "mustered short rebuff"
+               : restShort   ? "mustered short rest"
+                             : "mustered";
+    }
+
     // One evaluation. The glue calls this only while a raid BOSS engage is
     // imminent (raid map, next anchor is a boss, boss resolved); Idle therefore
-    // arms straight into Resting.
+    // arms straight into Gathering.
     inline Verdict Decide(Phase current, Inputs const& in)
     {
         Verdict v;
 
-        // Whole-muster ceiling: from any pre-Ready phase this releases the pull
-        // outright — no "one more phase" — and cancels the buff round with it.
-        if (current != Phase::Idle && current != Phase::Ready &&
-            Expired(in.nowMs, in.armedSinceMs, in.totalTimeoutMs))
-        {
-            v.phase = Phase::Ready;
-            v.hold = false;
-            v.cancelRebuff = true;
-            v.timedOut = true;
-            return v;
-        }
-
         switch (current)
         {
             case Phase::Idle:
-                v.phase = Phase::Resting;
+                v.phase = Phase::Gathering;
                 v.hold = true;
                 return v;
 
+            case Phase::Gathering:
             case Phase::Resting:
-                if (in.staged && in.topped)
+                v.hold = true;
+                if (!in.staged && !Expired(in.nowMs, in.armedSinceMs, in.gatherTimeoutMs))
+                    v.phase = Phase::Gathering;
+                else if (in.topped)
                 {
                     v.phase = Phase::Rebuffing;
                     v.beginRebuff = true;
                 }
-                else if (TimedOut(in, in.restTimeoutMs))
+                else if (current == Phase::Resting && TimedOut(in, in.restTimeoutMs))
                 {
                     v.phase = Phase::Rebuffing;
                     v.beginRebuff = true;
                     v.timedOut = true;
                 }
                 else
-                    v.phase = Phase::Resting;
-                v.hold = true;
+                    v.phase = Phase::Resting;  // its clock starts here
                 return v;
 
             case Phase::Rebuffing:

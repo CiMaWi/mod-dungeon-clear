@@ -395,7 +395,7 @@ DcPartyState::RestGate DcPartyState::GetRestGate(Player* bot, AiObjectContext* c
     //   healer, and one priest single-target buffing thirty-nine people is a
     //   healer who is never at full mana. So the trigger stays down, the engage
     //   action never runs, the muster's clocks are never SAMPLED, and every one
-    //   of its budgets (rest / rebuff / whole-muster) silently cannot fire.
+    //   of its budgets (arrival / rest / rebuff) silently cannot fire.
     //
     // Live at Vaelastrasz, 2026-08-28, five concurrent 40-mans on a 60s ceiling:
     // the kernel was evaluated three times in 126s (13:28:40, 13:29:32,
