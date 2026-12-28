@@ -76,6 +76,7 @@
 #include "DcActionShared.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Util/DcPlayerbotsConfig.h"
+#include "Util/DcWalkGoalCompat.h"
 
 using namespace DcActionShared;
 
@@ -913,6 +914,24 @@ bool DungeonClearCampHoldActionBase::Execute(Event /*event*/)
         }
     }
 
+    DcPullContext& ownPull = context->GetValue<DcPullContext&>(DcKey::PullContext)->Get();
+
+    // A NEW CAMP IS A NEW RECALL. The advanced pull moves the camp as the tank
+    // closes, and every campHold* distance was measured against the old one. A walk
+    // the movement layer leads (the follow order's, round a creature) refuses the
+    // recall and goes on into the next pack: given up here, once per camp, since the
+    // recall's own walk may be led too.
+    if (std::hypot(camp.GetPositionX() - ownPull.campHoldKeyX,
+                   camp.GetPositionY() - ownPull.campHoldKeyY) > DC_PULL_SLOT_RADIUS)
+    {
+        ownPull.campHoldKeyX = camp.GetPositionX();
+        ownPull.campHoldKeyY = camp.GetPositionY();
+        ownPull.campHoldBest = 0.0f;
+        ownPull.campHoldClosest = 0.0f;
+        ownPull.campHoldRunaway = false;
+        DcWalkGoal::Drop(botAI);
+    }
+
     // Cancel any persistent MoveFollow that follow-tank installed before the
     // pull. While holding we own this bot's movement, but MoveFollow lives in
     // the same ACTIVE MotionMaster slot and StopMoving does NOT remove the
@@ -1122,9 +1141,8 @@ bool DungeonClearCampHoldActionBase::Execute(Event /*event*/)
     // with moved=false on every tick, and a rogue drifted 0 -> 11.9yd while its own
     // action logged "parked" each step. Same ratchet the tank's drag-back uses:
     // give up ground against the best-so-far and the leg is hard-cancelled so the
-    // next MoveTo genuinely re-issues.
-    DcPullContext& ownPull = context->GetValue<DcPullContext&>(DcKey::PullContext)->Get();
-
+    // next MoveTo genuinely re-issues. (Read by the blocks further down.)
+    //
     // A FOLLOWER STANDING IN FIRE IS ALLOWED TO BE OUT OF BOUNDS. Same call the tank's
     // camp leash makes and for the same reason (see DcInGroundEffect): the recall and
     // the step-out are both right, they want different places, and the recall is the
@@ -1141,18 +1159,6 @@ bool DungeonClearCampHoldActionBase::Execute(Event /*event*/)
         return false;
     }
 
-    // A NEW CAMP IS A NEW RECALL. The advanced pull moves the camp as the tank
-    // closes, and every campHold* distance was measured against the old one.
-    if (std::hypot(camp.GetPositionX() - ownPull.campHoldKeyX,
-                   camp.GetPositionY() - ownPull.campHoldKeyY) > DC_PULL_SLOT_RADIUS)
-    {
-        ownPull.campHoldKeyX = camp.GetPositionX();
-        ownPull.campHoldKeyY = camp.GetPositionY();
-        ownPull.campHoldBest = 0.0f;
-        ownPull.campHoldClosest = 0.0f;
-        ownPull.campHoldRunaway = false;
-    }
-
     // A RECALL THAT RUNS AWAY IS STOOD DOWN, NOT RE-ISSUED. See CampRecallRanAway:
     // the ratchet below re-bases outward on every loss, so a recall whose own path
     // leads away from the slot is re-issued onto that same path indefinitely.
@@ -1163,6 +1169,7 @@ bool DungeonClearCampHoldActionBase::Execute(Event /*event*/)
         else if (CampRecallRanAway(ownPull.campHoldClosest, toCamp))
         {
             ownPull.campHoldRunaway = true;
+            DcWalkGoal::Drop(botAI);
             DcMovement::StopBot(bot, DcMovement::Stop::HardPin);
             DcMovement::ClearMovementWait(bot);
 
@@ -1206,6 +1213,7 @@ bool DungeonClearCampHoldActionBase::Execute(Event /*event*/)
 
     if (ScriptedPullLostGround(ownPull.campHoldBest, toCamp))
     {
+        DcWalkGoal::Drop(botAI);
         DcMovement::StopBot(bot, DcMovement::Stop::HardPin);
         DcMovement::ClearMovementWait(bot);
         DC_PULL_DEBUG("[DC:{}] hold-at-camp: losing ground ({:.1f}yd vs best {:.1f}) "
