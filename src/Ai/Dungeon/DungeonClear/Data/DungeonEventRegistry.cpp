@@ -236,19 +236,6 @@ EventBuilder& EventBuilder::RawPath(std::vector<G3D::Vector3> pts, float arriveR
     return *this;
 }
 
-EventBuilder& EventBuilder::Swim()
-{
-    if (!_ev.steps.empty())
-        _ev.steps.back().swim = true;
-    return *this;
-}
-
-EventBuilder& EventBuilder::EnsureWaterBreathing()
-{
-    Add(EventStepKind::EnsureWaterBreathing);
-    return *this;
-}
-
 EventBuilder& EventBuilder::PartyWide()
 {
     _ev.partyWide = true;

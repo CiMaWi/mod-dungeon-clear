@@ -12,7 +12,6 @@
 #include <memory>
 #include <string>
 #include <utility>
-#include <unordered_map>
 #include <vector>
 
 #include "G3D/Vector3.h"
@@ -711,10 +710,6 @@ struct DcRunState
         poolExitWedges = 0;
         poolExitWatch.Reset();
     }
-
-    // Breath watchdog stamps (DcBreathProvision::WatchdogTick): member guid ->
-    // getMSTime() it was first seen under water; erased the tick it surfaces.
-    std::unordered_map<uint64, uint32> underwaterSinceMs;
 
     void BumpEventProgress() { ++eventProgressSeq; }
 

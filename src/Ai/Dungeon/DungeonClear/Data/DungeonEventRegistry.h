@@ -185,10 +185,8 @@ enum class EventStepKind : uint8
                              // pathing, no UpdateAllowedPositionZ — from wherever the
                              // bot stands to the last point. The off-mesh primitive
                              // for a leg the navmesh does not carry: a 1yd-wide rock
-                             // rim the mesh never baked (Blackfathom Deeps' entrance
-                             // stones), or a submerged passage between two surface
-                             // sheets (.Swim(): the same step through water, where the
-                             // breath watchdog and the druid aquatic-form veto apply).
+                             // rim the mesh never baked. Not for water: a MoveTo to a
+                             // point under water dives there by the server's search.
                              // The preceding MoveTo/anchor must place the bot ON the
                              // polyline's start; the points are then consumed by 3D
                              // proximity (DcRawPathDrive) and the step is Done within
@@ -198,23 +196,10 @@ enum class EventStepKind : uint8
                              // spline, exactly as DropInHole); RunStep is the pure
                              // completion gate. A watchdog re-issues the spline from
                              // the cursor after 6s without 3D progress, and a second
-                             // wedge stalls the run (swim) or hands the bot to the
-                             // event's fall handler (stones). Anchored+Persistent
+                             // wedge hands the bot to the event's fall handler, or
+                             // stalls the run where the event has none. Anchored+Persistent
                              // only: the leg is one-way and a rewind would re-run
                              // the MoveTo toward a start the bot can no longer reach.
-    EnsureWaterBreathing,    // GATE: every BOT in the party carries a water-breathing
-                             // aura (SPELL_AURA_WATER_BREATHING — what the core's
-                             // HandleDrowning checks). The leader provisions it per
-                             // member from the first source that applies — a shaman's
-                             // Water Breathing (131), a warlock's Unending Breath
-                             // (5697), else an Elixir of Water Breathing (item 5996,
-                             // granted to the member's bags and used by it) — and the
-                             // step is Done once everyone is covered, or after the
-                             // DC_BREATH_PROVISION_TIMEOUT_MS budget with the uncovered
-                             // members logged. Druids are shifted OUT of Aquatic Form
-                             // (a bear tank or resto healer cannot do its job in it)
-                             // and buffed like everyone else. Humans are never buffed
-                             // or shapeshifted; pets do not drown. See DcBreathSource.
 };
 
 // Pure classification of a step kind, shared by the chain driver, the follower
@@ -393,10 +378,6 @@ struct EventStep
     // single-point x/y/z above mirror the LAST point so every x/y/z consumer
     // (lint distance checks, the panel, the diag) sees the step's destination.
     std::vector<G3D::Vector3> path;
-    // The leg is SUBMERGED (.Swim()): the breath watchdog treats a bot on it as
-    // "driving a swim leg", the druid aquatic-form veto applies, and the stuck
-    // thresholds are the 3D swim ones.
-    bool   swim{false};
 
     // --- Jump only --------------------------------------------------------
     // Vertical launch speed for MoveJump; 0 => the bot's run speed (the arc apex
@@ -908,14 +889,8 @@ public:
     EventBuilder& VerifyPartyJumpBelow(float maxZ);
     // Drive an authored polyline verbatim (see EventStepKind::RawPath): a raw
     // spline through `pts` from wherever the bot stands, Done within
-    // `arriveRadius` (3D) of the last point. Chain .Swim() for a submerged leg.
+    // `arriveRadius` (3D) of the last point.
     EventBuilder& RawPath(std::vector<G3D::Vector3> pts, float arriveRadius = 3.0f);
-    // Mark the LAST-added RawPath as a SUBMERGED leg (see EventStep::swim):
-    //   .RawPath({S1, S2, S3}, 4.0f).Swim()
-    EventBuilder& Swim();
-    // Provision a water-breathing aura on every bot in the party before the leg
-    // that needs it (see EventStepKind::EnsureWaterBreathing).
-    EventBuilder& EnsureWaterBreathing();
     // MoveTo that GARRISONS: walk to (x,y,z) and HOLD there — re-moving back if a
     // later tick finds the bot displaced (combat pushed it off the spot) — until
     // `creatureEntry` matches `wantAlive`. Keeps the tank anchored at a staging

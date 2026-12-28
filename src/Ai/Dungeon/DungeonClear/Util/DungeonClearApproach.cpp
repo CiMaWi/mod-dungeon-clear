@@ -21,13 +21,11 @@ namespace DungeonClearApproach
         if (o.canPursue && o.pursuitFailTicks < o.pursuitFailLimit)
             return Verdict::Pursue;
 
-        // 3. No navigable long-path: try the step back to the floor, then a swim, then stall.
+        // 3. No navigable long-path: try the step back to the floor, then stall.
         if (!o.pathReachable)
         {
             if (o.allowRecoveryMoves && o.startFarFromPoly)
                 return Verdict::FarFromPolyRecover;
-            if (o.waterBetween)
-                return Verdict::Swim;
             return Verdict::Stall;
         }
 
@@ -39,15 +37,13 @@ namespace DungeonClearApproach
 
         // 5. The route completed. Benign if already in engage range (rebuild and
         //    yield); else escalate dead-end handling: final-approach within the
-        //    budget, then a swim, then a stall.
+        //    budget, then a stall.
         if (o.hopDone)
         {
             if (o.engageDist < o.engageRange)
                 return Verdict::RebuildAndYield;
             if (o.doneNotEngagedTicks < o.doneNotEngagedLimit)
                 return Verdict::FinalApproach;
-            if (o.waterBetween)
-                return Verdict::Swim;
             return Verdict::Stall;
         }
 

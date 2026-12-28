@@ -32,7 +32,6 @@ namespace
         o.allowRecoveryMoves  = true;
         o.pathReachable       = true;
         o.startFarFromPoly    = false;
-        o.waterBetween        = false;
         o.offPath             = false;
         o.hopDone             = false;
         o.hopIsJump           = false;
@@ -141,7 +140,6 @@ TEST(DungeonClearApproachTest, UnreachableFarFromPolyNudgesWhenAllowed)
     o.pathReachable = false;
     o.startFarFromPoly = true;
     o.allowRecoveryMoves = true;
-    o.waterBetween = true;  // far-from-poly outranks swim
     EXPECT_EQ(DecideApproach(o), V::FarFromPolyRecover);
 }
 
@@ -162,23 +160,13 @@ TEST(DungeonClearApproachTest, UnreachableFarFromPolyIgnoredWhenRecoveryDisabled
     o.pathReachable = false;
     o.startFarFromPoly = true;
     o.allowRecoveryMoves = false;  // shim off -> falls through
-    o.waterBetween = true;
-    EXPECT_EQ(DecideApproach(o), V::Swim);
+    EXPECT_EQ(DecideApproach(o), V::Stall);
 }
 
-TEST(DungeonClearApproachTest, UnreachableWithWaterSwims)
+TEST(DungeonClearApproachTest, UnreachableStalls)
 {
     Observation o = Healthy();
     o.pathReachable = false;
-    o.waterBetween = true;
-    EXPECT_EQ(DecideApproach(o), V::Swim);
-}
-
-TEST(DungeonClearApproachTest, UnreachableLandlockedStalls)
-{
-    Observation o = Healthy();
-    o.pathReachable = false;
-    o.waterBetween = false;
     EXPECT_EQ(DecideApproach(o), V::Stall);
 }
 
@@ -210,23 +198,12 @@ TEST(DungeonClearApproachTest, HopDoneShortWithinBudgetFinalApproaches)
     EXPECT_EQ(DecideApproach(o), V::FinalApproach);
 }
 
-TEST(DungeonClearApproachTest, HopDoneShortAtBudgetWithWaterSwims)
-{
-    Observation o = Healthy();
-    o.hopDone = true;
-    o.engageDist = o.engageRange + 5.0f;
-    o.doneNotEngagedTicks = DONE_NOT_ENGAGED_LIMIT;  // 15, budget exhausted
-    o.waterBetween = true;
-    EXPECT_EQ(DecideApproach(o), V::Swim);
-}
-
-TEST(DungeonClearApproachTest, HopDoneShortAtBudgetLandlockedStalls)
+TEST(DungeonClearApproachTest, HopDoneShortAtBudgetStalls)
 {
     Observation o = Healthy();
     o.hopDone = true;
     o.engageDist = o.engageRange + 5.0f;
     o.doneNotEngagedTicks = DONE_NOT_ENGAGED_LIMIT;
-    o.waterBetween = false;
     EXPECT_EQ(DecideApproach(o), V::Stall);
 }
 

@@ -2453,11 +2453,11 @@ namespace
 
 // A PartyWide event is run by EVERY bot from its own position, so it must be
 // the shape the chain driver assumes: Anchored + Persistent (the legs are
-// one-way), with at least one off-mesh step (otherwise plain boss-nav would
-// do), and with no leader-only interaction step BETWEEN movement steps — the
-// followers skip those, so a gossip or a GO click in the middle would be
-// skipped by four of five bots. Leader-only steps are allowed only BEFORE the
-// first movement step (e.g. an EnsureWaterBreathing gate ahead of a dive).
+// one-way), with at least one off-mesh step or a point on the way that boss-nav
+// alone would not take (a passage through water), and with no leader-only
+// interaction step BETWEEN movement steps — the followers skip those, so a
+// gossip or a GO click in the middle would be skipped by four of five bots.
+// Leader-only steps are allowed only BEFORE the first movement step.
 TEST(DungeonEventIntegrityTest, PartyWideEventsAreAnchoredPersistentMovementChains)
 {
     for (DungeonEvent const& ev : DungeonEventRegistry::AllEvents())
@@ -2467,20 +2467,20 @@ TEST(DungeonEventIntegrityTest, PartyWideEventsAreAnchoredPersistentMovementChai
         EXPECT_EQ(ev.activation, EventActivation::Anchored) << ev.name;
         EXPECT_TRUE(ev.persistent) << ev.name;
         bool offMesh = false;
-        bool seenMovement = false;
+        uint32 movements = 0;
         for (EventStep const& s : ev.steps)
         {
             if (IsOffMeshStepKind(s.kind))
                 offMesh = true;
             if (IsMovementStepKind(s.kind))
-                seenMovement = true;
+                ++movements;
             else
-                EXPECT_FALSE(seenMovement)
+                EXPECT_EQ(movements, 0u)
                     << "event " << ev.name << " has a leader-only step (kind "
                     << static_cast<int>(s.kind) << ") after its movement chain began";
             EXPECT_TRUE(s.partyWide) << ev.name << ": Build() must stamp partyWide onto every step";
         }
-        EXPECT_TRUE(offMesh) << ev.name << ": a party-wide chain with no off-mesh step";
+        EXPECT_TRUE(offMesh || movements > 2) << ev.name << ": a party-wide chain that boss-nav alone would do";
         // A fall volume's retry and final points are the chain's own ends.
         if (ev.fall.enabled)
         {

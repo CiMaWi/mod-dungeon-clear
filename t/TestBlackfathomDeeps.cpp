@@ -15,15 +15,14 @@
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
 #include "Ai/Dungeon/DungeonClear/Overrides/BossRosterRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Overrides/ObjectiveHookRegistry.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcBreathSource.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPartyWideChain.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPoolExitDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRawPathDrive.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
 
 // Blackfathom Deeps (map 48): the pure kernels behind the party-wide chains
-// (the raw-path cursor, the follower release rule, the fall volume, the breath
-// planner and watchdog rule, the pooled-spawn resolution) and the shape of the
+// (the raw-path cursor, the follower release rule, the fall volume, the
+// pooled-spawn resolution) and the shape of the
 // seven authored events + the roster patch.
 
 namespace
@@ -165,7 +164,8 @@ TEST(DcChainRelease, ReleaseAfterStepIsTheFirstJumpElseTheFirstRawPath)
 
     DungeonEvent const* swim = Ev(1);
     ASSERT_NE(swim, nullptr);
-    EXPECT_EQ(DcChainRelease::ReleaseAfterStep(*swim), 1u);
+    // No hop to keep clear: a follower dives as soon as the bot ahead has left the start.
+    EXPECT_EQ(DcChainRelease::ReleaseAfterStep(*swim), 0u);
 }
 
 TEST(DcChainRelease, ThreeFollowersReleaseOneStoneApart)
@@ -246,98 +246,14 @@ TEST(DcFallVolume, ArmedFromTheFirstHopNotOnTheApproachSwim)
     for (uint32 i = 1; i < puzzle->steps.size(); ++i)
         EXPECT_TRUE(DcPartyWideChain::FallArmed(*puzzle, i)) << "step " << i;
 
-    // A submerged RawPath is an approach, not a hop: never arms the volume.
-    DungeonEvent swim;
+    // A chain of walks and dives alone has no hop: it never arms the volume.
+    DungeonEvent chain;
     EventStep move;
     move.kind = EventStepKind::MoveTo;
-    EventStep sub;
-    sub.kind = EventStepKind::RawPath;
-    sub.swim = true;
-    swim.steps = {move, sub};
-    EXPECT_FALSE(DcPartyWideChain::FallArmed(swim, 1));
-    swim.steps[1].swim = false;
-    EXPECT_TRUE(DcPartyWideChain::FallArmed(swim, 1));
-}
-
-// --- DcBreathSource -----------------------------------------------------------
-
-namespace
-{
-    DcBreathSource::Member Bot(bool aura = false, bool shaman = false, bool warlock = false)
-    {
-        DcBreathSource::Member m;
-        m.isBot = true;
-        m.alive = true;
-        m.hasAura = aura;
-        m.canCastShamanBreath = shaman;
-        m.canCastWarlockBreath = warlock;
-        return m;
-    }
-}
-
-TEST(DcBreathSource, ShamanCoversEveryoneIncludingItself)
-{
-    std::vector<DcBreathSource::Member> party = {Bot(), Bot(false, true), Bot(), Bot(), Bot()};
-    auto const plan = DcBreathSource::Plan(party);
-    ASSERT_EQ(plan.size(), 5u);
-    for (auto const& a : plan)
-    {
-        EXPECT_EQ(a.kind, DcBreathSource::Kind::Shaman);
-        EXPECT_EQ(a.caster, 1);
-    }
-    EXPECT_FALSE(DcBreathSource::AllBotsCovered(plan));
-}
-
-TEST(DcBreathSource, WarlockWithoutShamanThenElixirWithNeither)
-{
-    std::vector<DcBreathSource::Member> party = {Bot(), Bot(false, false, true), Bot()};
-    auto const plan = DcBreathSource::Plan(party);
-    for (auto const& a : plan)
-    {
-        EXPECT_EQ(a.kind, DcBreathSource::Kind::Warlock);
-        EXPECT_EQ(a.caster, 1);
-    }
-    std::vector<DcBreathSource::Member> none = {Bot(), Bot(), Bot()};
-    for (auto const& a : DcBreathSource::Plan(none))
-    {
-        EXPECT_EQ(a.kind, DcBreathSource::Kind::Elixir);
-        EXPECT_EQ(a.caster, -1);
-    }
-}
-
-TEST(DcBreathSource, ShamanBeatsWarlockAndCoveredHumanDeadAreLeftAlone)
-{
-    DcBreathSource::Member human;
-    human.isBot = false;
-    human.alive = true;
-    DcBreathSource::Member dead = Bot();
-    dead.alive = false;
-    std::vector<DcBreathSource::Member> party = {Bot(true), Bot(false, false, true), Bot(false, true), human, dead};
-    auto const plan = DcBreathSource::Plan(party);
-    EXPECT_EQ(plan[0].kind, DcBreathSource::Kind::Covered);
-    EXPECT_EQ(plan[1].kind, DcBreathSource::Kind::Shaman);
-    EXPECT_EQ(plan[1].caster, 2);
-    EXPECT_EQ(plan[2].kind, DcBreathSource::Kind::Shaman);
-    EXPECT_EQ(plan[3].kind, DcBreathSource::Kind::Human);
-    EXPECT_EQ(plan[4].kind, DcBreathSource::Kind::Dead);
-
-    std::vector<DcBreathSource::Member> covered = {Bot(true), Bot(true), human, dead};
-    EXPECT_TRUE(DcBreathSource::AllBotsCovered(DcBreathSource::Plan(covered)));
-}
-
-TEST(DcBreathSource, UnderwaterVerdicts)
-{
-    using namespace DcBreathSource;
-    // Short dips are nothing.
-    EXPECT_EQ(DecideUnderwater(5000, false, false), Verdict::None);
-    // 20s under with no swim leg and no fight: stranded -> rescue.
-    EXPECT_EQ(DecideUnderwater(21000, false, false), Verdict::Rescue);
-    // The same 20s ON a swim leg, or in combat: leave it.
-    EXPECT_EQ(DecideUnderwater(21000, true, false), Verdict::None);
-    EXPECT_EQ(DecideUnderwater(21000, false, true), Verdict::None);
-    // 150s of the 180s timer: rescue out of combat, log only in it.
-    EXPECT_EQ(DecideUnderwater(151000, true, false), Verdict::Rescue);
-    EXPECT_EQ(DecideUnderwater(151000, true, true), Verdict::LogOnly);
+    chain.steps = {move, move};
+    EXPECT_FALSE(DcPartyWideChain::FallArmed(chain, 1));
+    chain.steps[1].kind = EventStepKind::RawPath;
+    EXPECT_TRUE(DcPartyWideChain::FallArmed(chain, 1));
 }
 
 // --- pooled spawns -------------------------------------------------------------
@@ -386,7 +302,7 @@ TEST(DungeonEventBlackfathom, JumpPuzzleIsAPartyWideChainWithAFallVolume)
     EXPECT_FLOAT_EQ(ev->fall.finalY, 68.71f);
 }
 
-TEST(DungeonEventBlackfathom, SwimsAreMoveToThenASubmergedRawPathBothWays)
+TEST(DungeonEventBlackfathom, SwimsAreMoveTosByAPointUnderWaterBothWays)
 {
     for (uint32 id : {1u, 2u})
     {
@@ -394,19 +310,24 @@ TEST(DungeonEventBlackfathom, SwimsAreMoveToThenASubmergedRawPathBothWays)
         ASSERT_NE(ev, nullptr);
         EXPECT_TRUE(ev->persistent) << id;
         EXPECT_TRUE(ev->partyWide) << id;
-        ASSERT_EQ(ev->steps.size(), 2u) << id;
-        EXPECT_EQ(ev->steps[0].kind, EventStepKind::MoveTo) << id;
-        EXPECT_EQ(ev->steps[1].kind, EventStepKind::RawPath) << id;
-        EXPECT_TRUE(ev->steps[1].swim) << id;
-        EXPECT_TRUE(ev->steps[1].lastMovementStep) << id;
+        ASSERT_EQ(ev->steps.size(), 3u) << id;
+        for (EventStep const& s : ev->steps)
+            EXPECT_EQ(s.kind, EventStepKind::MoveTo) << id;
+        // The server's search dives only where an end of the way is under water: the middle point must stay well under
+        // the surface (-56) wherever in its radius a bot arrives.
+        EXPECT_LT(ev->steps[1].z + ev->steps[1].radius, -56.0f - 3.0f) << id;
+        EXPECT_TRUE(ev->steps[2].lastMovementStep) << id;
     }
-    // The return legs are the forward legs reversed: event 2 ends where 1 starts.
+    // The way back is the way there reversed.
     DungeonEvent const* there = Ev(1);
     DungeonEvent const* back = Ev(2);
     ASSERT_NE(there, nullptr);
     ASSERT_NE(back, nullptr);
-    EXPECT_FLOAT_EQ(back->steps[1].path.back().x, there->steps[0].x);
-    EXPECT_FLOAT_EQ(there->steps[1].path.back().x, back->steps[0].x);
+    for (size_t i = 0; i < 3; ++i)
+    {
+        EXPECT_FLOAT_EQ(back->steps[2 - i].x, there->steps[i].x) << i;
+        EXPECT_FLOAT_EQ(back->steps[2 - i].z, there->steps[i].z) << i;
+    }
 }
 
 TEST(DungeonEventBlackfathom, FiresNeverReclickAndWaitForThePortal)
@@ -576,32 +497,29 @@ TEST(DungeonEventBlackfathom, BuilderStampsPartyWideAndLastMovementOntoSteps)
                           .Anchored(0)
                           .Persistent()
                           .PartyWide()
-                          .EnsureWaterBreathing()
                           .MoveTo(0, 0, 0, 2)
                           .RawPath({G3D::Vector3(1, 0, 0), G3D::Vector3(2, 0, 0)}, 1.5f)
-                          .Swim()
                           .Jump(3, 0, 0, 1.5f)
                           .JumpSpeedZ(5.0f)
                           .UseGO(7, 10)
                           .SkipIfInstanceData(4, 3)
                           .Build();
-    ASSERT_EQ(ev.steps.size(), 5u);
+    ASSERT_EQ(ev.steps.size(), 4u);
     EXPECT_TRUE(ev.partyWide);
     for (EventStep const& s : ev.steps)
         EXPECT_TRUE(s.partyWide);
+    EXPECT_FALSE(ev.steps[0].lastMovementStep);
     EXPECT_FALSE(ev.steps[1].lastMovementStep);
-    EXPECT_FALSE(ev.steps[2].lastMovementStep);
-    EXPECT_TRUE(ev.steps[3].lastMovementStep);
-    EXPECT_FALSE(ev.steps[4].lastMovementStep);
-    EXPECT_TRUE(ev.steps[2].swim);
-    EXPECT_FLOAT_EQ(ev.steps[2].x, 2.0f) << "RawPath mirrors its last point into x/y/z";
-    EXPECT_FLOAT_EQ(ev.steps[3].jumpSpeedZ, 5.0f);
-    EXPECT_EQ(ev.steps[4].skipIfDataId, 4);
-    EXPECT_EQ(ev.steps[4].skipIfDataValue, 3u);
+    EXPECT_TRUE(ev.steps[2].lastMovementStep);
+    EXPECT_FALSE(ev.steps[3].lastMovementStep);
+    EXPECT_FLOAT_EQ(ev.steps[1].x, 2.0f) << "RawPath mirrors its last point into x/y/z";
+    EXPECT_FLOAT_EQ(ev.steps[2].jumpSpeedZ, 5.0f);
+    EXPECT_EQ(ev.steps[3].skipIfDataId, 4);
+    EXPECT_EQ(ev.steps[3].skipIfDataValue, 3u);
     EXPECT_TRUE(IsMovementStepKind(EventStepKind::RawPath));
     EXPECT_TRUE(IsOffMeshStepKind(EventStepKind::Jump));
     EXPECT_FALSE(IsOffMeshStepKind(EventStepKind::MoveTo));
-    EXPECT_FALSE(IsMovementStepKind(EventStepKind::EnsureWaterBreathing));
+    EXPECT_FALSE(IsMovementStepKind(EventStepKind::UseGameObject));
 }
 
 // --- the Forgotten Pool exit --------------------------------------------------

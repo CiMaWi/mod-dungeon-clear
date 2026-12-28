@@ -15,8 +15,8 @@
 
 // The PURE core of driving a bot along a raw 3D polyline — the cursor advance,
 // the arrival test, the off-leg test and the progress watchdog — shared by the
-// auto-detect swim (DriveActiveSwim) and the authored RawPath event step
-// (DcPartyWideChain::DriveStep). One tick = one Step() call: the caller feeds
+// authored RawPath event step (DcPartyWideChain::DriveStep) and the Forgotten
+// Pool's climb (BlackfathomDeepsEvents.cpp). One tick = one Step() call: the caller feeds
 // the live position and whether its spline is still in flight, and acts on the
 // verdict (issue a spline window from `cursor`, leave it alone, re-issue after
 // a wedge, or hand back). No game state in here, so every rule is unit-tested

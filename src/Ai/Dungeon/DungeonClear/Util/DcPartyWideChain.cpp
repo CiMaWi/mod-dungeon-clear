@@ -38,19 +38,16 @@ namespace
     // A launched Jump that has neither landed nor is still moving after this
     // long is re-issued (the arc ended short, or the bot slid off its target).
     constexpr uint32 DC_CHAIN_JUMP_RETRY_MS = 4000;
-    // Wedges per step before the step is given up (the swim stall / the fall
-    // handler for a chain with a fall volume).
+    // Wedges per step before the step is given up (a stall / the fall handler
+    // for a chain with a fall volume).
     constexpr uint32 DC_CHAIN_MAX_WEDGES = 2;
 
-    DcRawPathDrive::Params PathParams(EventStep const& step)
+    DcRawPathDrive::Params PathParams()
     {
+        // A land polyline (the rim) is walked at run speed over short hops;
+        // consume points tighter so a 1yd-wide rim is followed faithfully.
         DcRawPathDrive::Params p;
-        if (!step.swim)
-        {
-            // A land polyline (the rim) is walked at run speed over short hops;
-            // consume points tighter so a 1yd-wide rim is followed faithfully.
-            p.pointReached = 2.0f;
-        }
+        p.pointReached = 2.0f;
         return p;
     }
 
@@ -142,7 +139,7 @@ namespace
             mm && mm->GetCurrentMovementGeneratorType() == ESCORT_MOTION_TYPE && bot->isMoving();
 
         Decision const d = Step(step.path, st.cursor, pos, radius, splineRunning, now, st.watch,
-                                PathParams(step));
+                                PathParams());
         st.cursor = d.cursor;
         switch (d.verdict)
         {
@@ -541,62 +538,4 @@ void DcPartyWideChain::FinishFollowerChains(Player* leader, DungeonEvent const& 
             fs->done = true;
         }
     }
-}
-
-bool DcPartyWideChain::IsOnSwimLeg(Player* bot)
-{
-    PlayerbotAI* ai = bot ? GET_PLAYERBOT_AI(bot) : nullptr;
-    if (!ai)
-        return false;
-    AiObjectContext* ctx = ai->GetAiObjectContext();
-
-    // A follower mid-chain on a submerged step.
-    DcChainState const& st = ctx->GetValue<DcChainState&>(DcKey::ChainState)->Get();
-    if (st.ev && !st.done && st.startedMs && st.stepIndex < st.ev->steps.size() &&
-        st.ev->steps[st.stepIndex].kind == EventStepKind::RawPath && st.ev->steps[st.stepIndex].swim)
-        return true;
-
-    // The leader on a submerged step of its active anchored event.
-    DungeonEventProgress const& prog = ctx->GetValue<DungeonEventProgress&>(DcKey::EventProgress)->Get();
-    if (!prog.eventId)
-        return false;
-    std::optional<DungeonBossInfo> const next =
-        ctx->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Get();
-    if (!next.has_value() || next->kind != DungeonAnchorKind::Objective || !next->eventId)
-        return false;
-    DungeonEvent const* ev = DungeonEventRegistry::Find(next->mapId, next->eventId);
-    if (!ev || prog.eventId != ev->id || prog.stepIndex >= ev->steps.size())
-        return false;
-    EventStep const& step = ev->steps[prog.stepIndex];
-    return step.kind == EventStepKind::RawPath && step.swim;
-}
-
-bool DcPartyWideChain::IsWaterLegActive(Player* bot)
-{
-    if (!bot)
-        return false;
-    if (IsOnSwimLeg(bot))
-        return true;
-
-    Player* leader = DcLeaderSignal::FindLeaderTank(bot);
-    PlayerbotAI* leaderAI = leader ? GET_PLAYERBOT_AI(leader) : nullptr;
-    if (!leaderAI)
-        return false;
-    AiObjectContext* ctx = leaderAI->GetAiObjectContext();
-    if (!DcRun::Of(ctx).enabled)
-        return false;
-    DungeonEventProgress const& prog = ctx->GetValue<DungeonEventProgress&>(DcKey::EventProgress)->Get();
-    if (!prog.eventId)
-        return false;
-    std::optional<DungeonBossInfo> const next =
-        ctx->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Get();
-    if (!next.has_value() || next->kind != DungeonAnchorKind::Objective || !next->eventId)
-        return false;
-    DungeonEvent const* ev = DungeonEventRegistry::Find(next->mapId, next->eventId);
-    if (!ev || prog.eventId != ev->id)
-        return false;
-    for (EventStep const& s : ev->steps)
-        if (s.kind == EventStepKind::EnsureWaterBreathing || (s.kind == EventStepKind::RawPath && s.swim))
-            return true;
-    return false;
 }

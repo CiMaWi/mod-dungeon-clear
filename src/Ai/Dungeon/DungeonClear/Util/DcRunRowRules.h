@@ -151,7 +151,6 @@ namespace DcRunRowRules
         Item,        // an item added to the bags
         Revive,      // a resurrection no member cast
         TpStranded,  // a member left out of range, brought to the tank
-        TpBreath,    // a member under water with no swim leg, brought to the tank
         TpGap,       // a follower brought across a gap the leader crossed
         TpParty,     // the leader, moved on by a scripted party relocation
         TpSettle,    // set down on a landing after a fall or a dismount
@@ -172,8 +171,6 @@ namespace DcRunRowRules
                 return "grant revive";
             case Grant::TpStranded:
                 return "grant tp_stranded";
-            case Grant::TpBreath:
-                return "grant tp_breath";
             case Grant::TpGap:
                 return "grant tp_gap";
             case Grant::TpParty:

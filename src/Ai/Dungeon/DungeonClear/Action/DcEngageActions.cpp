@@ -93,7 +93,6 @@
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearTuning.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearUtil.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
-#include "Ai/Dungeon/DungeonClear/Util/SwimPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Value/DungeonClearStateValues.h"
 #include "Playerbots.h"
 #include "DcActionShared.h"
@@ -1952,7 +1951,7 @@ bool DungeonClearEngageActionBase::DriveChainStep(DungeonEvent const& ev, EventS
     switch (DcPartyWideChain::DriveStep(bot, botAI, context, ev, step, st))
     {
         case DcPartyWideChain::StepOutcome::Running:
-            SetPhase(context, step.swim ? "swimming" : "objective");
+            SetPhase(context, "objective");
             ClearStall(context);
             return true;
         case DcPartyWideChain::StepOutcome::Done:
@@ -1981,10 +1980,7 @@ bool DungeonClearEngageActionBase::DriveChainStep(DungeonEvent const& ev, EventS
                 return false;  // Drive -> RunStep reports it Blocked: one retry, then the event ends
             }
             StallDungeonClear(botAI,
-                              step.swim ? "Tried to swim the passage but got stuck underwater. "
-                                          "Use 'dc skip' to move on."
-                                        : "Got stuck on the crossing at " + ev.name +
-                                              ". Use 'dc skip' to move on.");
+                              "Got stuck on the crossing at " + ev.name + ". Use 'dc skip' to move on.");
             return true;
     }
     return false;

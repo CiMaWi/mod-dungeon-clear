@@ -17,7 +17,7 @@ class PlayerbotAI;
 class AiObjectContext;
 
 // A PARTY-WIDE event (DungeonEvent::partyWide) is a chain of movement steps
-// every bot runs itself — the Blackfathom jump puzzle, the authored swims.
+// every bot runs itself — the Blackfathom jump puzzle, a passage through water.
 // Each bot keeps its own progress record here ("dungeon clear chain state"):
 // the leader's step pointer stays the event progress (DungeonEventProgress,
 // driven by DcObjectiveArriveAction), and this record carries the per-step
@@ -131,7 +131,7 @@ namespace DcPartyWideChain
     constexpr uint32 DC_CHAIN_SPACING_MS = 8000;
 
     // PURE: is the event's fall volume ARMED on `stepIndex`? Only from the
-    // chain's first off-mesh hop (a Jump, or a land RawPath) onward. The steps
+    // chain's first off-mesh hop (a Jump or a RawPath) onward. The steps
     // before it are the approach, and an approach may legitimately run through
     // the very water the volume covers — Blackfathom's jump puzzle starts with
     // a swim across the first pool to the take-off, exactly as players do it.
@@ -141,7 +141,7 @@ namespace DcPartyWideChain
         for (size_t i = 0; i < ev.steps.size() && i <= stepIndex; ++i)
         {
             EventStep const& s = ev.steps[i];
-            if (s.kind == EventStepKind::Jump || (s.kind == EventStepKind::RawPath && !s.swim))
+            if (IsOffMeshStepKind(s.kind))
                 return true;
         }
         return false;
@@ -211,17 +211,6 @@ namespace DcPartyWideChain
     // Mark every alive bot follower's chain for `ev` done (after a straggler
     // teleport, so a pulled bot does not keep driving a chain it was lifted off).
     void FinishFollowerChains(Player* leader, DungeonEvent const& ev);
-
-    // True while `bot` is driving a SUBMERGED RawPath step of its own chain (a
-    // follower), or — for the leader — its active event step is one. The breath
-    // watchdog's "driving a swim leg" and the druid aquatic-form veto read this.
-    bool IsOnSwimLeg(Player* bot);
-
-    // IsOnSwimLeg, widened to the LEG: true while this bot's leader is inside an
-    // event that contains a submerged step or a water-breathing gate (a dive
-    // with breath provisioning and a fight at the bottom), or the bot itself
-    // is on a swim step. The druid aquatic-form veto reads it.
-    bool IsWaterLegActive(Player* bot);
 
     // The chain record of `bot` (any bot with a DC context). nullptr for a human.
     DcChainState* StateOf(Player* bot);

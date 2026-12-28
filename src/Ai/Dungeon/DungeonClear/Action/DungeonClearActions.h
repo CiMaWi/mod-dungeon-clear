@@ -301,7 +301,7 @@ private:
 
     Step DoStuckRecover(AdvanceState& st);
     Step DoPursue(AdvanceState& st);                 // Continue = hand off to the long-path
-    Step DoLongPathUnreachable(AdvanceState& st);    // FarFromPoly / Swim / Stall
+    Step DoLongPathUnreachable(AdvanceState& st);    // FarFromPoly / Stall
     Step DoOffPathRebuild(AdvanceState& st);
     Step TryReanchorStaleCursor(AdvanceState& st);   // never terminates; only re-anchors the cursor
     Step DoHopDoneEscalation(AdvanceState& st, DungeonClearApproach::Verdict v);

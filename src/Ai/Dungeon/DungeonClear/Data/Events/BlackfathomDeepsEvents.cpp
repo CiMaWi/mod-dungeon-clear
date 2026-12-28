@@ -67,11 +67,11 @@
 //   2. THE PASSAGE TO LADY SAREVESS (events 1 and 2). Her chamber (island #6)
 //      is cut off from the lake by solid rock between x -390..-370; the only
 //      link is a submerged passage under the chamber's south lip around
-//      (-365..-345, 295..315), ~30yd long and ~10yd deep. The surface sheets
-//      (#0/#4) and the pool floor (#2) are meshed but UNLINKED, so a navmesh
-//      bot can never descend. An authored 3D polyline is swum verbatim, both
-//      ways, party-wide; stock boss-nav takes over on the far island (her 29-
-//      point patrol under mod-individual-progression is an ordinary patrol).
+//      (-365..-345, 295..315), ~30yd long and ~10yd deep. The server's search
+//      dives only where an end of the way is under water, so each leg goes to
+//      the passage's floor first and on from there, both ways, party-wide;
+//      stock boss-nav takes over on the far island (her 29-point patrol under
+//      mod-individual-progression is an ordinary patrol).
 //
 //   3. THE FIRES OF AKU'MAI AND THE PORTAL (event 5). instance_blackfathom_deeps
 //      opens the Portal of Aku'mai (21117) ONLY when all four fires (21118-
@@ -94,8 +94,7 @@
 //      it is long and winding, so it is Detour's floor corridor, swum 1.5yd off
 //      the floor, then up the ramp. Conditional + Repeatable: it fires whenever
 //      the tank is in the pool, before or after Kelris. Followers need nothing:
-//      the breath watchdog teleports a drowning follower to the tank, which is
-//      on land once this has run.
+//      each goes up for air by itself.
 //
 // Lorgus Jett needs nothing here: under mod-individual-progression he is a
 // 1-of-3 spawn pool (guids 26173 / 695095 / 695096, all on the #0 corridor),
@@ -104,10 +103,8 @@
 // in sub-yard water on the #0 sheet: plain boss-nav.
 //
 // Coordinates: every anchor and boss position is from the live acore_world DB;
-// the jump puzzle is a live .gps capture; the swim polylines are OFFLINE
-// estimates from the map-48 mmtiles and the VMAP collision survey (1yd grid)
-// and are marked CAPTURE LIVE in the plan
-// (deployment-files/docs/mod-dungeon-clear_blackfathom-deeps_plan.md §4). A
+// the jump puzzle is a live .gps capture; the passage's points were checked
+// offline against the map's mesh and water boxes. A
 // wrong jump coordinate shows up as a fall, which the chain handler logs,
 // counts (`chainFalls`) and retries; it cannot wedge a run.
 
@@ -148,12 +145,10 @@ namespace
     constexpr float BFD_POOL_MIN_Y = 0.0f, BFD_POOL_MAX_Y = 120.0f;
     constexpr float BFD_POOL_WATER_Z = -57.0f;
 
-    // --- 2. the Sarevess passage (S0..S4; capture live) ---------------------
-    G3D::Vector3 const BFD_S0(-378.0f, 292.0f, -56.0f);   // lake surface, #0
-    G3D::Vector3 const BFD_S1(-370.0f, 296.0f, -62.0f);   // under the lip
-    G3D::Vector3 const BFD_S2(-362.0f, 300.0f, -66.0f);   // the floor, #2
-    G3D::Vector3 const BFD_S3(-352.0f, 310.0f, -63.0f);   // floor, chamber side
-    G3D::Vector3 const BFD_S4(-348.0f, 320.0f, -55.5f);   // chamber surface, #6
+    // --- 2. the Sarevess passage --------------------------------------------
+    G3D::Vector3 const BFD_PASSAGE_LAKE(-378.0f, 292.0f, -56.0f);     // the lake's surface, #0
+    G3D::Vector3 const BFD_PASSAGE_FLOOR(-362.0f, 300.0f, -66.0f);    // under water in the middle, on the floor
+    G3D::Vector3 const BFD_PASSAGE_CHAMBER(-348.0f, 320.0f, -55.5f);  // the chamber's surface, #6
 
     // --- 3. the fires -------------------------------------------------------
     constexpr float BFD_FIRES_X = -818.7f, BFD_FIRES_Y = -164.5f, BFD_FIRES_Z = -24.5f;
@@ -226,7 +221,7 @@ DcPoolExit::Pool const& DcBlackfathomDeeps::ForgottenPool()
 namespace
 {
     // The climb out, one tick at a time: build the leg on the first tick, then
-    // drive it with the shared raw-path cursor (the authored RawPath's rules).
+    // drive it with the shared raw-path cursor (the RawPath step's rules).
     // Done the moment the bot is out of the pool — the ramp top, a teleport, a
     // rez — and Blocked (a stall naming the problem) after repeated wedges.
     ObjectiveArriveResult DriveForgottenPoolExit(Player* bot, AiObjectContext* context,
@@ -366,18 +361,18 @@ void RegisterBlackfathomDeepsEvents(std::vector<DungeonEvent>& out)
 
     // --- 2. The Sarevess passage, both ways (OBJ(1) key 1, OBJ(2) key 2) -----
     // The Wailing Caverns Serpentis pattern with a swim in place of the jump:
-    // boss-nav delivers the tank to S0 like any boss, the event swims S0->S4,
+    // boss-nav delivers the tank to the lake's end like any boss, the event dives through,
     // stock boss-nav takes it the rest of the way on island #6 (trash +
     // Sarevess, patrol-aware). After the kill the second objective brings the
-    // party back. PERSISTENT for the one-way reason; the RawPath is idempotent
-    // (Done within `arrive` of the last point), the second guard.
+    // party back. PERSISTENT: a rewind would swim it back to the start.
     out.push_back(
         EventBuilder(48, 1, "Swim the passage to Lady Sarevess")
             .Anchored(/*encounterIndex*/ 1)
             .Persistent()
             .PartyWide()
-            .MoveTo(BFD_S0.x, BFD_S0.y, BFD_S0.z, /*radius*/ 3.0f)
-            .RawPath({BFD_S1, BFD_S2, BFD_S3, BFD_S4}, /*arriveRadius*/ 4.0f).Swim()
+            .MoveTo(BFD_PASSAGE_LAKE.x, BFD_PASSAGE_LAKE.y, BFD_PASSAGE_LAKE.z, /*radius*/ 3.0f)
+            .MoveTo(BFD_PASSAGE_FLOOR.x, BFD_PASSAGE_FLOOR.y, BFD_PASSAGE_FLOOR.z, /*radius*/ 3.0f)
+            .MoveTo(BFD_PASSAGE_CHAMBER.x, BFD_PASSAGE_CHAMBER.y, BFD_PASSAGE_CHAMBER.z, /*radius*/ 4.0f)
             .Build());
 
     out.push_back(
@@ -385,8 +380,9 @@ void RegisterBlackfathomDeepsEvents(std::vector<DungeonEvent>& out)
             .Anchored(/*encounterIndex*/ 2)
             .Persistent()
             .PartyWide()
-            .MoveTo(BFD_S4.x, BFD_S4.y, BFD_S4.z, /*radius*/ 3.0f)
-            .RawPath({BFD_S3, BFD_S2, BFD_S1, BFD_S0}, /*arriveRadius*/ 4.0f).Swim()
+            .MoveTo(BFD_PASSAGE_CHAMBER.x, BFD_PASSAGE_CHAMBER.y, BFD_PASSAGE_CHAMBER.z, /*radius*/ 3.0f)
+            .MoveTo(BFD_PASSAGE_FLOOR.x, BFD_PASSAGE_FLOOR.y, BFD_PASSAGE_FLOOR.z, /*radius*/ 3.0f)
+            .MoveTo(BFD_PASSAGE_LAKE.x, BFD_PASSAGE_LAKE.y, BFD_PASSAGE_LAKE.z, /*radius*/ 4.0f)
             .Build());
 
     // --- 3. Light the Fires of Aku'mai (OBJ(3) key 7, before Aku'mai) --------
@@ -461,10 +457,10 @@ void RegisterBlackfathomDeepsRoster(std::vector<BossRosterPatch>& t)
                       BFD_TAKEOFF_X, BFD_TAKEOFF_Y, BFD_TAKEOFF_Z, /*arriveRadius*/ 4.0f,
                       /*gateEntry*/ 0, /*hook*/ 0, /*eventId*/ 6),
         MakeObjective(OBJ(1), /*encounterIndex*/ 1, 48, "Dive into the passage to Lady Sarevess",
-                      BFD_S0.x, BFD_S0.y, BFD_S0.z, /*arriveRadius*/ 6.0f,
+                      BFD_PASSAGE_LAKE.x, BFD_PASSAGE_LAKE.y, BFD_PASSAGE_LAKE.z, /*arriveRadius*/ 6.0f,
                       /*gateEntry*/ 0, /*hook*/ 0, /*eventId*/ 1),
         MakeObjective(OBJ(2), /*encounterIndex*/ 2, 48, "Swim back to the Pool of Ask'ar",
-                      BFD_S4.x, BFD_S4.y, BFD_S4.z, /*arriveRadius*/ 6.0f,
+                      BFD_PASSAGE_CHAMBER.x, BFD_PASSAGE_CHAMBER.y, BFD_PASSAGE_CHAMBER.z, /*arriveRadius*/ 6.0f,
                       /*gateEntry*/ 0, /*hook*/ 0, /*eventId*/ 2),
         MakeObjective(OBJ(3), /*encounterIndex*/ 7, 48, "Light the Fires of Aku'mai",
                       BFD_FIRES_X, BFD_FIRES_Y, BFD_FIRES_Z, /*arriveRadius*/ 8.0f,

@@ -48,7 +48,6 @@
 #include "Ai/Dungeon/DungeonClear/DcApproachState.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcBreathProvision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPartyWideChain.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcCombatFlag.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
@@ -783,9 +782,6 @@ StepResult DungeonEventExecutor::RunStep(Player* bot, AiObjectContext* context,
             PullStrandedFollowersAcross(bot, last.x, last.y, last.z);
             return StepResult::Done;
         }
-
-        case EventStepKind::EnsureWaterBreathing:
-            return DcBreathProvision::Tick(bot, prog, nowMs);
 
         case EventStepKind::UseGameObject:
         {

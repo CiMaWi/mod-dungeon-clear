@@ -785,14 +785,6 @@ inline constexpr DcSettingDef kDcSettings[] =
     // via 0.
     { "AdvanceWindowYards",    DcType::Float,  0,   0, 400,  true,  35 },
 
-    // Submerged swim legs (Tier A). When the navmesh route to a target dead-ends
-    // AND water lies between, the bot greedily 3D-swims to it instead of stalling
-    // (the navmesh has no mesh under liquid — only a surface sheet — so a
-    // submerged tunnel is otherwise unreachable). SwimMaxRange bounds how far a
-    // dead-end target may be before a swim is attempted (caps the greedy search
-    // and avoids trying to swim to something genuinely out of reach).
-    { "SwimEnable",            DcType::Bool,   1,   0,    1,  false },
-    { "SwimMaxRange",          DcType::Float, 250, 30, 1000,  false },
 
     // Spectator free-camera (`.dc spectate`). SpectateEnable is the admin gate:
     // the free-fly camera detaches the player from their body (the bots keep
