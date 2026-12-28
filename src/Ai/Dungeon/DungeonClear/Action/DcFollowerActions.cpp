@@ -770,10 +770,9 @@ bool DungeonClearFollowTankAction::FollowRoundHazard(Player* tank, bool& yields)
     if (!map || !map->IsRaid() || !DcHazardRegistry::HasAnyHazard(map->GetId()) || tank->GetMap() != map)
         return false;
 
-    DcHazard::FollowPlan const plan =
-        DcHazard::PlanFollow(DcHazard::Sample(bot), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
-                             tank->GetPositionX(), tank->GetPositionY(), tank->GetPositionZ(),
-                             FanDistance() + CONTACT_DISTANCE);
+    DcHazard::FollowPlan const plan = DcHazard::PlanFollow(
+        DcHazard::Sample(bot), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), tank->GetPositionX(),
+        tank->GetPositionY(), tank->GetPositionZ(), FanDistance() + CONTACT_DISTANCE);
     if (plan.step != DcHazard::Follow::Around)
         _roundHazard = 0;
     if (plan.step == DcHazard::Follow::Free)

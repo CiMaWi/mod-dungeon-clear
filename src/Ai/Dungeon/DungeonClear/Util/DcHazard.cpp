@@ -213,8 +213,7 @@ DcHazard::FollowPlan DcHazard::PlanFollow(LiveSet const& live, float px, float p
     float nearest = std::numeric_limits<float>::max();
     for (LiveHazard const& h : live)
     {
-        if (h.vacateRadius <= 0.0f || !h.alive || std::fabs(h.z - pz) > h.zBand ||
-            std::fabs(h.z - leaderZ) > h.zBand)
+        if (h.vacateRadius <= 0.0f || !h.alive || std::fabs(h.z - pz) > h.zBand || std::fabs(h.z - leaderZ) > h.zBand)
             continue;
 
         float const reach = h.vacateRadius + h.holdBand;
