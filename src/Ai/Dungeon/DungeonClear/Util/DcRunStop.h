@@ -51,7 +51,8 @@ namespace DcRunStop
     // "wipe", "rez"); empty when none is in progress: a started persistent anchored event, a conditional event past
     // its first step whose condition still holds, a wipe's recovery, a resurrection the run holds for.
     // `withMembers` also reads the members' own wipe recovery (world thread only: they may stand on other maps).
-    std::string SequenceOf(Player* owner, PlayerbotAI* ownerAI, bool withMembers);
+    // `run`: the run it drives.
+    std::string SequenceOf(Player* owner, PlayerbotAI* ownerAI, DcRunState const& run, bool withMembers);
 
     // The latch keys of `mapId`'s steps flagged to redo after a reload (DungeonEvent::redoAfterReload): an anchored
     // event's objective entry from `context`'s roster, a conditional event's synthetic key.

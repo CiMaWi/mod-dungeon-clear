@@ -1186,7 +1186,7 @@ bool DungeonClearDrainTrigger::IsActive()
         return false;
     if (!DcLeaderSignal::IsDungeonClearLeader(bot))
         return false;
-    return DcRunStop::SequenceOf(bot, botAI, false).empty();
+    return DcRunStop::SequenceOf(bot, botAI, run, false).empty();
 }
 
 bool DungeonClearHoldLiftedTrigger::IsActive()
@@ -1276,7 +1276,8 @@ bool DungeonClearStandTrigger::IsWayDue(DcRunState& run)
     if (run.way.stand.kind == DcStandRules::Stand::None)
         return false;
 
-    bool holding = AI_VALUE(bool, DcKey::Stock::HasAvailableLoot) || !DcRunStop::SequenceOf(bot, botAI, false).empty();
+    bool holding =
+        AI_VALUE(bool, DcKey::Stock::HasAvailableLoot) || !DcRunStop::SequenceOf(bot, botAI, run, false).empty();
     if (Group* const group = bot->GetGroup())
         for (GroupReference* ref = group->GetFirstMember(); ref && !holding; ref = ref->next())
             if (Player const* const member = ref->GetSource())

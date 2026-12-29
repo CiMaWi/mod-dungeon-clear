@@ -37,6 +37,7 @@
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFollowerLifecycle.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRecord.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
 #include "Lab/DcLabInject.h"
@@ -331,7 +332,7 @@ void DcLabJob::TickStaging()
     }
     if (PlayerbotAI* ai = GET_PLAYERBOT_AI(tank))
     {
-        if (DcRun::Of(ai).enabled)
+        if (DcRecord::Driven(ai).enabled)
             DcActionShared::DisableDungeonClear(ai, "lab restage", DcRunRowRules::End::Abandoned,
                                                 DcRunRowRules::kCauseLab);
         DcSettings::ClearRun(tank->GetGUID());
@@ -988,7 +989,7 @@ void DcLabJob::TickRunning(uint32 diff)
     }
     if (tank && _stageMs > kDcOffGraceMs)
         if (PlayerbotAI* ai = GET_PLAYERBOT_AI(tank))
-            if (!DcRun::Of(ai).enabled)
+            if (!DcRecord::Driven(ai).enabled)
                 return Score("dc-disabled");
 }
 
@@ -1082,7 +1083,7 @@ void DcLabJob::Score(std::string const& end)
     _recorder.reset();
     if (Player* tank = Tank())
         if (PlayerbotAI* ai = GET_PLAYERBOT_AI(tank))
-            if (DcRun::Of(ai).enabled)
+            if (DcRecord::Driven(ai).enabled)
                 DcActionShared::DisableDungeonClear(ai, "lab run scored", DcRunRowRules::End::Abandoned,
                                                     DcRunRowRules::kCauseLab);
     _run.reset();
@@ -1125,7 +1126,7 @@ void DcLabJob::Abandon(std::string const& why)
     }
     if (Player* tank = Tank())
         if (PlayerbotAI* ai = GET_PLAYERBOT_AI(tank))
-            if (DcRun::Of(ai).enabled)
+            if (DcRecord::Driven(ai).enabled)
                 DcActionShared::DisableDungeonClear(ai, "lab run abandoned", DcRunRowRules::End::Abandoned,
                                                     DcRunRowRules::kCauseLab);
     Enter(Stage::Idle);

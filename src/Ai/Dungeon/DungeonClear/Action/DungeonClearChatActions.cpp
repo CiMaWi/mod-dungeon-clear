@@ -365,9 +365,9 @@ bool DcOnAction::Execute(Event event)
 
     // One run per map. A run can still sit on another tank that was dead when
     // this `dc on` reached us; it could take the lead back on its rez, and a
-    // later `dc off` here would leave it running. Only same-map members are
-    // reachable from this thread, so a run on a tank that released to the
-    // graveyard (PreventBotRelease = 0) is not cleared here.
+    // later `dc off` here would leave it running. A tank that released to the
+    // graveyard is not reachable from this thread: DcRecord::Drive takes its name
+    // off the run.
     //
     // PickRunWing above latched the wing on that tank (it was still the run
     // owner FindRunOwner returned), so the latch moves over with the run. Reset
@@ -408,6 +408,9 @@ bool DcOnAction::Execute(Event event)
     bool const wasEnabled = DcRun::Of(context).enabled;
     if (!wasEnabled)
     {
+        // From here DcRun::Of(context) is the instance's run, begun with what stands in this bot's own state. A
+        // driver that is outside loses its name, and with it its run
+        DcRecord::Drive(botAI);
         DcRun::Of(context).runMap = bot->GetMapId();
         DcRun::Of(context).runInstance = bot->GetInstanceId();
         if (Group const* const group = bot->GetGroup())
@@ -506,7 +509,7 @@ bool DcOffAction::Execute(Event event)
     // and stay quiet — they must NOT strip it, or they'd stop following the
     // leader on a subsequent `dc on`. The run's owner always ends its run: lying
     // dead it is not the elected leader, and its run waits for its raise.
-    if (!DcLeaderSignal::IsDungeonClearLeader(bot) && !DcRun::Of(context).enabled)
+    if (!DcLeaderSignal::IsDungeonClearLeader(bot) && !DcRecord::FactsOf(botAI).enabled)
         return true;
 
     // The full run/pull teardown — enabled flag, pause state, pull setting→Dynamic,

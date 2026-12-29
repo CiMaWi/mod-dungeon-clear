@@ -59,9 +59,10 @@ public:
     // The member whose DcRunState OWNS this run — DEAD OR ALIVE. FindLeaderTank
     // elects only among ALIVE tank bots, so in a 5-man with one tank it returns
     // nullptr the moment that tank dies, and every gate built on it goes inert
-    // precisely when the run most needs deciding. This one falls back to scanning
-    // the same-map group for the bot whose own run state is `enabled` — which is
-    // only ever the tank that started the run, alive or a corpse.
+    // precisely when the run most needs deciding. This one is the driver's name in
+    // the record of the instance `bot` stands in (Util/DcRecord.h): the tank that
+    // started the run, alive or a corpse. Null while that tank is outside, and for
+    // a `bot` that is.
     //
     // Use this (not FindLeaderTank) wherever the question is "what is this RUN's
     // state", and FindLeaderTank wherever it is "who is DRIVING right now".

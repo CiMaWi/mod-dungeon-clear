@@ -15,6 +15,7 @@
 #include "Player.h"
 #include "Playerbots.h"
 #include "PlayerbotAI.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRecord.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearUtil.h"
 
 namespace DungeonClearDispatch
@@ -32,6 +33,14 @@ namespace DungeonClearDispatch
 
         // `dc off` goes to the run's owner first: a dead one is no elected leader, yet its run goes on once raised.
         Player* leader = action == "dc off" ? DcLeaderSignal::FindRunOwner(issuer) : nullptr;
+        // A ghost on its way back drives its run still; it is told where it is, and its end reaches the party through
+        // the record.
+        if (Group* const group = action == "dc off" && !leader ? issuer->GetGroup() : nullptr)
+            for (GroupReference* ref = group->GetFirstMember(); ref && !leader; ref = ref->next())
+                if (Player* const member = ref->GetSource(); member && member->GetMapId() == issuer->GetMapId())
+                    if (PlayerbotAI* const memberAI = GET_PLAYERBOT_AI(member);
+                        memberAI && DcRecord::FactsOf(memberAI).enabled)
+                        leader = member;
         if (!leader)
             leader = DcLeaderSignal::FindLeaderTank(issuer);
         if (!leader)

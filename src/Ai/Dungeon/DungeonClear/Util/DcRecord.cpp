@@ -8,9 +8,34 @@
 #include <mutex>
 #include <unordered_map>
 
+#include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
+#include "Ai/Dungeon/DungeonClear/Value/DungeonClearStateValues.h"
 #include "Group.h"
 #include "Map.h"
+#include "MapMgr.h"
+#include "ObjectAccessor.h"
+#include "Player.h"
+#include "PlayerbotAI.h"
+#include "Playerbots.h"
 #include "ScriptMgr.h"
+
+// Defined here only: the places of other bots are reached through the functions below
+struct DcRecord::SeatAccess
+{
+    static DcRunState& Own(Seat& seat) { return seat.own_; }
+    static Instance*& Here(Seat& seat) { return seat.here_; }
+    static std::shared_ptr<DcRecordRules::AwayHalf> const& Drives(Seat const& seat) { return seat.drives_; }
+    static uint32 MapId(Seat const& seat) { return seat.map_; }
+    static uint32 InstanceId(Seat const& seat) { return seat.instance_; }
+
+    static void Sit(Seat& seat, Player* bot, Instance const& record)
+    {
+        seat.bot_ = bot->GetGUID().GetCounter();
+        seat.drives_ = record.away;
+        seat.map_ = bot->GetMapId();
+        seat.instance_ = bot->GetInstanceId();
+    }
+};
 
 namespace
 {
@@ -18,14 +43,14 @@ namespace
 
     std::mutex g_mutex;
     // The away halves, by instance id. An entry stays the same object for its instance's life: its record holds it
-    std::unordered_map<uint32, std::shared_ptr<DcWipeRules::AwayRecord>> g_away;
+    std::unordered_map<uint32, std::shared_ptr<DcRecordRules::AwayHalf>> g_away;
 
     // The instance's away half, listed when it is not. Under the lock
-    std::shared_ptr<DcWipeRules::AwayRecord> const& Listed(uint32 instanceId)
+    std::shared_ptr<DcRecordRules::AwayHalf> const& Listed(uint32 instanceId)
     {
-        std::shared_ptr<DcWipeRules::AwayRecord>& away = g_away[instanceId];
+        std::shared_ptr<DcRecordRules::AwayHalf>& away = g_away[instanceId];
         if (!away)
-            away = std::make_shared<DcWipeRules::AwayRecord>();
+            away = std::make_shared<DcRecordRules::AwayHalf>();
         return away;
     }
 
@@ -33,13 +58,13 @@ namespace
     DcWipeRules::AwayRecord* Find(uint32 instanceId, uint32 group)
     {
         auto const found = g_away.find(instanceId);
-        return group && found != g_away.end() && found->second->group == group ? found->second.get() : nullptr;
+        return group && found != g_away.end() && found->second->record.group == group ? &found->second->record : nullptr;
     }
 
     // The same, begun anew when the instance has none or another group's. Under the lock
     DcWipeRules::AwayRecord& Make(uint32 instanceId, uint32 group)
     {
-        DcWipeRules::AwayRecord& away = *Listed(instanceId);
+        DcWipeRules::AwayRecord& away = Listed(instanceId)->record;
         if (away.group != group)
         {
             away = DcWipeRules::AwayRecord{};
@@ -48,11 +73,55 @@ namespace
         return away;
     }
 
+    using DcRecord::SeatAccess;
+
+    // Null when the module is off
+    DcRecord::Seat* SeatOf(PlayerbotAI* botAI)
+    {
+        AiObjectContext* const context = botAI ? botAI->GetAiObjectContext() : nullptr;
+        Value<DcRunState&>* const value = context ? context->GetValue<DcRunState&>(DcKey::RunState) : nullptr;
+        return value ? &static_cast<DungeonClearRunStateValue*>(value)->seat : nullptr;
+    }
+
+    // The bot's name stands in the record of the run it began
+    bool IsDriver(DcRecord::Seat const& seat, Player const* bot)
+    {
+        return SeatAccess::Drives(seat) && SeatAccess::Drives(seat)->driver == bot->GetGUID().GetCounter();
+    }
+
+    // The driver stands in its run's instance
+    bool IsInside(DcRecord::Seat& seat, Player* bot)
+    {
+        DcRecord::Instance* const here = seat.Here(bot);
+        return here && here->away == SeatAccess::Drives(seat);
+    }
+
     // Instance ids and group ids are used again: nothing outlives either. The record goes with its Map's CustomData
     class RecordMapScript : public AllMapScript
     {
     public:
-        RecordMapScript() : AllMapScript("DcRecordMapScript", {ALLMAPHOOK_ON_DESTROY_INSTANCE}) {}
+        RecordMapScript()
+            : AllMapScript("DcRecordMapScript", {ALLMAPHOOK_ON_DESTROY_INSTANCE, ALLMAPHOOK_ON_PLAYER_LEAVE_ALL})
+        {
+        }
+
+        // On the thread that takes the player off the map, before it is on another: the last moment a driver may read
+        // its run
+        void OnPlayerLeaveAll(Map* map, Player* player) override
+        {
+            if (!map->IsDungeon())
+                return;
+            DcRecord::Seat* const seat = SeatOf(GET_PLAYERBOT_AI(player));
+            if (!seat)
+                return;
+            DcRecord::Instance* const here = SeatAccess::Here(*seat);
+            SeatAccess::Here(*seat) = nullptr;
+            if (!here || here->away != SeatAccess::Drives(*seat) || !IsDriver(*seat, player))
+                return;
+            std::lock_guard<std::mutex> const guard(g_mutex);
+            DcRecordRules::Deliver(here->run, *here->away);
+            DcRecordRules::DriverLeaves(here->run, *here->away, SeatAccess::Own(*seat));
+        }
 
         void OnDestroyInstance(MapInstanced* /*mapInstanced*/, Map* map) override
         {
@@ -75,8 +144,8 @@ namespace
             uint32 const key = group->GetGUID().GetCounter();
             std::lock_guard<std::mutex> const guard(g_mutex);
             for (auto& [instanceId, away] : g_away)
-                if (away->group == key)
-                    DcWipeRules::LeavesGroup(*away, guid.GetCounter());
+                if (away->record.group == key)
+                    DcWipeRules::LeavesGroup(away->record, guid.GetCounter());
         }
 
         void OnDisband(Group* group) override
@@ -85,10 +154,40 @@ namespace
             std::lock_guard<std::mutex> const guard(g_mutex);
             // Emptied, not unlisted: its record keeps holding it
             for (auto& [instanceId, away] : g_away)
-                if (away->group == key)
-                    *away = DcWipeRules::AwayRecord{};
+                if (away->record.group == key)
+                    away->record = DcWipeRules::AwayRecord{};
         }
     };
+}
+
+DcRecord::Seat::~Seat()
+{
+    if (!drives_)
+        return;
+    std::lock_guard<std::mutex> const guard(g_mutex);
+    if (drives_->driver == bot_)
+        DcRecordRules::EndOutside(*drives_);
+}
+
+DcRecord::Instance* DcRecord::Seat::Here(Player* bot)
+{
+    if (!here_ && bot->IsInWorld())
+        if (Map* const map = bot->GetMap(); map && map->IsDungeon())
+            here_ = &On(map);
+    return here_;
+}
+
+DcRunState& DcRecord::Seat::Run(Player* bot)
+{
+    Instance* const here = Here(bot);
+    if (!here || here->away->driver != bot->GetGUID().GetCounter())
+        return own_;
+    if (here->away->mail)
+    {
+        std::lock_guard<std::mutex> const guard(g_mutex);
+        DcRecordRules::Deliver(here->run, *here->away);
+    }
+    return here->run;
 }
 
 DcRecord::Instance& DcRecord::On(Map* map)
@@ -100,6 +199,113 @@ DcRecord::Instance& DcRecord::On(Map* map)
         record.away = Listed(map->GetInstanceId());
     }
     return record;
+}
+
+void DcRecord::Drive(PlayerbotAI* botAI)
+{
+    Seat* const seat = SeatOf(botAI);
+    Player* const bot = botAI->GetBot();
+    Instance* const here = seat ? seat->Here(bot) : nullptr;
+    uint32 const guid = bot->GetGUID().GetCounter();
+    if (!here || here->away->driver == guid)
+        return;
+    std::lock_guard<std::mutex> const guard(g_mutex);
+    // One bot drives one run
+    if (IsDriver(*seat, bot))
+        DcRecordRules::EndOutside(*SeatAccess::Drives(*seat));
+    DcRecordRules::Drives(here->run, *here->away, guid, SeatAccess::Own(*seat));
+    SeatAccess::Sit(*seat, bot, *here);
+}
+
+Player* DcRecord::DriverHere(Player* bot)
+{
+    Map* const map = bot && bot->IsInWorld() ? bot->GetMap() : nullptr;
+    if (!map || !map->IsDungeon())
+        return nullptr;
+    Seat* const seat = SeatOf(GET_PLAYERBOT_AI(bot));
+    Instance const* const here = seat ? seat->Here(bot) : map->CustomData.Get<Instance>(kRecordKey);
+    uint32 const guid = here ? here->away->driver.load() : 0;
+    if (!guid)
+        return nullptr;
+    Player* const driver =
+        guid == bot->GetGUID().GetCounter() ? bot : ObjectAccessor::GetPlayer(map, ObjectGuid(HighGuid::Player, guid));
+    if (!driver || !here->run.enabled)
+        return nullptr;
+    return driver == bot || (bot->GetGroup() && driver->GetGroup() == bot->GetGroup()) ? driver : nullptr;
+}
+
+DcRecordRules::Facts DcRecord::FactsOf(PlayerbotAI* botAI)
+{
+    Seat* const seat = SeatOf(botAI);
+    if (!seat || !IsDriver(*seat, botAI->GetBot()))
+        return {};
+    if (IsInside(*seat, botAI->GetBot()))
+        return DcRecordRules::FactsOf(seat->Run(botAI->GetBot()));
+    // Asked again under the lock, as in EndRun and Hold: on the instance's thread another tank may take the name (Drive)
+    std::lock_guard<std::mutex> const guard(g_mutex);
+    return IsDriver(*seat, botAI->GetBot()) ? SeatAccess::Drives(*seat)->facts : DcRecordRules::Facts{};
+}
+
+DcRecordRules::Facts DcRecord::EndRun(PlayerbotAI* botAI)
+{
+    Seat* const seat = SeatOf(botAI);
+    if (!seat)
+        return {};
+    DcRunState& own = SeatAccess::Own(*seat);
+    bool const inside = IsInside(*seat, botAI->GetBot());  // takes the lock itself
+    std::lock_guard<std::mutex> const guard(g_mutex);
+    if (!IsDriver(*seat, botAI->GetBot()))
+    {
+        own.Reset();
+        return {};
+    }
+    if (inside)
+        return DcRecordRules::EndInside(SeatAccess::Here(*seat)->run, *SeatAccess::Drives(*seat), own);
+    own.Reset();
+    return DcRecordRules::EndOutside(*SeatAccess::Drives(*seat));
+}
+
+void DcRecord::Hold(PlayerbotAI* botAI, uint32 point, uint32 sinceMs)
+{
+    Seat* const seat = SeatOf(botAI);
+    if (!seat || !IsDriver(*seat, botAI->GetBot()))
+        return;
+    if (IsInside(*seat, botAI->GetBot()))
+    {
+        seat->Run(botAI->GetBot()).BeginWipeHold(point, sinceMs, false);
+        return;
+    }
+    std::lock_guard<std::mutex> const guard(g_mutex);
+    if (IsDriver(*seat, botAI->GetBot()))
+        DcRecordRules::HoldFromOutside(*SeatAccess::Drives(*seat), point, sinceMs);
+}
+
+DcRunState& DcRecord::Driven(PlayerbotAI* botAI)
+{
+    Player* const bot = botAI->GetBot();
+    Seat* const seat = SeatOf(botAI);
+    if (!seat || !IsDriver(*seat, bot) || IsInside(*seat, bot))
+        return botAI->GetAiObjectContext()->GetValue<DcRunState&>(DcKey::RunState)->Get();
+    Map* const map = sMapMgr->FindMap(SeatAccess::MapId(*seat), SeatAccess::InstanceId(*seat));
+    Instance* const record = map ? map->CustomData.Get<Instance>(kRecordKey) : nullptr;
+    // The instance may be gone and its id used again
+    if (!record || record->away != SeatAccess::Drives(*seat))
+        return SeatAccess::Own(*seat);
+    std::lock_guard<std::mutex> const guard(g_mutex);
+    DcRecordRules::Deliver(record->run, *record->away);
+    return record->run;
+}
+
+void DcRecord::NoteDriven(PlayerbotAI* botAI)
+{
+    Seat* const seat = SeatOf(botAI);
+    if (!seat || !IsDriver(*seat, botAI->GetBot()) || IsInside(*seat, botAI->GetBot()))
+        return;
+    DcRunState const& run = Driven(botAI);
+    if (&run == &SeatAccess::Own(*seat))
+        return;
+    std::lock_guard<std::mutex> const guard(g_mutex);
+    SeatAccess::Drives(*seat)->facts = DcRecordRules::FactsOf(run);
 }
 
 void DcRecord::SetOut(Map* map, uint32 group, std::vector<uint32> const& members, uint32 owner, uint32 now)

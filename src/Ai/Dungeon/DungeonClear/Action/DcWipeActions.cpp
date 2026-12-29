@@ -112,19 +112,6 @@ namespace
         GroupPurposeMgr::ViewEntry const* purpose = nullptr;
     };
 
-    // The owner's run rests until the party is back (DcWipeHold).
-    void BeginHold(DcRunState& run, uint32 point, uint32 sinceMs, bool endsRun)
-    {
-        run.paused = true;
-        run.pauseReason = "regrouping after a wipe";
-        run.pausedDoor = ObjectGuid::Empty;
-        run.wipeHold = DcWipeHold{};
-        run.wipeHold.active = true;
-        run.wipeHold.point = point;
-        run.wipeHold.sinceMs = sinceMs;
-        run.wipeHold.endsRun = endsRun;
-    }
-
     // The member's own way out of the instance it stands in; the leave rung decides the way, the strip writes `leave`.
     void GiveExit(DcOwnState& mine, Map const* map, uint32 now)
     {
@@ -403,7 +390,7 @@ namespace
     {
         DcPullContext const& pull = leaderAI->GetAiObjectContext()->GetValue<DcPullContext&>(DcKey::PullContext)->Get();
         return pull.phase != DcPullPhase::Idle || pull.scriptedStage >= 0 ||
-               DcRunStop::SequenceOf(leader, leaderAI, false).starts_with("event");
+               DcRunStop::SequenceOf(leader, leaderAI, DcRun::Of(leaderAI), false).starts_with("event");
     }
 
     char const* AnswerWord(DcWipeRules::Answer answer)
@@ -543,7 +530,7 @@ namespace
         else
             // The run stays enabled and paused: every rung of the driver (pull, advance, the party-died and rez
             // verdicts) holds until the owner's hold resumes it.
-            BeginHold(run, judged.point, now, judged.atWipe == DcWalkOutRules::AtWipe::HoldThenLeave);
+            run.BeginWipeHold(judged.point, now, judged.atWipe == DcWalkOutRules::AtWipe::HoldThenLeave);
 
         if (!end && !risers.empty())
         {
@@ -857,11 +844,12 @@ bool DungeonClearFindCorpseAction::Execute(Event event)
 
 bool DungeonClearFindCorpseAction::GiveUp(char const* why)
 {
-    DcRunState& run = DcRun::Of(botAI);
+    // The ghost is outside: its run is on another thread
+    DcRecordRules::Facts const run = DcRecord::FactsOf(botAI);
     DcOwnState& mine = DcRun::Own(botAI);
     LOG_INFO("playerbots.dungeonclear", "[DC:{}] {}: gives up the run back ({}), takes the spirit healer",
              bot->GetName(), mine.wipe.alone ? "own way back" : "wiped", why);
-    // The owner's own run (only the owner's is enabled): it cannot come back, so the run ends here, on its thread.
+    // The owner cannot come back, so its run ends here.
     // After its own way back the members inside read that in the table and leave (dungeons-4 WJ1a).
     // Another member may be on another thread: only its map id is read.
     bool memberInside = false;
@@ -878,8 +866,8 @@ bool DungeonClearFindCorpseAction::GiveUp(char const* why)
         EventLog::DungeonRun(bot, run.runMap ? run.runMap : mine.wipe.map,
                              DcRunRowRules::WipeWord(DcRezDecision::Reason::Wipe), mine.wipe.point);
     // Beside a person the run rests until its owner has walked in again; after a wipe it rests already
-    if (giveUp == DcWipeRules::GiveUp::Hold && !run.wipeHold.active)
-        BeginHold(run, mine.wipe.point, Now(), false);
+    if (giveUp == DcWipeRules::GiveUp::Hold && !run.holds)
+        DcRecord::Hold(botAI, mine.wipe.point, Now());
     DcRecord::Settle(mine.wipe.instanceId, GroupKey(bot), bot->GetGUID().GetCounter(), DcWipeRules::Away::GaveUp);
     mine.wipe = DcWipeRecovery{};
     if (giveUp == DcWipeRules::GiveUp::EndWipedOut)
@@ -1163,7 +1151,7 @@ void DungeonClearWipeRecoveryAction::Risen(DcWipeRecovery const& way, Map* map, 
                 DcActionShared::BeginLeaving(bot);
                 return;
             }
-            BeginHold(run, judged.point, now, judged.atWipe == DcWalkOutRules::AtWipe::HoldThenLeave);
+            run.BeginWipeHold(judged.point, now, judged.atWipe == DcWalkOutRules::AtWipe::HoldThenLeave);
             return;
         }
     }

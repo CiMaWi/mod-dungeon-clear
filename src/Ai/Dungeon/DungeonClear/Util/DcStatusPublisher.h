@@ -13,6 +13,7 @@
 #include "ObjectGuid.h"
 
 class PlayerbotAI;
+struct DcRunState;
 
 class DcStatusPublisher
 {
@@ -31,7 +32,7 @@ public:
     // can never drift. MarkActiveTank / UnmarkActiveTank maintain the small
     // registry of clearing tanks (mirrors the follow-reaper pattern below);
     // TickStatusPushes is the throttled detector driven from the world tick.
-    static std::string BuildStatusPayload(PlayerbotAI* botAI);
+    static std::string BuildStatusPayload(PlayerbotAI* botAI, DcRunState const& run);
 
     // Unconditionally send the current STATUS payload and refresh the
     // change-detector's snapshot for this bot, so an explicit request never

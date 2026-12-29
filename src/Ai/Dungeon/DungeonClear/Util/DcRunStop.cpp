@@ -32,6 +32,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcExitWalk.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPartyRunRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRecord.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
@@ -47,6 +48,7 @@ namespace
         return purpose && purpose->group ? sGroupMgr->GetGroupByGUID(purpose->group) : nullptr;
     }
 
+    // World thread, as every hook below: the owner may be outside (DcRecord::Driven).
     // The member bot whose run is enabled: the run's owner (one run per party; DcOnAction moves it, never copies it)
     Player* OwnerOf(uint32 asker)
     {
@@ -57,7 +59,7 @@ namespace
         {
             Player* const member = ref->GetSource();
             PlayerbotAI* const memberAI = member ? GET_PLAYERBOT_AI(member) : nullptr;
-            if (memberAI && DcRun::Of(memberAI).enabled)
+            if (memberAI && DcRecord::Driven(memberAI).enabled)
                 return member;
         }
         return nullptr;
@@ -84,9 +86,9 @@ namespace
         if (!owner)
             return facts;
         PlayerbotAI* const ownerAI = GET_PLAYERBOT_AI(owner);
-        facts.sequenceName = DcRunStop::SequenceOf(owner, ownerAI, true);
+        DcRunState const& run = DcRecord::Driven(ownerAI);
+        facts.sequenceName = DcRunStop::SequenceOf(owner, ownerAI, run, true);
         facts.sequence = !facts.sequenceName.empty();
-        DcRunState const& run = DcRun::Of(ownerAI);
         facts.boundaryHolds =
             DungeonEventRegistry::StopBoundaryHolds(RunMapOf(owner, run.runMap ? run.runMap : owner->GetMapId()));
         return facts;
@@ -97,7 +99,7 @@ namespace
         Player* const owner = OwnerOf(asker);
         if (!owner)
             return;
-        DcRun::Of(GET_PLAYERBOT_AI(owner)).drain = true;
+        DcRecord::Driven(GET_PLAYERBOT_AI(owner)).drain = true;
         LOG_INFO("playerbots.dungeonclear", "[DC:{}] the server is stopping: the run of asker {} holds",
                  owner->GetName(), asker);
     }
@@ -107,7 +109,7 @@ namespace
         Player* const owner = OwnerOf(asker);
         if (!owner)
             return;
-        DcRunState& run = DcRun::Of(GET_PLAYERBOT_AI(owner));
+        DcRunState& run = DcRecord::Driven(GET_PLAYERBOT_AI(owner));
         run.drain = false;
         // Only the drain's own pause is lifted: a wipe's hold or a door's pause keeps its own exit
         if (run.paused && run.pauseReason == DcRunStop::DRAIN_REASON)
@@ -128,7 +130,7 @@ namespace
             return std::string();  // unreadable: the resume refuses it and the run ends `refused`
         PlayerbotAI* const ownerAI = GET_PLAYERBOT_AI(owner);
         AiObjectContext* const context = ownerAI->GetAiObjectContext();
-        DcRunState const& run = DcRun::Of(ownerAI);
+        DcRunState const& run = DcRecord::Driven(ownerAI);
 
         DcStopRules::Progress progress;
         progress.passed = Values(context->GetValue<std::unordered_set<uint32>&>(DcKey::ClearedAnchors)->Get());
@@ -209,7 +211,7 @@ namespace
         context->GetValue<uint32>(DcKey::StickyBoss)->Set(progress.stickyBoss);
         // The start's own look at the next boss saw the cleared sets: look again with the carried ones
         context->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Reset();
-        DcRunState& run = DcRun::Of(ownerAI);
+        DcRunState& run = DcRecord::Driven(ownerAI);
         run.wipeCount.point = progress.wipePoint;
         run.wipeCount.wipes = progress.wipes;
         run.raidTries = progress.raidTries;
@@ -267,7 +269,7 @@ bool DcRunStop::SetHeld(uint32 asker, bool held, bool tellsPerson)
     if (!owner)
         return false;
 
-    DcRunState& run = DcRun::Of(GET_PLAYERBOT_AI(owner));
+    DcRunState& run = DcRecord::Driven(GET_PLAYERBOT_AI(owner));
     run.held = held;
     if (!tellsPerson || !run.paused || run.pausedDoor.IsEmpty() || run.needSaid)
         return false;
@@ -320,12 +322,11 @@ void DcRunStop::WalkOut(uint32 asker, uint32 map, std::unordered_set<uint32>& ha
             DcActionShared::BeginLeaving(member, door, first, &handed);
 }
 
-std::string DcRunStop::SequenceOf(Player* owner, PlayerbotAI* ownerAI, bool withMembers)
+std::string DcRunStop::SequenceOf(Player* owner, PlayerbotAI* ownerAI, DcRunState const& run, bool withMembers)
 {
     if (!owner || !ownerAI)
         return std::string();
     AiObjectContext* const context = ownerAI->GetAiObjectContext();
-    DcRunState const& run = DcRun::Of(context);
 
     if (run.wipeHold.active)
         return "wipe";
@@ -388,7 +389,7 @@ void DcRunStop::NoteFights()
         PlayerbotAI* const ownerAI = owner ? GET_PLAYERBOT_AI(owner) : nullptr;
         if (!ownerAI)
             continue;
-        DcRunState& run = DcRun::Of(ownerAI);
+        DcRunState& run = DcRecord::Driven(ownerAI);
         if (!run.enabled)
             continue;
         uint32 const runMap = run.runMap ? run.runMap : owner->GetMapId();
@@ -425,6 +426,7 @@ void DcRunStop::NoteFights()
         if (!wasFighting && run.fight.sinceMs)
             run.bossLeftPct = DcWipeRules::kUntouchedPct;
         run.bossLeftPct = std::min(run.bossLeftPct, bossLeftPct);
+        DcRecord::NoteDriven(ownerAI);
 
         // The `section` row (dungeons WD29): the first fight to start after a boss credit ended a section (the
         // next section's first pull; the boss's own fight, still running at the credit, starts nothing).

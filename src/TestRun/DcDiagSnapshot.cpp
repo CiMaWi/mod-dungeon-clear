@@ -34,6 +34,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcAnchorDone.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcCombatFlag.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcEngageGeometry.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRecord.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStatusPublisher.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
@@ -418,7 +419,7 @@ namespace DcDiag
         snap.valid = true;
 
         // --- run switches -------------------------------------------------
-        DcRunState const& rs = DcRun::Of(context);
+        DcRunState const& rs = DcRecord::Driven(tankAI);
         snap.enabled = rs.enabled;
         snap.paused = rs.paused;
         snap.pauseReason = rs.pauseReason;
@@ -430,7 +431,7 @@ namespace DcDiag
         snap.phase = AI_VALUE(std::string&, DcKey::Phase);
         snap.stallReason = AI_VALUE(std::string&, DcKey::StallReason);
 
-        std::vector<std::string> const status = SplitStatus(DcStatusPublisher::BuildStatusPayload(tankAI));
+        std::vector<std::string> const status = SplitStatus(DcStatusPublisher::BuildStatusPayload(tankAI, rs));
         if (status.size() >= 8 && status[0] == "STATUS")
         {
             snap.stateStr = status[6];
@@ -459,7 +460,7 @@ namespace DcDiag
             AI_VALUE(std::unordered_set<uint32>&, DcKey::SeenBosses);
         snap.clearedAnchors = static_cast<std::uint32_t>(cleared.size());
         snap.skippedCount = static_cast<std::uint32_t>(skipped.size());
-        snap.chainFalls = DcRun::Of(context).chainFalls;
+        snap.chainFalls = DcRecord::Driven(tankAI).chainFalls;
 
         // --- heartbeat ----------------------------------------------------
         // Taken here rather than mirrored out of the member loop below, which a

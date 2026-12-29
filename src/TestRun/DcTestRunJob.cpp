@@ -53,6 +53,7 @@
 #include "Ai/Dungeon/DungeonClear/DcPullContext.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRecord.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSectionStart.h"
@@ -1814,7 +1815,7 @@ void DcTestRunJob::CaptureExtras(Player* tank)
     PlayerbotAI* tankAI = tank ? GET_PLAYERBOT_AI(tank) : nullptr;
     if (!tankAI)
         return;
-    std::vector<DcTestExtra> const& live = DcRun::Of(tankAI->GetAiObjectContext()).testExtras;
+    std::vector<DcTestExtra> const& live = DcRecord::Driven(tankAI).testExtras;
     _record.extras.clear();
     _record.extras.reserve(live.size());
     for (DcTestExtra const& e : live)
@@ -2194,7 +2195,7 @@ void DcTestRunJob::TickMonitoring(uint32 dt)
     else
     {
         AiObjectContext* ctx = tankAI->GetAiObjectContext();
-        DcRunState const& rs = DcRun::Of(ctx);
+        DcRunState const& rs = DcRecord::Driven(tankAI);  // the tank may be on its way back
 
         // A section ends when the run finds it cleared (its loot dealt with), not
         // after the walk out of the instance that follows a whole map: that walk
@@ -2777,7 +2778,7 @@ void DcTestRunJob::Teardown()
         }
 
         if (PlayerbotAI* tankAI = GET_PLAYERBOT_AI(tank))
-            if (DcRun::Of(tankAI).enabled)
+            if (DcRecord::Driven(tankAI).enabled)
                 DcActionShared::DisableDungeonClear(tankAI, "test run teardown", DcRunRowRules::End::Abandoned,
                                                     DcRunRowRules::kCauseTestTeardown);
     }

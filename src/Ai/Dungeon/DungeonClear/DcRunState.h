@@ -903,13 +903,30 @@ struct DcRunState
     // telemetry's own reset, and the wing is instance-keyed.
     void Reset()
     {
-        uint32 const seq = eventProgressSeq;
-        std::vector<DcTestExtra> extras = std::move(testExtras);
-        DcRunWing::Latch wing = std::move(runWing);
-        *this = DcRunState{};
-        eventProgressSeq = seq;
-        testExtras = std::move(extras);
-        runWing = std::move(wing);
+        *this = Kept();
+    }
+
+    // What a full teardown leaves
+    DcRunState Kept() const
+    {
+        DcRunState kept;
+        kept.eventProgressSeq = eventProgressSeq;
+        kept.testExtras = testExtras;
+        kept.runWing = runWing;
+        return kept;
+    }
+
+    // The run rests until the party is back after a wipe (DcWipeHold)
+    void BeginWipeHold(uint32 point, uint32 sinceMs, bool endsRun)
+    {
+        paused = true;
+        pauseReason = "regrouping after a wipe";
+        pausedDoor = ObjectGuid::Empty;
+        wipeHold = DcWipeHold{};
+        wipeHold.active = true;
+        wipeHold.point = point;
+        wipeHold.sinceMs = sinceMs;
+        wipeHold.endsRun = endsRun;
     }
 
     // Pause-cluster teardown — the resume path (manual `dc pause` resume AND the

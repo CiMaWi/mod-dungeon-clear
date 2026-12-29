@@ -52,7 +52,6 @@ namespace
         // how it left once it stands outside; a member that died on its way and was
         // released outside writes `leave released` (dungeons WD25-i). Exactly once per
         // run: the state goes with the row.
-        DcRunState& run = DcRun::Of(ctx);
         DcOwnState& mine = DcRun::Own(ctx);
         if (mine.exit)
         {
@@ -75,7 +74,7 @@ namespace
         // A living member leaving waits no more for an owner away on its own way back (dungeons WD19)
         if (bot->IsAlive())
             mine.away = DcAwayOwner{};
-        bool const wasEnabled = run.enabled;
+        bool const wasEnabled = DcRecord::FactsOf(botAI).enabled;  // the bot is outside, its run is not
         bool const keeps = mine.wipe.active;
         if (wasEnabled && !keeps)
             DcActionShared::DisableDungeonClear(botAI, "Left the dungeon \xe2\x80\x94 dungeon clear disabled.",

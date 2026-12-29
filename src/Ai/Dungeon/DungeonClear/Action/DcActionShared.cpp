@@ -574,26 +574,27 @@ namespace DcActionShared
     {
         AiObjectContext* ctx = botAI->GetAiObjectContext();
         Player* bot = botAI->GetBot();
-        // The DungeonRun end row's facts, read before the reset below clears them (dungeons WD1b).
-        bool const wasEnabled = DcRun::Of(ctx).enabled;
-        uint32 const startMs = DcRun::Of(ctx).startMs;
-        uint32 const runMap = DcRun::Of(ctx).runMap;
+        // The DungeonRun end row's facts, as they stood before the reset (dungeons WD1b).
+        // One reset clears the whole run-level state — enabled flag, the pause
+        // cluster (paused / reason / auto-paused door), the selected-boss override,
+        // and the two leader-fight latches (leader-combat-since / party-engaged) —
+        // in lockstep. See DcRunState. The pull preference/bool + daze revoke below
+        // are deliberately separate (their pre-run lifetime differs). The bot may be
+        // outside its run's instance.
+        DcRecordRules::Facts const run = DcRecord::EndRun(botAI);
+        DcRun::Own(ctx) = {};
+        bool const wasEnabled = run.enabled;
+        uint32 const startMs = run.startMs;
+        uint32 const runMap = run.runMap;
         // The members away hear that the run is over (dungeons-4 WJ1a); one that moves to another tank goes on.
         if (bot && wasEnabled && end != DcRunRowRules::End::None)
             if (Group const* const group = bot->GetGroup())
             {
                 bool const ownerLeft = cause && std::string_view(cause) == DcRunRowRules::kCauseLeftMap;
-                DcRecord::RunOver(DcRun::Of(ctx).runInstance, group->GetGUID().GetCounter(),
+                DcRecord::RunOver(run.runInstance, group->GetGUID().GetCounter(),
                                      ownerLeft ? std::max<uint32>(getMSTime(), 1u) : 0u);
             }
-        DcRunRowRules::Fight fight = DcRun::Of(ctx).fight;
-        // One reset clears the whole run-level state — enabled flag, the pause
-        // cluster (paused / reason / auto-paused door), the selected-boss override,
-        // and the two leader-fight latches (leader-combat-since / party-engaged) —
-        // in lockstep. See DcRunState. The pull preference/bool + daze revoke below
-        // are deliberately separate (their pre-run lifetime differs).
-        DcRun::Of(ctx).Reset();
-        DcRun::Own(ctx) = {};
+        DcRunRowRules::Fight fight = run.fight;
         if (bot && wasEnabled)
         {
             if (DcRunRowRules::NeedsCause(end) && !(cause && *cause))
