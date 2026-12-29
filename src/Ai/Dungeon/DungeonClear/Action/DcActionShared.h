@@ -25,6 +25,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWalkOutRules.h"
 
+struct DcRunState;
 class Creature;
 class Map;
 class PlayerbotAI;
@@ -155,8 +156,10 @@ namespace DcActionShared
     // progress and the run's start stamp.
     inline constexpr char kResumeStartSource[] = "dc resume";
 
-    // True when `bot` is in a group and every member of it is an online bot that is not a player's self-bot. An
-    // offline member counts as a player: nothing proves it is a bot.
+    // Whether the group member counts as a bot, logged in or not (DcWipeRules::CountsAsBot). No database query.
+    bool IsBotMember(ObjectGuid guid);
+
+    // True when `bot` is in a group and every member of it counts as a bot. Any thread.
     bool IsAllBotParty(Player* bot);
 
     // Whether `bot`'s party is the party of a dungeon purpose with a person (any thread, from the published view).
@@ -189,19 +192,21 @@ namespace DcActionShared
     // credit read, `creditedBits` the kill bits of its entries the credit matched; the section of the run's roster
     // they end is written by DcRunStop::NoteFights at the party's next fight start (none after the last section),
     // a section still pending at the next section boss's credit by this call.
-    // With no run's owner on the map, the members' away markers keep the credit (dungeons WD19: the owner away on
-    // its own way back; DcWipeRules::NoteAwayCredit), and the owner writes the rows when it is back inside.
+    // While the owner is on its way back a member inside writes the rows, on itself.
     void WriteBossRow(Map* map, uint32 completedMask, std::list<DungeonEncounter const*> const* encounters,
                       uint32 creditedBits);
-
-    // The rows of one credit on the run's owner: `boss`, and `section` where a section ended (as above).
-    void WriteRunBossRow(Player* owner, PlayerbotAI* ownerAI, Map* map, uint32 completedMask,
-                         std::list<DungeonEncounter const*> const* encounters, uint32 creditedBits);
 
     // The attempt at an optional boss failed (water-movement WM17b): with one as the run's target it goes on the run's
     // skip set, its `gave_up` row is written and its section counts as passed. False: nothing was given up. On the
     // map's thread; from the target picker, a wipe, and the places that would end the run otherwise.
     bool GiveUpOptionalBoss(PlayerbotAI* ownerAI, Map* map, DcOptionalBossRules::Lost lost);
+    // The same, its rows on `speaker`: any member inside, while the owner is on its way back
+    bool GiveUpOptionalBoss(Player* speaker, Map* map, DcOptionalBossRules::Lost lost);
+
+    // The run passes the boss over: into the skip set of its owner, or (`owner` null: on its way back) kept in the run
+    // until the owner rises and takes it (TakePassedOver).
+    void PassOver(DcRunState& run, Player* owner, uint32 entry);
+    void TakePassedOver(PlayerbotAI* ownerAI);
 
     // Before a boss under water, on the leader, out of a fight: each member near it whose breath the way down and the
     // fight ask too much of takes its own breathing (its spell or item, mod-playerbots' WM19 rule). Once a second.
@@ -209,7 +214,9 @@ namespace DcActionShared
 
     // The run's place for its wipe rows (dungeons WD3b): the bosses of the run's roster down in `map`'s instance,
     // counted as the boss row counts them. 0 before the first kill.
-    uint32 RunPoint(PlayerbotAI* ownerAI, Map* map);
+    // `speaker`: any member of the party inside.
+    uint32 RunPoint(PlayerbotAI* speakerAI, Map* map);
+    uint32 RunPoint(Player* speaker, Map* map);
 
     // The way out begins (dungeons WD3a): every living member bot of the party in the driver's instance gets its exit
     // state, decided and walked on its own tick. A party with a player only once its purpose's facts say `ends`
@@ -239,6 +246,15 @@ namespace DcActionShared
     // Every end but None tells the party's dungeon purpose (DcRunRowRules::OutcomeOf).
     void DisableDungeonClear(PlayerbotAI* botAI, std::string const& reason, DcRunRowRules::End end,
                              char const* cause = nullptr);
+
+    // The same on the instance's thread while the run's owner is outside (the party's last wipe): the rows on `bot`,
+    // a member inside, a person where nobody else saw the wipe. The owner's own settings are reset by DropLostRun.
+    void EndRunWithoutOwner(Player* bot, Map* map, std::string const& reason, DcRunRowRules::End end);
+
+    // A bot whose run went on or ended without it (another tank took it over, EndRunWithoutOwner) never passed
+    // DisableDungeonClear: its pull settings, daze immunity, approach state and place among the pushed tanks are reset
+    // here. World thread, from the strategy gate's sweep; one look when there is nothing to do.
+    void DropLostRun(PlayerbotAI* botAI);
 
     // The party cannot go on: `row` (a `stuck ...` word) at the run's place, written on the run's owner. `required`:
     // the run ends failed with `say` and `cause`, and the party walks out.

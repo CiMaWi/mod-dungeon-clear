@@ -606,15 +606,14 @@ void DcTestRunManager::WriteLiveStatus()
     f << json << '\n';
 }
 
-void DcTestRunManager::OnRunDisabled(Player* leader, std::string const& reason)
+void DcTestRunManager::OnRunDisabled(ObjectGuid leader, std::string const& reason)
 {
     if (!leader)
         return;
-    ObjectGuid const guid = leader->GetGUID();
 
     std::lock_guard<std::mutex> lock(_runsMutex);
     for (auto const& job : _runs)
-        if (job->TankGuid() == guid && job->IsMonitoring())
+        if (job->TankGuid() == leader && job->IsMonitoring())
         {
             job->OnRunDisabled(reason);
             return;

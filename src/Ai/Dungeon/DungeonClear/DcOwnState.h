@@ -18,8 +18,8 @@ struct DcExitWalk;  // Util/DcExitWalk.h
 // run's state (DcRunState) is the party's. Read through DcRun::Own; cleared with the run (DisableDungeonClear).
 struct DcOwnState
 {
-    // The run's owner left the instance and the run ended with it (DcWipe::AskAway), on a member that is not the
-    // owner.
+    // The run's owner left the instance and the run ended with it, or it is not coming back (DcWipe::AskAway), on a
+    // member that is not the owner.
     bool ownerLeft = false;
 
     // This bot's own clock of its look at the creatures nobody can reach (Util/DcNoFight.h).
@@ -41,11 +41,6 @@ struct DcOwnState
     // strip, which keeps the run of a member in recovery. Cleared with the run's own Reset() (`dc on`/`dc off`, the
     // run's end); the end of a run at its second wipe sets the members' `wipe` again after that reset.
     DcWipeRecovery wipe;
-    // `away` (dungeons WD19): the run's owner away on its own way back (a death short of a wipe), on this member's own
-    // state: stamped by the owner's body on the members on its map before it releases (or by a member risen alone
-    // with no owner inside), cleared by the owner when it rises inside; a member alive inside past its bound leaves.
-    DcAwayOwner away;
-
     // THE PER-FOLLOWER ADVANCE LATCH (DcHorEscape::DecideFollow). Set when this
     // bot is further from the party's stand point than STAND_LEAVE_LEASH,
     // cleared when it gets inside STAND_LEASH — the same Schmitt pair the driver

@@ -27,12 +27,11 @@ void Check(bool ok, std::string const& what)
     }
 }
 
-DcOwnFightRules::Facts Facts(bool inInstance, bool runLive, bool ownerAway, bool walkingOut)
+DcOwnFightRules::Facts Facts(bool inInstance, bool runLive, bool walkingOut)
 {
     DcOwnFightRules::Facts facts;
     facts.inInstance = inInstance;
     facts.runLive = runLive;
-    facts.ownerAway = ownerAway;
     facts.walkingOut = walkingOut;
     return facts;
 }
@@ -73,14 +72,12 @@ int main()
           "neither opens a fight for a bot that does not fight");
 
     // When the bot opens no fight of its own.
-    Check(Refuses(Facts(true, true, false, false)), "a member of a live run inside: no own fight (leader or not)");
-    Check(Refuses(Facts(true, false, true, false)),
-          "the owner away on its way back, the member inside waits: no own fight");
-    Check(Refuses(Facts(true, false, false, true)), "walking out after the run: no own fight on the way");
-    Check(Refuses(Facts(true, true, true, true)), "all at once: no own fight");
-    Check(!Refuses(Facts(true, false, false, false)), "inside with no run and no walk out: its own AI decides");
-    Check(!Refuses(Facts(false, false, false, false)), "outside an instance: its own AI decides");
-    Check(!Refuses(Facts(false, true, true, true)), "outside an instance, stale run facts: its own AI decides");
+    Check(Refuses(Facts(true, true, false)), "a member of a live run inside: no own fight (leader or not)");
+    Check(Refuses(Facts(true, false, true)), "walking out after the run: no own fight on the way");
+    Check(Refuses(Facts(true, true, true)), "all at once: no own fight");
+    Check(!Refuses(Facts(true, false, false)), "inside with no run and no walk out: its own AI decides");
+    Check(!Refuses(Facts(false, false, false)), "outside an instance: its own AI decides");
+    Check(!Refuses(Facts(false, true, true)), "outside an instance, stale run facts: its own AI decides");
 
     // A person's dungeon party has no run while the person goes first, or before the start (groups-3 GC15).
     DcOwnFightRules::Facts person;

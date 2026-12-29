@@ -128,6 +128,12 @@ struct DcRunState
     DcWipeRules::Answer awayAnswer = DcWipeRules::Answer::GoOn;
     bool awayStopped = false;
 
+    // For a wipe decided while the owner is on its way back (DcWipe): its target as it died (a raid's tries count
+    // at it), and the bosses given up meanwhile, which it takes into its own skip set as it rises
+    // (DcActionShared::TakePassedOver).
+    uint32 awayTarget = 0;
+    std::vector<uint32> passedOver;
+
     // Short human phrase describing WHY the run is paused, for the status panel to
     // tell a manual `dc pause` apart from a door auto-pause. Set at each pause site
     // the moment `paused` flips true; read only while paused. Empty falls back to a

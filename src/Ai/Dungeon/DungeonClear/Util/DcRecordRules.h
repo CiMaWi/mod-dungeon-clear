@@ -42,7 +42,58 @@ namespace DcRecordRules
         std::atomic<bool> mail{false};
         uint32_t holdPoint = 0;
         uint32_t holdSinceMs = 0;
+
+        // The run ended with its driver outside: what is left of it inside is nobody's (EndOutside), until the next
+        // driver begins one
+        bool ended = false;
+        bool left = false;     // because the driver left the instance (DcWipeRules::OwnerLeft has that case)
+        uint32_t endedMs = 0;  // getMSTime()
     };
+
+    // What the record says of a driver that does not stand on the instance's map
+    enum class Driver : uint8_t
+    {
+        Missing,  // nothing: no run, or it went without a way back (logged out alive)
+        Coming,
+        Gone,
+    };
+
+    struct Absent
+    {
+        Driver is = Driver::Missing;
+        bool left = false;
+        uint32_t goneMs = 0;  // Gone: getMSTime() since when, 0: just now
+    };
+
+    // `group`: the asker's
+    inline Absent LookForDriver(AwayHalf const& away, uint32_t group, uint32_t nowMs, uint32_t recoveryMs)
+    {
+        if (away.ended)
+            return {Driver::Gone, away.left, away.endedMs};
+        if (!group || away.record.group != group)
+            return {};
+        if (away.record.over)
+            return {Driver::Gone, false, 0};
+        for (DcWipeRules::AwayRow const& row : away.record.rows)
+        {
+            if (!row.owner || row.state == DcWipeRules::Away::Back)
+                continue;
+            if (row.state == DcWipeRules::Away::GaveUp)
+                return {Driver::Gone, false, 0};
+            if (row.state == DcWipeRules::Away::WalksIn || DcWipeRules::StillOnItsWay(row, nowMs, recoveryMs))
+                return {Driver::Coming, false, 0};
+            return {Driver::Gone, false, row.sinceMs + recoveryMs};
+        }
+        return {};
+    }
+
+    // A member that has stood inside since `insideMs` has lost its run's driver: it was there when the driver was given
+    // up. Whoever comes in later is not sent out by an old end
+    inline bool LostDriver(Absent const& driver, uint32_t insideMs)
+    {
+        return driver.is == Driver::Gone && !driver.left &&
+               (!driver.goneMs || static_cast<int32_t>(driver.goneMs - insideMs) >= 0);
+    }
 
     template <class Run>
     Facts FactsOf(Run const& run)
@@ -59,6 +110,7 @@ namespace DcRecordRules
         own = Run{};
         away.facts = Facts{};
         away.mail = false;
+        away.ended = away.left = false;
         away.driver = bot;
     }
 
@@ -102,13 +154,33 @@ namespace DcRecordRules
         return facts;
     }
 
-    // The same with its driver outside: the run left here is nobody's, and the next driver's replaces it
-    inline Facts EndOutside(AwayHalf& away)
+    // The driver's name goes (its bot logs out, or drives elsewhere) without an end of the run: the members wait
+    // for its way back to run out
+    inline Facts Vanishes(AwayHalf& away)
     {
         Facts const facts = away.facts;
         away.facts = Facts{};
         away.mail = false;
         away.driver = 0;
+        return facts;
+    }
+
+    // The run ends with its driver outside: the run left here is nobody's, and the next driver's replaces it
+    inline Facts EndOutside(AwayHalf& away, bool left, uint32_t nowMs)
+    {
+        away.ended = true;
+        away.left = left;
+        away.endedMs = nowMs;
+        return Vanishes(away);
+    }
+
+    // The run ends inside while its driver is outside (the party's last wipe). The driver finds its name gone
+    template <class Run>
+    Facts EndWithoutDriver(Run& run, AwayHalf& away)
+    {
+        Facts const facts = FactsOf(run);
+        run = Run{};
+        Vanishes(away);
         return facts;
     }
 }

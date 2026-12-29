@@ -65,6 +65,8 @@ namespace DcRecord
         uint32 bot_ = 0;                                   // its GUID counter once it drove
         uint32 map_ = 0;                                   // the instance of drives_
         uint32 instance_ = 0;
+        uint32 hereSinceMs_ = 0;  // getMSTime() of the first look at here_: since when the bot is inside
+        bool drove_ = false;      // it began to drive, and has not switched off since (TakeLost)
     };
 
     // The instance's record, made when it has none. `map`: an instance, on its map thread (or the world thread between
@@ -77,11 +79,32 @@ namespace DcRecord
     // The living or dead driver on the bot's map, of its group; null when there is no run or its driver is outside
     Player* DriverHere(Player* bot);
 
+    // The run of the bot's party in the instance the bot stands in: its driver stands there too, or is on its way back.
+    // Null otherwise. For the instance's map thread; one locked look while the driver is outside
+    DcRunState* RunHere(Player* bot);
+
+    // The driver of the bot's run is outside and not coming: whoever rises now finds no run
+    bool DriverGone(Player* bot);
+
+    // The same for a bot that stood inside as the driver was given up: it leaves (DcRecordRules::LostDriver)
+    bool DriverLost(Player* bot);
+
     // What the bot knows of the run it drives, wherever it is; all off when it drives none. On the bot's own thread
     DcRecordRules::Facts FactsOf(PlayerbotAI* botAI);
 
-    // The run the bot drives ends, wherever the bot is, and the bot's own state is reset. The facts before it
-    DcRecordRules::Facts EndRun(PlayerbotAI* botAI);
+    // The run the bot drives ends, wherever the bot is, and the bot's own state is reset. The facts before it. `left`:
+    // because the bot left the instance
+    DcRecordRules::Facts EndRun(PlayerbotAI* botAI, bool left);
+
+    // The run of the instance ends while its driver is outside; `driver` gets the driver's GUID. On the map's thread
+    DcRecordRules::Facts EndWithoutDriver(Map* map, ObjectGuid& driver);
+
+    // The map's thread wrote the run of a driver outside: what the driver knows of it is noted anew
+    void NoteInside(Map* map);
+
+    // The bot drove a run that went on or ended without it (another tank took it over, the party's last wipe) and has
+    // not switched off since. True once
+    bool TakeLost(PlayerbotAI* botAI);
 
     // The run the bot drives rests until the party is back (DcRunState::BeginWipeHold); its driver may be outside
     void Hold(PlayerbotAI* botAI, uint32 point, uint32 sinceMs);

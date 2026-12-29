@@ -106,6 +106,7 @@
 #include "Util/DcSpectator.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
 #include "Ai/Dungeon/DungeonClear/Action/DcActionShared.h"
+#include "Ai/Dungeon/DungeonClear/Action/DcWipeActions.h"
 #include "Ai/Dungeon/DungeonClear/DcApproachState.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/DungeonClearActionContext.h"
@@ -507,6 +508,7 @@ public:
         if (!DcModule::IsEnabled())
             return;
         DcSpectator::Stop(player);
+        DcWipe::NotePersonDied(player);
     }
 
     // Despawn the dummy before the session goes away; never let the

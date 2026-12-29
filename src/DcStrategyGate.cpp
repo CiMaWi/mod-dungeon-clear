@@ -71,9 +71,6 @@ namespace
                                     DcWipeRules::Away::GaveUp);
             mine.wipe = DcWipeRecovery{};
         }
-        // A living member leaving waits no more for an owner away on its own way back (dungeons WD19)
-        if (bot->IsAlive())
-            mine.away = DcAwayOwner{};
         bool const wasEnabled = DcRecord::FactsOf(botAI).enabled;  // the bot is outside, its run is not
         bool const keeps = mine.wipe.active;
         if (wasEnabled && !keeps)
@@ -212,6 +209,10 @@ namespace DcStrategyGate
         // the same thread that adds/removes players, so the container is stable
         // for the duration of the loop.
         for (auto const& kv : ObjectAccessor::GetPlayers())
+        {
             Reconcile(kv.second);
+            if (PlayerbotAI* const botAI = kv.second ? GET_PLAYERBOT_AI(kv.second) : nullptr)
+                DcActionShared::DropLostRun(botAI);
+        }
     }
 }

@@ -29,6 +29,9 @@ public:
     // show and accept the other wing's bosses too.
     static std::vector<DungeonBossInfo> AllWings(Player* bot);
 
+    // What Calculate() gives the player, uncached: for a person, who has no value to ask
+    static std::vector<DungeonBossInfo> Of(Player* player);
+
 protected:
     std::vector<DungeonBossInfo> Calculate() override;
 };

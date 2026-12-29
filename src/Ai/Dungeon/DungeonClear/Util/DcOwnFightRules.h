@@ -57,8 +57,7 @@ namespace DcOwnFightRules
     struct Facts
     {
         bool inInstance = false;  // the bot stands in a dungeon or raid instance
-        bool runLive = false;     // its party's run owner stands in this instance with the run enabled (paused or not)
-        bool ownerAway = false;   // the run's owner is away on its own way back (the member's live away marker)
+        bool runLive = false;     // its party's run is on in this instance, paused or not, its owner here or coming
         bool walkingOut = false;  // the member walks out of this instance after the run (its exit walk)
         bool personsParty = false;  // its group is a dungeon purpose's party with a person
     };
@@ -66,7 +65,7 @@ namespace DcOwnFightRules
     // The bot opens no fight of its own.
     inline bool Refuses(Facts const& facts)
     {
-        return facts.inInstance && (facts.runLive || facts.ownerAway || facts.walkingOut || facts.personsParty);
+        return facts.inInstance && (facts.runLive || facts.walkingOut || facts.personsParty);
     }
 }
 

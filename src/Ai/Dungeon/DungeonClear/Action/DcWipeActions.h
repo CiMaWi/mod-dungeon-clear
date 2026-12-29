@@ -41,12 +41,11 @@ namespace DcWipe
 {
     // A dead body (not a ghost) on a dungeon map, called by the auto release override before it lets the body
     // release, also with PreventBotRelease off; `heldForRaiser`: the override's hold still waits for a raiser. By
-    // DcWipeRules::OnBody: nobody of its all-bot party alive inside and the run live -> the wipe: with the owner here,
-    // `wipe all` on the owner, the wipe decided (recover or end) and every member on the map its way back; with the
-    // owner away on its own way back, the ways only (the owner decides the wipe when it rises). A member alive inside
-    // and no raiser coming -> the body's own way back (`alone`; the owner's body also marks itself away on the members
-    // on its map). A wipe with a body that can raise itself and then the others gives no way back: the bodies lie for
-    // it (DcWipeRules::OnRiserHold, asked here by every one of them), and those still dead when that ends run back.
+    // DcWipeRules::OnBody: nobody of its all-bot party alive inside and the run live -> the wipe, wherever the run's
+    // owner is: `wipe all` on the owner (outside: on this body), the wipe decided (recover or end) and every member on
+    // the map its way back. A member alive inside and no raiser coming -> the body's own way back (`alone`). A wipe
+    // with a body that can raise itself and then the others gives no way back: the bodies lie for it
+    // (DcWipeRules::OnRiserHold, asked here by every one of them), and those still dead when that ends run back.
     // Once per death, the lying bodies on every call; O(party).
     void NoteBody(Player* bot, bool heldForRaiser);
 
@@ -58,9 +57,12 @@ namespace DcWipe
     void RiserReleases(Player* bot);
 
     // A raid with a purpose is down (the recovery's verdict Regroup), seen by any member on its owner's map, a body or
-    // a survivor: the wipe as NoteBody decides it. False: not such a raid, its owner is elsewhere, or it is decided
-    // already.
+    // a survivor: the wipe as NoteBody decides it. False: not such a raid, no live run, or it is decided already.
     bool NoteRaidWipe(Player* bot);
+
+    // A person died: the last one of a purpose's party alive inside, and it has no body that asks (NoteBody). The
+    // death hook's, on the instance's thread.
+    void NotePersonDied(Player* person);
 
     // The bot's death is this rule's (a 5-man dungeon, not the Oculus, DcWipeRules::BotsRunBack: a party of bots or a
     // person's dungeon party; a raid with a purpose): a release there runs back and rejoins, so the death funnel does
@@ -137,9 +139,9 @@ public:
 // out). The owner, risen, holds the run paused until every member stands alive inside and the retry wait passed:
 // then the run's cursors reset and it writes `retry`; members still missing at the recovery's deadline end the run
 // `wiped_out` and the ones inside leave. After its own way back (dungeons WD19, DcWipeRules::OnRisen) a member writes
-// `back` and goes on with the run; the owner also resets the run's cursors, or, finding nobody alive inside, decides
-// the wipe that happened while it was away. A member alive inside whose owner is away leaves
-// once the owner gave up or the run is over (DcWipeRules::OwnerGone), at the latest past the bound.
+// `back` and goes on with the run; the owner also resets the run's cursors, or, when the
+// party was wiped while it was away, holds as after any wipe. A member alive inside whose owner is away leaves
+// once the owner gave up or the run is over, at the latest past the bound (DcRecord::DriverLost).
 // The owner whose member is not coming back, with too few left inside, takes the party out (DcWipeRules::PartyAnswer);
 // members whose owner left the instance and ended the run leave too.
 class DungeonClearWipeRecoveryAction : public Action
