@@ -280,6 +280,17 @@ namespace DcWipeRules
         return party == Party::Person && owner ? GiveUp::Hold : OnGiveUp(owner, alone, memberInside);
     }
 
+    // The driver that gives up its way back may pass the run on to a tank that stands inside (consolidation-5 CN27c4;
+    // a party of bots only). A wiped party of five that rests would have to wait for the driver too, up to the bound of
+    // its regroup, and end wiped out: it ends at once, as before. A raid goes on with enough inside.
+    inline bool MayPassOn(Party party, bool driver, bool raid, bool rests, bool memberInside)
+    {
+        return party == Party::Bots && driver && memberInside && (raid || !rests);
+    }
+
+    // The row of the tank that took the run over (index = the boss it goes to next, value = the wipes counted so far)
+    inline char const* TakeoverWord() { return "takeover"; }
+
     // The row a member writes when it rises inside after its own way back (index = the place, value 0).
     inline char const* BackWord() { return "back"; }
 

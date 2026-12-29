@@ -374,33 +374,16 @@ bool DcOnAction::Execute(Event event)
     // keeps the wing, so it is cleared on the old owner by hand: a stale copy
     // there would come back if that tank leads a later run in this instance.
     //
-    // The moved run carries its start too (dungeons WD1b): it writes no end row
-    // there and no second start row here, and its minutes count from the start.
-    uint32 movedStartMs = 0;
-    bool movedDrain = false;  // a stop's hold moves with the run (dungeons WD9d)
-    std::vector<DcWipeRules::BossTries> movedTries;  // a raid's tries stay bounded on another tank (WPE40)
-    if (Group* group = bot->GetGroup())
-    {
-        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+    // What the run itself keeps moves with it (DcRunState::MovesFrom): it writes no
+    // end row there and no second start row here (dungeons WD1b).
+    if (Player* const last = DcLeaderSignal::FindRunOwner(bot); last && last != bot)
+        if (PlayerbotAI* const lastAI = GET_PLAYERBOT_AI(last))
         {
-            Player* member = ref->GetSource();
-            if (!member || member == bot || member->GetMap() != bot->GetMap())
-                continue;
-            PlayerbotAI* memberAI = GET_PLAYERBOT_AI(member);
-            if (!memberAI || !DcRun::Of(memberAI).enabled)
-                continue;
-            DcRun::Of(context).runWing = DcRun::Of(memberAI).runWing;
-            DcRun::Of(context).section = DcRun::Of(memberAI).section;  // a credit's `section` row still to write
-            if (DcRun::Of(memberAI).startMs)
-                movedStartMs = DcRun::Of(memberAI).startMs;
-            movedDrain = movedDrain || DcRun::Of(memberAI).drain;
-            if (!DcRun::Of(memberAI).raidTries.empty())
-                movedTries = DcRun::Of(memberAI).raidTries;
-            DcActionShared::DisableDungeonClear(memberAI, "Dungeon clear moved to " + bot->GetName() + ".",
+            DcRun::Of(context).MovesFrom(DcRun::Of(lastAI));
+            DcActionShared::DisableDungeonClear(lastAI, "Dungeon clear moved to " + bot->GetName() + ".",
                                                 DcRunRowRules::End::None);
-            DcRun::Of(memberAI).runWing = DcRunWing::Latch{};
+            DcRun::Of(lastAI).runWing = DcRunWing::Latch{};
         }
-    }
 
     // The DungeonRun start row (dungeons WD1b), once per run: not for a `dc on`
     // on a run already going, nor for a run that moved here from another tank.
@@ -408,6 +391,7 @@ bool DcOnAction::Execute(Event event)
     bool const wasEnabled = DcRun::Of(context).enabled;
     if (!wasEnabled)
     {
+        bool const moved = DcRun::Of(context).startMs != 0;
         // From here DcRun::Of(context) is the instance's run, begun with what stands in this bot's own state. A
         // driver that is outside loses its name, and with it its run
         DcRecord::Drive(botAI);
@@ -415,9 +399,10 @@ bool DcOnAction::Execute(Event event)
         DcRun::Of(context).runInstance = bot->GetInstanceId();
         if (Group const* const group = bot->GetGroup())
             DcRecord::RunBegins(bot->GetMap(), group->GetGUID().GetCounter());
-        DcRun::Of(context).startMs = movedStartMs ? movedStartMs : std::max<uint32>(getMSTime(), 1u);
+        if (!moved)
+            DcRun::Of(context).startMs = std::max<uint32>(getMSTime(), 1u);
         // A run resumed across a server stop has its start row already; the resume sets its start stamp (WD9d)
-        if (!movedStartMs && event.GetSource() != DcActionShared::kResumeStartSource)
+        if (!moved && event.GetSource() != DcActionShared::kResumeStartSource)
         {
             uint32 wingIndex = 0;
             if (DungeonWingLayout const* layout = runWing ? ExplicitWingLayout(bot) : nullptr)
@@ -432,10 +417,6 @@ bool DcOnAction::Execute(Event event)
     // (dungeons WD3a) does not survive a new run.
     DcRun::Own(context).exit.reset();
     DcRun::Of(context).enabled = true;
-    if (movedDrain)
-        DcRun::Of(context).drain = true;
-    if (!movedTries.empty())
-        DcRun::Of(context).raidTries = std::move(movedTries);
     // Raid runs flip the non-interference contract (boss stand-down; see
     // DcRunState). Map::IsDungeon() was verified above, so this is the honest
     // map type, stamped once for the run session.

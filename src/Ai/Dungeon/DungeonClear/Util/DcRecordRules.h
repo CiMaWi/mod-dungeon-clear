@@ -48,7 +48,17 @@ namespace DcRecordRules
         bool ended = false;
         bool left = false;     // because the driver left the instance (DcWipeRules::OwnerLeft has that case)
         uint32_t endedMs = 0;  // getMSTime()
+
+        // The driver gave up its way back while another tank stood by: no driver, and the run waits inside for the tank
+        // that takes it over (consolidation-5 CN27c4)
+        bool passedOn = false;
+        uint32_t standsBy = 0;  // a tank inside that looked for the driver outside (GUID counter), 0: none
+
+        // The driver is to be given up by itself, not by the clock of its row, which runs out at the same time
+        bool WaitsForWord() const { return standsBy && driver; }
     };
+
+    inline constexpr uint32_t kGiveUpGraceMs = 30u * 1000u;
 
     // What the record says of a driver that does not stand on the instance's map
     enum class Driver : uint8_t
@@ -72,6 +82,10 @@ namespace DcRecordRules
             return {Driver::Gone, away.left, away.endedMs};
         if (!group || away.record.group != group)
             return {};
+        if (away.passedOn)
+            return {Driver::Coming, false, 0};
+        if (away.WaitsForWord())
+            recoveryMs += kGiveUpGraceMs;
         if (away.record.over)
             return {Driver::Gone, false, 0};
         for (DcWipeRules::AwayRow const& row : away.record.rows)
@@ -110,8 +124,22 @@ namespace DcRecordRules
         own = Run{};
         away.facts = Facts{};
         away.mail = false;
-        away.ended = away.left = false;
+        away.ended = away.left = away.passedOn = false;
+        away.standsBy = 0;
         away.driver = bot;
+    }
+
+    // The bot takes the run over that its driver passed on: the run stays as it stands, and nobody waits for the old
+    // driver as the run's any more. False: another one took it, or it ended
+    inline bool TakesOver(AwayHalf& away, uint32_t bot)
+    {
+        if (!away.passedOn)
+            return false;
+        away.passedOn = false;
+        away.standsBy = 0;
+        away.driver = bot;
+        DcWipeRules::RunBegins(away.record);
+        return true;
     }
 
     // The driver leaves the instance, dead or alive: the run stays. What a run's end would leave with the bot
@@ -150,6 +178,7 @@ namespace DcRecordRules
         run = Run{};
         away.facts = Facts{};
         away.mail = false;
+        away.standsBy = 0;
         away.driver = 0;
         return facts;
     }
@@ -161,8 +190,20 @@ namespace DcRecordRules
         Facts const facts = away.facts;
         away.facts = Facts{};
         away.mail = false;
+        away.passedOn = false;
+        away.standsBy = 0;
         away.driver = 0;
         return facts;
+    }
+
+    // The driver outside gives up its way back. True: a tank stands by inside, the run waits for it
+    inline bool PassesOn(AwayHalf& away)
+    {
+        if (!away.standsBy)
+            return false;
+        Vanishes(away);
+        away.passedOn = true;
+        return true;
     }
 
     // The run ends with its driver outside: the run left here is nobody's, and the next driver's replaces it

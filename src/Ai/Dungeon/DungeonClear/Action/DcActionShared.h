@@ -249,7 +249,12 @@ namespace DcActionShared
 
     // The same on the instance's thread while the run's owner is outside (the party's last wipe): the rows on `bot`,
     // a member inside, a person where nobody else saw the wipe. The owner's own settings are reset by DropLostRun.
-    void EndRunWithoutOwner(Player* bot, Map* map, std::string const& reason, DcRunRowRules::End end);
+    void EndRunWithoutOwner(Player* bot, Map* map, std::string const& reason, DcRunRowRules::End end,
+                            char const* cause = nullptr);
+
+    // The run's owner gave up its way back: the bot, a tank inside, drives the run on as it stands, with the places the
+    // last owner passed and skipped. What belonged to that one's walk begins anew.
+    void TakeRunOver(PlayerbotAI* botAI);
 
     // A bot whose run went on or ended without it (another tank took it over, EndRunWithoutOwner) never passed
     // DisableDungeonClear: its pull settings, daze immunity, approach state and place among the pushed tanks are reset

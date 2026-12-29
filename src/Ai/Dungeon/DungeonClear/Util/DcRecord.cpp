@@ -11,6 +11,7 @@
 
 #include "Ai/Dungeon/DungeonClear/Action/DcWipeActions.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRunStop.h"
 #include "Ai/Dungeon/DungeonClear/Value/DungeonClearStateValues.h"
 #include "Group.h"
 #include "Map.h"
@@ -153,8 +154,15 @@ namespace
                 return;
             DcRecord::Instance* const here = SeatAccess::Here(*seat);
             SeatAccess::Here(*seat) = nullptr;
+            if (here)
+            {
+                std::lock_guard<std::mutex> const guard(g_mutex);
+                if (here->away->standsBy == player->GetGUID().GetCounter())
+                    here->away->standsBy = 0;
+            }
             if (!here || here->away != SeatAccess::Drives(*seat) || !IsDriver(*seat, player))
                 return;
+            here->places = DcRunStop::NoteOf(GET_PLAYERBOT_AI(player)->GetAiObjectContext(), here->run);
             std::lock_guard<std::mutex> const guard(g_mutex);
             DcRecordRules::Deliver(here->run, *here->away);
             DcRecordRules::DriverLeaves(here->run, *here->away, SeatAccess::Own(*seat));
@@ -319,6 +327,43 @@ DcRecordRules::Facts DcRecord::EndWithoutDriver(Map* map, ObjectGuid& driver)
     uint32 const guid = here.away->driver;
     driver = guid ? ObjectGuid(HighGuid::Player, guid) : ObjectGuid::Empty;
     return DcRecordRules::EndWithoutDriver(here.run, *here.away);
+}
+
+bool DcRecord::PassOn(PlayerbotAI* botAI)
+{
+    Seat* const seat = SeatOf(botAI);
+    if (!seat || !IsDriver(*seat, botAI->GetBot()) || IsInside(*seat, botAI->GetBot()))
+        return false;
+    std::lock_guard<std::mutex> const guard(g_mutex);
+    return IsDriver(*seat, botAI->GetBot()) && DcRecordRules::PassesOn(*SeatAccess::Drives(*seat));
+}
+
+bool DcRecord::IsPassedOn(Player* bot, bool leads)
+{
+    Instance const* const here = RecordHere(bot);
+    if (!WithoutDriver(here, bot))
+        return false;
+    std::lock_guard<std::mutex> const guard(g_mutex);
+    if (!GroupKey(bot) || here->away->record.group != GroupKey(bot))
+        return false;
+    if (leads)
+        here->away->standsBy = bot->GetGUID().GetCounter();
+    return here->away->passedOn;
+}
+
+bool DcRecord::TakeOver(PlayerbotAI* botAI, DcStopRules::Progress& places)
+{
+    Seat* const seat = SeatOf(botAI);
+    Player* const bot = botAI->GetBot();
+    Instance* const here = seat ? seat->Here(bot) : nullptr;
+    if (!here || !here->run.enabled)
+        return false;
+    std::lock_guard<std::mutex> const guard(g_mutex);
+    if (!DcRecordRules::TakesOver(*here->away, bot->GetGUID().GetCounter()))
+        return false;
+    SeatAccess::Sit(*seat, bot, *here);
+    places = here->places;
+    return true;
 }
 
 void DcRecord::NoteInside(Map* map)

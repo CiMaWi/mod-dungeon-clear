@@ -11,6 +11,7 @@
 
 #include "Ai/Dungeon/DungeonClear/DcRunState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRecordRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcStopRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
 #include "DataMap.h"
 #include "Define.h"
@@ -31,6 +32,10 @@ namespace DcRecord
     struct Instance : public DataMap::Base
     {
         DcRunState run;  // read through DcRun::Of, by the driver only
+
+        // What the last driver knew of the places as it left the map (DcRunStop::NoteOf), for the tank that takes the
+        // run over. The map's thread
+        DcStopRules::Progress places;
 
         // The pointer: set once, by the thread that makes the record. What it points at: under the lock, but for the
         // atomics
@@ -98,6 +103,18 @@ namespace DcRecord
 
     // The run of the instance ends while its driver is outside; `driver` gets the driver's GUID. On the map's thread
     DcRecordRules::Facts EndWithoutDriver(Map* map, ObjectGuid& driver);
+
+    // The driver, a ghost outside, gives up its way back. True: a tank stands by inside, and the run waits for it; the
+    // bot drives no run any more (its settings: DcActionShared::DropLostRun)
+    bool PassOn(PlayerbotAI* botAI);
+
+    // For a member inside while the run has no driver there: whether the driver passed the run on. `leads`: the bot is
+    // the tank that would take it, so it is noted as standing by. On the map's thread
+    bool IsPassedOn(Player* bot, bool leads);
+
+    // The bot takes the run of its instance over as it stands; `places` gets what the last driver knew. False: nobody
+    // passed it on
+    bool TakeOver(PlayerbotAI* botAI, DcStopRules::Progress& places);
 
     // The map's thread wrote the run of a driver outside: what the driver knows of it is noted anew
     void NoteInside(Map* map);

@@ -9,7 +9,9 @@
 #include "Ai/Awareness/Awareness.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRecord.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcHazard.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRunStop.h"
 #include "Ai/Dungeon/DungeonClear/Value/DungeonBossesValue.h"
 #include "Ai/Steering/BreathRules.h"
 #include "Mgr/Move/BotMotion.h"
@@ -745,15 +747,50 @@ namespace DcActionShared
         DcTestRunManager::Instance().OnRunDisabled(bot->GetGUID(), reason);
     }
 
-    void EndRunWithoutOwner(Player* bot, Map* map, std::string const& reason, DcRunRowRules::End end)
+    void EndRunWithoutOwner(Player* bot, Map* map, std::string const& reason, DcRunRowRules::End end,
+                            char const* cause)
     {
         ObjectGuid owner;
         DcRecordRules::Facts const run = DcRecord::EndWithoutDriver(map, owner);
-        TellRunEnd(bot, run, reason, end, nullptr);
+        TellRunEnd(bot, run, reason, end, cause);
         ClearRunTraces(bot);
         if (PlayerbotAI* const botAI = GET_PLAYERBOT_AI(bot))
             DcStatusPublisher::SendAddonMessage(botAI, "CHAT\t" + reason);
         DcTestRunManager::Instance().OnRunDisabled(owner, reason);
+    }
+
+    void TakeRunOver(PlayerbotAI* botAI)
+    {
+        DcStopRules::Progress places;
+        if (!DcRecord::TakeOver(botAI, places))
+            return;
+        Player* const bot = botAI->GetBot();
+        AiObjectContext* const ctx = botAI->GetAiObjectContext();
+        // A run this bot drove before may have left its settings here
+        ResetDriver(ctx, bot);
+        ctx->GetValue<ObjectGuid>(DcKey::FallbackTarget)->Set(ObjectGuid::Empty);
+        DcStatusPublisher::MarkActiveTank(bot->GetGUID());
+
+        // As the last owner's own return would (DcWipeActions Risen): a regroup goes on, else the run does
+        DcRunState& run = DcRun::Of(ctx);
+        if (DcWipeRules::HoldGoesOn(run.wipeHold))
+            run.pauseReason = "regrouping after a wipe";
+        else
+            run.OnResume();
+        DcRezRecovery::ResetRunCursors(botAI);
+        DcRunStop::PutPlaces(ctx, places);
+        TakePassedOver(botAI);
+
+        std::optional<DungeonBossInfo> const next =
+            ctx->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Get();
+        EventLog::DungeonRun(bot, run.runMap ? run.runMap : bot->GetMapId(), DcWipeRules::TakeoverWord(),
+                             next ? next->entry : 0u, run.wipeCount.wipes);
+        LOG_INFO("playerbots.dungeonclear",
+                 "[DC:{}] takes the run over, its owner is not coming back: {} passed, {} skipped, {} wipes, next {}",
+                 bot->GetName(), places.passed.size(), places.skipped.size(), run.wipeCount.wipes,
+                 next ? next->name : "none");
+        DcStatusPublisher::SendAddonMessage(botAI, "CHAT\tDungeon clear moved to " + bot->GetName() + ".");
+        botAI->DoSpecificAction("dc status", Event(), true);
     }
 
     void DropLostRun(PlayerbotAI* botAI)

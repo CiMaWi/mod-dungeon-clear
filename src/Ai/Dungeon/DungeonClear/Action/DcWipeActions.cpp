@@ -29,6 +29,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunStop.h"
+#include "TestRun/DcTestRunManager.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSmartRest.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
@@ -58,6 +59,9 @@ namespace
 
     // Two entrances' arrival points within this are one entrance (geometry, not tuning).
     constexpr float kSameArrivalYd = 5.0f;
+
+    // What the party is told when its run's owner cannot come back and nobody takes the run over
+    constexpr char kNoWayBack[] = "Couldn't get back into the dungeon after dying \xe2\x80\x94 dungeon clear ended.";
 
     // An exit lands beside the entrance it belongs to: 1 to 46 yd on every 5-man door of the world data, while the
     // back doors without an exit of their own are over 600 yd from the nearest landing.
@@ -550,9 +554,10 @@ bool DcWipe::AskAway(PlayerbotAI* botAI)
     DcOwnState& mine = DcRun::Own(botAI);
     uint32 const asked = getMSTime();
     if (run.awayAskedMs && getMSTimeDiff(run.awayAskedMs, asked) < (run.enabled ? kAwayAskMs : kOwnerLeftAskMs))
-        return mine.ownerLeft || run.awayAnswer == DcWipeRules::Answer::Leave;
+        return mine.ownerLeft || mine.runWaits || run.awayAnswer == DcWipeRules::Answer::Leave;
     run.awayAskedMs = std::max<uint32>(asked, 1u);
     mine.ownerLeft = false;
+    mine.runWaits = false;
 
     using DcWipeRules::Answer;
     Map* const map = bot->GetMap();
@@ -575,13 +580,18 @@ bool DcWipe::AskAway(PlayerbotAI* botAI)
         // The owner on its way back is not coming: it gave up, or its time is over
         if (!run.enabled && !mine.ownerLeft && DcRecord::DriverLost(bot))
             mine.ownerLeft = DcWipeRules::LeavesWithoutDriver(PurposeSight(bot).PartyOf(bot), true);
+        if (!run.enabled && !DcRecord::DriverHere(bot))
+        {
+            Player* const leader = DcLeaderSignal::FindLeaderTank(bot);
+            mine.runWaits = DcRecord::IsPassedOn(bot, leader == bot) && (!leader || leader == bot);
+        }
     }
     if (answer != run.awayAnswer)
         LOG_INFO("playerbots.dungeonclear", "[DC:{}] members away: {}", bot->GetName(), AnswerWord(answer));
     run.awayAnswer = answer;
     if (answer != Answer::Wait)
         run.awayStopped = false;
-    return mine.ownerLeft || answer == Answer::Leave || (answer == Answer::Wait && !run.awayStopped);
+    return mine.ownerLeft || mine.runWaits || answer == Answer::Leave || (answer == Answer::Wait && !run.awayStopped);
 }
 
 bool DcWipe::WaitHolds(PlayerbotAI* botAI, std::string const& action)
@@ -734,24 +744,35 @@ bool DungeonClearFindCorpseAction::GiveUp(char const* why)
             Player* const member = ref->GetSource();
             memberInside = member && member != bot && member->GetMapId() == mine.wipe.map;
         }
-    DcWipeRules::Party const party = PurposeSight(bot).PartyOf(bot);
-    DcWipeRules::GiveUp const giveUp = DcWipeRules::OnGiveUp(party, run.enabled, mine.wipe.alone, memberInside);
+    PurposeSight const sight(bot);
+    DcWipeRules::Party const party = sight.PartyOf(bot);
+    // Before its row is settled: the members inside would read that nobody comes, and leave
+    bool const passedOn =
+        DcWipeRules::MayPassOn(party, run.enabled, sight.IsRaid(), run.holds, memberInside) && DcRecord::PassOn(botAI);
+    DcWipeRules::GiveUp const giveUp =
+        passedOn ? DcWipeRules::GiveUp::Healer
+                 : DcWipeRules::OnGiveUp(party, run.enabled, mine.wipe.alone, memberInside);
     // Beside a person the run rests until its owner has walked in again; after a wipe it rests already
     if (giveUp == DcWipeRules::GiveUp::Hold && !run.holds)
         DcRecord::Hold(botAI, 0u, Now());
     DcRecord::Settle(mine.wipe.instanceId, GroupKey(bot), bot->GetGUID().GetCounter(),
                      giveUp == DcWipeRules::GiveUp::Hold ? DcWipeRules::Away::WalksIn : DcWipeRules::Away::GaveUp);
     mine.wipe = DcWipeRecovery{};
+    if (passedOn)
+    {
+        LOG_INFO("playerbots.dungeonclear", "[DC:{}] passes its run on to a tank inside", bot->GetName());
+        // A `.dc test` run measures its own tank
+        DcTestRunManager::Instance().OnRunDisabled(bot->GetGUID(), kNoWayBack);
+        return false;
+    }
     if (giveUp == DcWipeRules::GiveUp::EndWipedOut)
         DcActionShared::DisableDungeonClear(botAI,
                                             "Couldn't get back into the dungeon after the wipe \xe2\x80\x94 dungeon "
                                             "clear ended.",
                                             DcRunRowRules::End::WipedOut);
     else if (giveUp == DcWipeRules::GiveUp::EndFailed)
-        DcActionShared::DisableDungeonClear(botAI,
-                                            "Couldn't get back into the dungeon after dying \xe2\x80\x94 dungeon "
-                                            "clear ended.",
-                                            DcRunRowRules::End::Failed, DcRunRowRules::kCauseNoWayBack);
+        DcActionShared::DisableDungeonClear(botAI, kNoWayBack, DcRunRowRules::End::Failed,
+                                            DcRunRowRules::kCauseNoWayBack);
     return false;
 }
 
@@ -1038,6 +1059,21 @@ bool DungeonClearWipeRecoveryAction::Execute(Event /*event*/)
             DcActionShared::BeginLeaving(bot);
         else
             GiveExit(mine, map, now);  // the party is gone too: nobody else to hand a way out
+        return true;
+    }
+    // The run's owner passed it on. The tank that stood by may have died since: then the run ends here, as it
+    // would have ended with the owner
+    if (mine.runWaits && !run.enabled && !mine.exit)
+    {
+        mine.runWaits = false;
+        if (DcLeaderSignal::IsDungeonClearLeader(bot))
+            DcActionShared::TakeRunOver(botAI);
+        else if (!DcLeaderSignal::FindLeaderTank(bot) && DcRecord::IsPassedOn(bot, false))
+        {
+            DcActionShared::EndRunWithoutOwner(bot, map, kNoWayBack, DcRunRowRules::End::Failed,
+                                               DcRunRowRules::kCauseNoWayBack);
+            DcActionShared::BeginLeaving(bot);
+        }
         return true;
     }
     if (run.enabled && !run.paused && !run.wipeHold.active)

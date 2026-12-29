@@ -17,6 +17,11 @@ class Player;
 class PlayerbotAI;
 struct DcRunState;
 
+namespace DcStopRules
+{
+    struct Progress;
+}
+
 // The driver at a server stop (dungeons WD9d, plan section 3.8.3): the hooks mod-playerbots' DungeonRunMgr calls on
 // the world thread (facts, hold, unhold, export, resume, release), and the drain's reading of "a sequence in
 // progress". The progress text and its rules are Util/DcStopRules.h; the drain's pause is the "dungeon clear drain"
@@ -57,6 +62,11 @@ namespace DcRunStop
     // The latch keys of `mapId`'s steps flagged to redo after a reload (DungeonEvent::redoAfterReload): an anchored
     // event's objective entry from `context`'s roster, a conditional event's synthetic key.
     std::vector<uint32> RedoKeys(AiObjectContext* context, uint32 mapId);
+
+    // The run's progress as its driver holds it (`context`), and back into the values of a driver that goes on with it:
+    // after a server stop, or in another's place (DcActionShared::TakeRunOver). The run's own counts are not put back.
+    DcStopRules::Progress NoteOf(AiObjectContext* context, DcRunState const& run);
+    void PutPlaces(AiObjectContext* context, DcStopRules::Progress const& progress);
 
     // World thread, every world tick: each running run's party fight (DcRunState::fight), and its `fight boss|pull`
     // row on the run's owner when no member on the run's map is in combat any more (dungeons WD9d, plan section

@@ -118,36 +118,13 @@ namespace
                  owner->GetName(), asker);
     }
 
-    std::vector<uint32> Values(std::unordered_set<uint32> const& set)
-    {
-        return std::vector<uint32>(set.begin(), set.end());
-    }
-
     std::string ExportProgress(uint32 asker)
     {
         Player* const owner = OwnerOf(asker);
         if (!owner)
             return std::string();  // unreadable: the resume refuses it and the run ends `refused`
         PlayerbotAI* const ownerAI = GET_PLAYERBOT_AI(owner);
-        AiObjectContext* const context = ownerAI->GetAiObjectContext();
-        DcRunState const& run = DcRecord::Driven(ownerAI);
-
-        DcStopRules::Progress progress;
-        progress.passed = Values(context->GetValue<std::unordered_set<uint32>&>(DcKey::ClearedAnchors)->Get());
-        progress.skipped = Values(context->GetValue<std::unordered_set<uint32>&>(DcKey::Skipped)->Get());
-        progress.seenBosses = Values(context->GetValue<std::unordered_set<uint32>&>(DcKey::SeenBosses)->Get());
-        progress.seenDueEvents = Values(context->GetValue<std::unordered_set<uint32>&>(DcKey::SeenDueEvents)->Get());
-        progress.stickyBoss = context->GetValue<uint32>(DcKey::StickyBoss)->Get();
-        progress.wipePoint = run.wipeCount.point;
-        progress.wipes = run.wipeCount.wipes;
-        progress.raidTries = run.raidTries;
-        progress.elapsedSeconds = run.startMs ? getMSTimeDiff(run.startMs, getMSTime()) / IN_MILLISECONDS : 0;
-        return DcStopRules::Export(progress);
-    }
-
-    std::unordered_set<uint32>& SetOf(AiObjectContext* context, std::string const& key)
-    {
-        return context->GetValue<std::unordered_set<uint32>&>(key)->Get();
+        return DcStopRules::Export(DcRunStop::NoteOf(ownerAI->GetAiObjectContext(), DcRecord::Driven(ownerAI)));
     }
 
     // The run goes on from its record: the start as the party's own start does it (StartPartyRun, the wing of the
@@ -201,16 +178,7 @@ namespace
         PlayerbotAI* const ownerAI = GET_PLAYERBOT_AI(owner);
         AiObjectContext* const context = ownerAI->GetAiObjectContext();
         DcStopRules::DropRedo(progress, DcRunStop::RedoKeys(context, record.map));
-        SetOf(context, DcKey::ClearedAnchors) =
-            std::unordered_set<uint32>(progress.passed.begin(), progress.passed.end());
-        SetOf(context, DcKey::Skipped) = std::unordered_set<uint32>(progress.skipped.begin(), progress.skipped.end());
-        SetOf(context, DcKey::SeenBosses) =
-            std::unordered_set<uint32>(progress.seenBosses.begin(), progress.seenBosses.end());
-        SetOf(context, DcKey::SeenDueEvents) =
-            std::unordered_set<uint32>(progress.seenDueEvents.begin(), progress.seenDueEvents.end());
-        context->GetValue<uint32>(DcKey::StickyBoss)->Set(progress.stickyBoss);
-        // The start's own look at the next boss saw the cleared sets: look again with the carried ones
-        context->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Reset();
+        DcRunStop::PutPlaces(context, progress);
         DcRunState& run = DcRecord::Driven(ownerAI);
         run.wipeCount.point = progress.wipePoint;
         run.wipeCount.wipes = progress.wipes;
@@ -362,6 +330,42 @@ std::string DcRunStop::SequenceOf(Player* owner, PlayerbotAI* ownerAI, DcRunStat
     if (!ev->condition || !ev->condition(owner, context))
         return std::string();
     return "conditional " + std::to_string(ev->id);
+}
+
+DcStopRules::Progress DcRunStop::NoteOf(AiObjectContext* context, DcRunState const& run)
+{
+    auto const values = [context](char const* key)
+    {
+        std::unordered_set<uint32> const& set = context->GetValue<std::unordered_set<uint32>&>(key)->Get();
+        return std::vector<uint32>(set.begin(), set.end());
+    };
+    DcStopRules::Progress progress;
+    progress.passed = values(DcKey::ClearedAnchors);
+    progress.skipped = values(DcKey::Skipped);
+    progress.seenBosses = values(DcKey::SeenBosses);
+    progress.seenDueEvents = values(DcKey::SeenDueEvents);
+    progress.stickyBoss = context->GetValue<uint32>(DcKey::StickyBoss)->Get();
+    progress.wipePoint = run.wipeCount.point;
+    progress.wipes = run.wipeCount.wipes;
+    progress.raidTries = run.raidTries;
+    progress.elapsedSeconds = run.startMs ? getMSTimeDiff(run.startMs, getMSTime()) / IN_MILLISECONDS : 0;
+    return progress;
+}
+
+void DcRunStop::PutPlaces(AiObjectContext* context, DcStopRules::Progress const& progress)
+{
+    auto const put = [context](char const* key, std::vector<uint32> const& values)
+    {
+        context->GetValue<std::unordered_set<uint32>&>(key)->Get() =
+            std::unordered_set<uint32>(values.begin(), values.end());
+    };
+    put(DcKey::ClearedAnchors, progress.passed);
+    put(DcKey::Skipped, progress.skipped);
+    put(DcKey::SeenBosses, progress.seenBosses);
+    put(DcKey::SeenDueEvents, progress.seenDueEvents);
+    context->GetValue<uint32>(DcKey::StickyBoss)->Set(progress.stickyBoss);
+    // The last look at the next boss saw other sets
+    context->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Reset();
 }
 
 std::vector<uint32> DcRunStop::RedoKeys(AiObjectContext* context, uint32 mapId)

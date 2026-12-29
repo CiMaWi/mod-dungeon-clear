@@ -41,6 +41,10 @@ struct DcOwnState
     // strip, which keeps the run of a member in recovery. Cleared with the run's own Reset() (`dc on`/`dc off`, the
     // run's end); the end of a run at its second wipe sets the members' `wipe` again after that reset.
     DcWipeRecovery wipe;
+
+    // The run's driver gave up its way back and passed the run on: this bot is the tank that takes it over, or the
+    // party has none any more and it ends the run (DcWipe::AskAway)
+    bool runWaits = false;
     // THE PER-FOLLOWER ADVANCE LATCH (DcHorEscape::DecideFollow). Set when this
     // bot is further from the party's stand point than STAND_LEAVE_LEASH,
     // cleared when it gets inside STAND_LEASH — the same Schmitt pair the driver
