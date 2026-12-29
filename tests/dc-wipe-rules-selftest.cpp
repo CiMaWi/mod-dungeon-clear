@@ -257,7 +257,8 @@ struct Party
     std::size_t owner = 0;
     // Leaves out a rule, as the wiring was before it: a hold that goes on for the owner back from its own way (2), the
     // way out of another copy (4), of members whose owner is not coming (5), a ghost's turn back (6), a riser's own
-    // look (8), that a wipe is decided while the owner is outside (9), that a counted one is not decided twice (10)
+    // look (8), that a wipe is decided while the owner is outside (9), that a counted one is not decided twice (10),
+    // the wipe nobody saw, at the owner's rise (11)
     int without = 0;
     uint32_t now = 1000u;
     Wiring wiring;
@@ -551,6 +552,15 @@ struct Party
             Run().wipeHold.sinceMs = now;
         if (isOwner)
             DcWipeRules::OwnerStands(Run().wipeHold);
+        if (without != 11 && isOwner && way.alone && !wiped &&
+            DcWipeRules::LeftBehind(DcWipeRules::Party::Bots, AliveInside() > 1))
+        {
+            if (Decide())
+                Leave();
+            else
+                DcWipeRules::OwnerStands(Run().wipeHold);
+            return;
+        }
         switch (DcWipeRules::OnRisen(way.alone && !wiped, isOwner || !OwnerGone(), way.leaveAfter))
         {
             case DcWipeRules::Rise::Leave:
@@ -686,6 +696,9 @@ struct Party
                     return;
                 walksIn += Record().over ? 1 : 0;
                 MoveTo(i, ev == Ev::Rise ? Pos::Alive : Pos::Copy);
+                // The last one alive left with nobody dead to see it: a wipe at the owner's rise
+                if (ev == Ev::Rise && i == owner && Going() && self.way.alone && !ownerOut && AliveInside() == 1)
+                    ++expected;
                 if (Going() && i == owner)
                     // Its way out takes the owner from its run, and the run ends
                     if (ev != Ev::Rise)
@@ -1791,6 +1804,30 @@ void RiserRules()
           "riser: the party dies during the raise, a second wipe at the place");
 }
 
+// The last one alive leaves while the others are ghosts: the wipe is decided when the owner has run back (CN.132)
+void LeftBehindRules()
+{
+    auto const play = [](int without)
+    {
+        Party party(0u);
+        party.without = without;
+        std::vector<std::size_t> const order{0, 1, 2, 3, 4};
+        for (std::size_t i = 0; i < 4; ++i)
+        {
+            party.Step(1000u, {{i, Ev::Die}}, order);
+            party.Step(1000u, {{i, Ev::Release}}, order);
+        }
+        party.m[4].exit = true;
+        party.Step(1000u, {}, order);
+        party.Step(1000u, {{0, Ev::Rise}}, order);
+        return party;
+    };
+    Party const decided = play(0);
+    Check(decided.wipes == 1 && decided.expected == 1 && decided.Run().wipeHold.active,
+          "left behind: one wipe at the owner's rise");
+    Check(play(11).wipes == 0, "left behind: without its own look that wipe is lost");
+}
+
 // The record of the members away and the party's answer (dungeons-4 WJ1a), case by case
 void AwayRules()
 {
@@ -1902,6 +1939,7 @@ int main()
 {
     PersonRules();
     PersonRaise();
+    LeftBehindRules();
     AwayRules();
     RiserRules();
     using DcWipeRules::Hold;

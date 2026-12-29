@@ -944,6 +944,23 @@ void DungeonClearWipeRecoveryAction::Risen(DcWipeRecovery const& way, Map* map, 
     // The regroup's bound counts from here: the party could not regroup without its owner
     if (wiped)
         run.wipeHold.sinceMs = now;
+    else if (owner && way.alone && bot->GetGroup())
+    {
+        PurposeSight const sight(bot);
+        if (DcWipeRules::LeftBehind(sight.PartyOf(bot), MemberAliveInside(bot)))
+        {
+            DecideWipe(bot, map, run, sight, map->IsRaid(), now);
+            bool const goesOn = DcRun::Of(context).enabled;
+            LOG_INFO("playerbots.dungeonclear",
+                     "[DC:{}] own way back: risen inside after {}s, nobody was left to see the party die -> {}",
+                     bot->GetName(), seconds, goesOn ? "a wipe, the party regroups" : "the run ends");
+            if (goesOn)
+                DcWipeRules::OwnerStands(run.wipeHold);
+            else if (!map->IsRaid())  // a raid's members already got their way out
+                DcActionShared::BeginLeaving(bot);
+            return;
+        }
+    }
     switch (DcWipeRules::OnRisen(way.alone && !wiped, live, way.leaveAfter))
     {
         case DcWipeRules::Rise::Leave:

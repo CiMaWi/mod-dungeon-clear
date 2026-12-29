@@ -579,6 +579,11 @@ namespace DcWipeRules
     {
         return hold.active && hold.awaitsOwner && static_cast<int32_t>(hold.sinceMs - wayMs) >= 0;
     }
+
+    // The owner risen after its own way back, no wipe decided since it set out, finds nobody else alive inside: the
+    // last one alive left or logged out while the others were ghosts, so no body saw the party go down. The wipe is
+    // decided then (CN.132). A person's party is counted by its purpose.
+    inline bool LeftBehind(Party party, bool othersAlive) { return party != Party::Person && !othersAlive; }
 }
 
 #endif
