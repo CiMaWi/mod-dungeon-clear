@@ -9,6 +9,8 @@
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Multiplier/DungeonClearMultiplier.h"
 #include "Ai/Dungeon/DungeonClear/Strategy/DcRelevance.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcOwnFight.h"
+#include "Map.h"
 #include "Playerbots.h"
 #include "Util/DcPlayerbotsExclusionType.h"
 
@@ -770,12 +772,15 @@ void DungeonClearCombatStrategy::InitMultipliers(std::vector<Multiplier*>& multi
 bool DungeonClearCombatStrategy::HasTargetExclusions() const
 {
     Player* const self = botAI ? botAI->GetBot() : nullptr;
-    return self && DcTargetExclusionRegistry::HasRowsFor(self->GetMapId());
+    Map const* const map = self ? self->FindMap() : nullptr;
+    return map && map->IsDungeon();
 }
 
 void DungeonClearCombatStrategy::AppendTargetExclusions(GuidSet& exclusions,
                                                         TargetValueExclusionType type)
 {
+    DcOwnFight::LeaveOutIdleMarks(botAI, exclusions);
+
     // DPS, DEBUFF (attacker-without-aura) and — for rows that ask for it — TANK
     // pools, plus the AoE count that mod-playerbots #2912 added.
     //

@@ -60,13 +60,17 @@ int main()
     Check(!IsOwnFightPicker("food") && !IsOwnFightPicker("drink") && !IsOwnFightPicker("loot"),
           "eating, drinking, looting are not");
 
-    // Assisting joins a fight, it opens none on a marked creature that fights nobody.
-    using DcOwnFightRules::AssistOpensFight;
-    Check(AssistOpensFight("tank assist", true, false) && AssistOpensFight("dps assist", true, false),
-          "an assist against a creature that fights nobody opens a fight");
-    Check(!AssistOpensFight("tank assist", true, true), "against one that fights it joins");
-    Check(!AssistOpensFight("dps assist", false, false), "without a target there is nothing to open");
-    Check(!AssistOpensFight("dungeon clear pull", true, false), "the run's pull is no assist");
+    // The target picks leave a mark out that would open a fight; who else is fought stays theirs to pick.
+    using DcOwnFightRules::LeavesMarkOut;
+    using DcOwnFightRules::Mark;
+    Check(LeavesMarkOut(Mark{}), "a marked creature that fights nobody, the bot not fighting: left out");
+    Check(LeavesMarkOut(Mark{.botFights = true}), "the next pack marked during a fight: left out");
+    Check(!LeavesMarkOut(Mark{.fights = true}) && !LeavesMarkOut(Mark{.fights = true, .botFights = true}),
+          "a marked creature that fights is picked, whether the bot fights yet or not");
+    Check(!LeavesMarkOut(Mark{.summoned = true, .botFights = true}), "a totem marked in the bot's fight is picked");
+    Check(!LeavesMarkOut(Mark{.passive = true, .botFights = true}), "a passive creature marked in it is picked");
+    Check(LeavesMarkOut(Mark{.summoned = true}) && LeavesMarkOut(Mark{.passive = true}),
+          "neither opens a fight for a bot that does not fight");
 
     // When the bot opens no fight of its own.
     Check(Refuses(Facts(true, true, false, false)), "a member of a live run inside: no own fight (leader or not)");

@@ -465,15 +465,6 @@ float DungeonClearMultiplier::GetValue(Action* action)
     if ((isWander || isProactiveEngage) && DcOwnFight::Refuses(botAI))
         return 0.0f;
 
-    // Nor by assisting against a marked creature that fights nobody
-    if (DcOwnFightRules::IsGroupAssist(name))
-    {
-        Unit const* const target = action->GetTarget();
-        if (DcOwnFightRules::AssistOpensFight(name, target, target && target->IsInCombat()) &&
-            DcOwnFight::Refuses(botAI))
-            return 0.0f;
-    }
-
     // The leader begins no fight while a member is on its way back (dungeons-4 WJ1b); rest, loot and a fight that comes
     // go on.
     if (DcWipe::WaitHolds(botAI, name))
@@ -775,6 +766,32 @@ bool DcOwnFight::Refuses(PlayerbotAI* botAI)
     if (Group const* const group = facts.walkingOut || facts.ownerAway || facts.runLive ? nullptr : bot->GetGroup())
         facts.personsParty = GroupPurposeMgr::Instance().RunFactsOf(group->GetGUID().GetCounter()).withPerson;
     return DcOwnFightRules::Refuses(facts);
+}
+
+void DcOwnFight::LeaveOutIdleMarks(PlayerbotAI* botAI, GuidSet& exclusions)
+{
+    Player* const bot = botAI ? botAI->GetBot() : nullptr;
+    Group const* const group = bot ? bot->GetGroup() : nullptr;
+    if (!group)
+        return;
+    GuidSet idle;
+    for (uint8 icon = 0; icon < TARGETICONCOUNT; ++icon)
+    {
+        ObjectGuid const guid = group->GetTargetIcon(icon);
+        Unit const* const unit = guid ? botAI->GetUnit(guid) : nullptr;
+        Creature const* const creature = unit ? unit->ToCreature() : nullptr;
+        if (!creature)
+            continue;
+        DcOwnFightRules::Mark mark;
+        mark.fights = creature->IsInCombat();
+        mark.summoned = creature->IsSummon();
+        mark.passive = creature->HasReactState(REACT_PASSIVE);
+        mark.botFights = bot->IsInCombat();
+        if (DcOwnFightRules::LeavesMarkOut(mark))
+            idle.insert(guid);
+    }
+    if (!idle.empty() && Refuses(botAI))
+        exclusions.merge(idle);
 }
 
 // Hands mod-playerbots' quest attack door the rule at startup (mod_dungeon_clear_loader.cpp).
