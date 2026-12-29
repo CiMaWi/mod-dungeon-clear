@@ -280,6 +280,7 @@ struct DcRunState
     uint32 musterPhaseSinceMs = 0;    // getMSTime() the phase was entered
     uint32 musterBossEntry = 0;       // boss this muster belongs to (0 = none)
     uint32 musterArmedMs = 0;         // getMSTime() the muster armed for this boss
+    uint32 musterHeldMs = 0;          // getMSTime() it last held the pull
     uint32 musterRebuffIssuedMs = 0;  // getMSTime() the rebuff round was issued
     bool   musterRestOverride = false;
     bool   musterRestShort = false;   // its rest ran out of time
@@ -295,6 +296,7 @@ struct DcRunState
         musterPhaseSinceMs = 0;
         musterBossEntry = boss;
         musterArmedMs = 0;
+        musterHeldMs = 0;
         musterRebuffIssuedMs = 0;
         musterFought = false;
         musterRestShort = false;

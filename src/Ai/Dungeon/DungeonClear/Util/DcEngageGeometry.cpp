@@ -19,6 +19,7 @@
 #include "Ai/Dungeon/DungeonClear/DcApproachState.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRaidMusterDecision.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -969,6 +970,46 @@ namespace
                live->GetWaypointPath();
     }
 
+    // A boss pulled back to a camp and one whose room is cleared first have their own plans for what stands around them
+    bool PlansItsRoom(Player* bot, DungeonBossInfo const& boss)
+    {
+        return BossPullbackRegistry::Find(bot, bot->GetMapId(), boss.entry) ||
+               RoomAggroRegistry::Find(bot, bot->GetMapId(), boss.entry);
+    }
+
+    // How far a companion of the raid's standing boss is looked for around him.
+    constexpr float kCompanionLookYd = 60.0f;
+    // The way to the next look for one who is near a companion, but not on its level yet.
+    constexpr float kCompanionNearYd = 2.0f;
+
+    // Yards until `bot` stands where the nearest creature that fights beside the raid's boss notices it: its fight is
+    // the boss's, so the hand-off comes before it too. Nothing where none does, or the boss walks (his escort walks
+    // with him, and the muster stands off his whole walk). anyLevel: those above or below too
+    std::optional<float> YardsToCompanion(Player* bot, AiObjectContext* ctx, DungeonBossInfo const& boss,
+                                          Creature const* live, bool anyLevel)
+    {
+        if (!live || !bot->GetMap()->IsRaid() || !bot->IsWithinDist(live, kCompanionLookYd) || WalksInRaid(bot, live) ||
+            PlansItsRoom(bot, boss))
+            return std::nullopt;
+        GuidVector const& farTargets = ctx->GetValue<GuidVector>(DcKey::FarTargets)->Get();
+        GuidVector const& candidates =
+            farTargets.empty() ? ctx->GetValue<GuidVector>(DcKey::Stock::PossibleTargets)->Get() : farTargets;
+        std::optional<float> nearest;
+        for (ObjectGuid const& guid : candidates)
+        {
+            Creature* const creature = ObjectAccessor::GetCreature(*bot, guid);
+            if (!creature || creature == live || !creature->IsAlive() || !bot->IsHostileTo(creature) ||
+                (!anyLevel && std::fabs(creature->GetPositionZ() - bot->GetPositionZ()) > DC_Z_LEVEL_TOLERANCE) ||
+                !DcEngageGeometry::FightsBeside(creature, live))
+                continue;
+            float const yards =
+                bot->GetDistance(creature->GetPositionX(), creature->GetPositionY(), creature->GetPositionZ()) -
+                DcEngageGeometry::AggroReach(bot, creature, 0.0f);
+            nearest = std::min(yards, nearest.value_or(yards));
+        }
+        return nearest;
+    }
+
     // Shared body for the boss-proximity predicates (IsAtBossEngage at the engage
     // standoff; WithinRoomClearWindow at the wider room envelope): within `range`
     // of the boss AND on a navigable SAME level — not a floor up/down. `live` may
@@ -1034,8 +1075,16 @@ bool DcEngageGeometry::IsAtBossEngage(Player* bot, AiObjectContext* ctx,
     float const by = live ? live->GetPositionY() : boss.y;
     float const bz = live ? live->GetPositionZ() : boss.z;
 
-    float const engageRange = BossEngageRange(bot, ctx, boss, staticRange);
+    DcRunState const& run = DcRun::Of(ctx);
+    // Not at a walking boss: short of the stand his walk never brings him into the leader's reach (HasWalkedUp)
+    bool const musters =
+        live && !WalksInRaid(bot, live) &&
+        DcRaidMusterDecision::Stands(run.musterPhase, run.musterFought, run.musterBossEntry, boss.entry);
+    float const engageRange = BossEngageRange(bot, ctx, boss, staticRange) + (musters ? DC_RAID_STAND_KEEP_YD : 0.0f);
     if (WithinBossRangeOnFloor(bot, live, bx, by, bz, engageRange))
+        return true;
+    if (std::optional<float> const yards = YardsToCompanion(bot, ctx, boss, live, false);
+        yards && *yards < (musters ? DC_RAID_STAND_KEEP_YD : 0.0f))
         return true;
 
     // The muster stands off a walking boss's whole walk: measured to where he is now, the tank stops as he comes near,
@@ -1146,12 +1195,27 @@ bool DcEngageGeometry::RaidLetsBossCome(Player* bot)
     return false;
 }
 
+bool DcEngageGeometry::FightsBeside(Creature const* creature, Creature const* boss)
+{
+    if (!creature || !boss)
+        return false;
+    CreatureGroup const* const formation = boss->GetFormation();
+    TempSummon const* const summon = creature->ToTempSummon();
+    return (formation && creature->GetFormation() == formation) ||
+           (summon && summon->GetSummonerGUID() == boss->GetGUID()) ||
+           creature->GetExactDist(boss) <= sWorld->getFloatConfig(CONFIG_CREATURE_FAMILY_ASSISTANCE_RADIUS);
+}
+
 bool DcEngageGeometry::WaitsForMuster(Player* bot, AiObjectContext* ctx, DungeonBossInfo const& boss,
                                       float staticRange, Unit const* trash)
 {
     Creature const* const pack = trash ? trash->ToCreature() : nullptr;
     Creature const* const live = pack ? DcTargeting::GetLiveBoss(bot, ctx, boss.entry) : nullptr;
-    if (!WalksInRaid(bot, live) || pack->IsInCombat())
+    if (!live || !bot->GetMap()->IsRaid() || pack->IsInCombat())
+        return false;
+    if (FightsBeside(pack, live) && !PlansItsRoom(bot, boss))
+        return true;
+    if (!WalksInRaid(bot, live))
         return false;
     float const yards = YardsToHandOff(bot, ctx, boss, staticRange);
     if (yards <= 0.0f || yards > DC_RAID_STAND_LAST_YD)
@@ -1185,6 +1249,9 @@ float DcEngageGeometry::YardsToHandOff(Player* bot, AiObjectContext* ctx, Dungeo
         yards = std::min(yards, bot->GetDistance(place.GetPositionX(), place.GetPositionY(), place.GetPositionZ()) -
                                     range + DC_RAID_WALK_NEARER_YD);
     }
+    // Below on the ramp up to him the leader may be near one before he is on its level: he looks again at once then
+    if (std::optional<float> const companion = YardsToCompanion(bot, ctx, boss, live, true); companion && yards > 0.0f)
+        yards = std::min(yards, std::max(*companion, kCompanionNearYd));
     return std::max(yards, 0.0f);
 }
 

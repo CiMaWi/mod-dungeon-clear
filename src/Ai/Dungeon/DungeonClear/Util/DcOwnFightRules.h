@@ -36,6 +36,16 @@ namespace DcOwnFightRules
     // An action through which the bot would open a fight of its own.
     inline bool IsOwnFightPicker(std::string_view name) { return IsWander(name) || IsProactiveEngage(name); }
 
+    // The stock pickers of the group's fight. Their attackers hold the group's marked creature too, fighting or not.
+    inline bool IsGroupAssist(std::string_view name) { return name == "dps assist" || name == "tank assist"; }
+
+    // An assist joins a fight; on a creature that fights nobody it would open one. A mark says who dies first, not when
+    // the pull is: after a wipe it stays on a creature that went home, and whoever came in sight of it attacked it
+    inline bool AssistOpensFight(std::string_view name, bool hasTarget, bool targetFights)
+    {
+        return IsGroupAssist(name) && hasTarget && !targetFights;
+    }
+
     struct Facts
     {
         bool inInstance = false;  // the bot stands in a dungeon or raid instance

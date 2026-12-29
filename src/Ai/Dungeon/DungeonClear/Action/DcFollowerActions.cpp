@@ -1215,7 +1215,6 @@ bool DungeonClearCampHoldActionBase::Execute(Event /*event*/)
         else if (CampRecallRanAway(ownPull.campHoldClosest, toCamp))
         {
             ownPull.campHoldRunaway = true;
-            DcWalkGoal::Drop(botAI);
             DcMovement::StopBot(bot, DcMovement::Stop::HardPin);
             DcMovement::ClearMovementWait(bot);
 
@@ -1259,7 +1258,6 @@ bool DungeonClearCampHoldActionBase::Execute(Event /*event*/)
 
     if (ScriptedPullLostGround(ownPull.campHoldBest, toCamp))
     {
-        DcWalkGoal::Drop(botAI);
         DcMovement::StopBot(bot, DcMovement::Stop::HardPin);
         DcMovement::ClearMovementWait(bot);
         DC_PULL_DEBUG("[DC:{}] hold-at-camp: losing ground ({:.1f}yd vs best {:.1f}) "

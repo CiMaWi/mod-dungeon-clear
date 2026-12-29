@@ -60,6 +60,14 @@ int main()
     Check(!IsOwnFightPicker("food") && !IsOwnFightPicker("drink") && !IsOwnFightPicker("loot"),
           "eating, drinking, looting are not");
 
+    // Assisting joins a fight, it opens none on a marked creature that fights nobody.
+    using DcOwnFightRules::AssistOpensFight;
+    Check(AssistOpensFight("tank assist", true, false) && AssistOpensFight("dps assist", true, false),
+          "an assist against a creature that fights nobody opens a fight");
+    Check(!AssistOpensFight("tank assist", true, true), "against one that fights it joins");
+    Check(!AssistOpensFight("dps assist", false, false), "without a target there is nothing to open");
+    Check(!AssistOpensFight("dungeon clear pull", true, false), "the run's pull is no assist");
+
     // When the bot opens no fight of its own.
     Check(Refuses(Facts(true, true, false, false)), "a member of a live run inside: no own fight (leader or not)");
     Check(Refuses(Facts(true, false, true, false)),

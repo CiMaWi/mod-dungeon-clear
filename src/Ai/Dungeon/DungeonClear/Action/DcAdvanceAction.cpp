@@ -653,9 +653,6 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::TryEngageHold(Advance
                         break;
                 }
             }
-            // A walk the movement layer leads (a walk-in on trash begun before the hand-off) refuses the stop and would
-            // lead the leader on
-            DcWalkGoal::Drop(botAI);
             DcMovement::StopBot(bot, DcMovement::Stop::Hold);
             ClearStall(context);
             // Parked at the boss waiting for the at-boss pull — not navigating,

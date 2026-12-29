@@ -41,7 +41,6 @@ Run Facts(bool choiceTaken = false)
     Run run;
     run.nextEntry = NEXT;
     run.choiceTaken = choiceTaken;
-    run.togetherYd = 10.0f;
     return run;
 }
 
@@ -51,6 +50,7 @@ Blocker Trash(float toNextBossYd = 60.0f)
     b.alive = true;
     b.attackable = true;
     b.toNextBossYd = toNextBossYd;
+    b.besideNext = toNextBossYd >= 0.0f && toNextBossYd <= 10.0f;
     return b;
 }
 
@@ -75,8 +75,10 @@ void CaseDecide()
 
     // A companion: no boss of the list, beside the next one (the kept run's case)
     Check(Decide(Trash(0.2f), Facts()) == Act::FightWithNext, "a companion is pulled away from the next boss");
-    Check(Decide(Trash(10.0f), Facts()) == Act::FightWithNext, "the assistance radius is not included");
-    Check(Decide(Trash(10.1f), Facts()) == Act::Pull, "trash past the assistance radius is not pulled");
+    Check(Decide(Trash(21.0f), Facts()) == Act::Pull, "trash that does not fight beside the next boss is not pulled");
+    Blocker formation = Trash(21.0f);
+    formation.besideNext = true;
+    Check(Decide(formation, Facts()) == Act::FightWithNext, "one of the next boss's formation is pulled before him");
     // A next boss who is pulled back to a camp: he and what stands with him are not named, trash on the way is a pull
     Run pulledBack = Facts();
     pulledBack.nextPulledBack = true;

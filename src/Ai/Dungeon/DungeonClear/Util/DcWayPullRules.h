@@ -26,7 +26,8 @@ namespace DcWayPullRules
         uint32_t bossEntry = 0;        // the run's boss it is, or whose summon it is; 0: neither
         bool bossOpen = false;         // that boss is still to be killed: not passed over, no objective
         bool bossSummon = false;       // the summon of a living boss, on the run's list or not
-        float toNextBossYd = -1.0f;    // to the living next boss; negative: he is not on the map
+        float toNextBossYd = -1.0f;    // to the living next boss, for the log; negative: he is not on the map
+        bool besideNext = false;       // it and the living next boss fight together, one formation or near each other
         bool attackable = false;       // a possible target the run may pull
     };
 
@@ -36,7 +37,6 @@ namespace DcWayPullRules
         uint32_t nextEntry = 0;        // the next boss (an objective's entry matches no creature)
         bool nextPulledBack = false;   // the next boss is fought at a camp and never walked to (BossPullbackRegistry)
         bool choiceTaken = false;      // a boss chosen before this one, or a running event, says what comes next
-        float togetherYd = 0.0f;       // creatures this near each other fight together: the engine's assistance radius
     };
 
     enum class Act : uint8_t
@@ -53,8 +53,7 @@ namespace DcWayPullRules
     {
         if (!b.alive)
             return Act::None;
-        if ((b.bossEntry && b.bossEntry == run.nextEntry) ||
-            (b.toNextBossYd >= 0.0f && b.toNextBossYd <= run.togetherYd))
+        if ((b.bossEntry && b.bossEntry == run.nextEntry) || b.besideNext)
             return run.nextPulledBack ? Act::LeaveToPullBack : Act::FightWithNext;
         if (b.bossEntry)
             return b.bossOpen && !run.choiceTaken ? Act::NextBoss : Act::WalkOn;

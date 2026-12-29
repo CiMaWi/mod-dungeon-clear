@@ -16,6 +16,7 @@
 #include "PlayerbotAIConfig.h"
 #include "Steering.h"
 #include "Playerbots.h"
+#include "Util/DcWalkGoalCompat.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Util/DcPlayerbotsConfig.h"
 
@@ -105,6 +106,10 @@ namespace DcMovement
         // in the air leaves the bot standing there. The first tick after it has landed stops it
         if (!bot || Steering::Carried(bot))
             return;
+        // A walk the movement layer leads refuses the stop and would lead the bot on, also from a stand (it holds a
+        // walk before creatures): a stopped bot walks no walk
+        if (PlayerbotAI* const botAI = GET_PLAYERBOT_AI(bot))
+            DcWalkGoal::Drop(botAI);
         MotionMaster* mm = bot->GetMotionMaster();
 
         switch (strength)

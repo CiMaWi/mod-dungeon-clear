@@ -8,6 +8,7 @@
 #include "DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRaidMusterDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStatusPublisher.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStrandedDecision.h"
@@ -229,6 +230,9 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
                     break;  // a member left again while the raid rested
                 // The muster arming for this boss: the arrivals' time runs from here.
                 run.musterArmedMs = now;
+                // Here and not in the rung that holds the leader: the meal or a loot roll may win this look, and a walk
+                // under way would carry him to the boss before the next one
+                DcMovement::StopBot(bot, DcMovement::Stop::Hold);
                 ApplyMusterRestOverride(bot, run);
                 LOG_INFO("playerbots.dungeonclear",
                          "[DC:{}] raid muster: staging at {} — topping the raid "
@@ -280,7 +284,17 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
     }
     if (v.cancelRebuff)
         CancelRebuffRound(bot);
+    if (v.hold)
+        run.musterHeldMs = now ? now : 1;
     return v.hold;
+}
+
+bool DcRaidMuster::HeldJustNow(AiObjectContext* context)
+{
+    // Longer than a slow look, shorter than the time between two of a calm bot's
+    static constexpr uint32 kLookMs = 1000;
+    uint32 const heldMs = DcRun::Of(context).musterHeldMs;
+    return heldMs && getMSTimeDiff(heldMs, getMSTime()) < kLookMs;
 }
 
 void DcRaidMuster::Rearm(Player* owner, DcRunState& run)

@@ -275,3 +275,15 @@ TEST(DcRaidMusterTest, ReleasedOnlyForItsBossAndUntilTheNextFight)
     EXPECT_FALSE(Released(static_cast<std::uint8_t>(Phase::Ready), true, BOSS, BOSS));
     EXPECT_FALSE(Released(static_cast<std::uint8_t>(Phase::Ready), false, 12118, BOSS));
 }
+
+// WPE58: the leader leaves the trap beside his stand while the raid still musters, and is at the boss all the same.
+TEST(DcRaidMusterTest, StandsFromItsBeginUntilTheFight)
+{
+    using DcRaidMusterDecision::Stands;
+    constexpr std::uint32_t BOSS = 12018;
+    EXPECT_FALSE(Stands(static_cast<std::uint8_t>(Phase::Idle), false, BOSS, BOSS));
+    EXPECT_TRUE(Stands(static_cast<std::uint8_t>(Phase::Gathering), false, BOSS, BOSS));
+    EXPECT_TRUE(Stands(static_cast<std::uint8_t>(Phase::Ready), false, BOSS, BOSS));
+    EXPECT_FALSE(Stands(static_cast<std::uint8_t>(Phase::Ready), true, BOSS, BOSS));
+    EXPECT_FALSE(Stands(static_cast<std::uint8_t>(Phase::Gathering), false, 11988, BOSS));
+}

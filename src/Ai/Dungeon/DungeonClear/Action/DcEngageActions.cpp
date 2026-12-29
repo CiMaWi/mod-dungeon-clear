@@ -475,7 +475,6 @@ bool DungeonClearEngageActionBase::EngageDirect(Unit* target)
 
         if (DcEngageGeometry::RaidLetsBossCome(bot))
         {
-            DcWalkGoal::Drop(botAI);
             DcMovement::StopBot(bot, DcMovement::Stop::Soft);
             return true;
         }
@@ -895,6 +894,11 @@ bool DungeonClearEngageTrashAction::Execute(Event /*event*/)
         else if (fresh && fresh != sticky && fresh->IsInCombat() && !sticky->IsInCombat())
             target = fresh;
     }
+
+    // The trigger leaves the trash alone at the boss. A look that armed the muster may reach this action all the same,
+    // and the walk to what stands beside him would end the staging
+    if (target && !target->IsInCombat() && DcRaidMuster::HeldJustNow(context))
+        return false;
 
     // A target set aside (DcWalkHoldRules::Asides) is left to Advance until that
     // lapses; the trigger may well keep naming it.

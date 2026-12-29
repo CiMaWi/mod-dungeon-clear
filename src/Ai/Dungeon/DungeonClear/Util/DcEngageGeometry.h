@@ -431,8 +431,13 @@ public:
     // answers the escort's call. `bot` is any member.
     static bool RaidLetsBossCome(Player* bot);
 
-    // Trash that is left alone until the raid's walking boss is dead, since he would join its fight: `bot` is at the
-    // stand for the muster, or about to reach it and the trash does not reach that stand.
+    // Whether `creature` and the boss fight together: one formation, his summon, or within the engine's assistance
+    // radius.
+    static bool FightsBeside(Creature const* creature, Creature const* boss);
+
+    // Trash that is left alone in a raid, since the boss would join its fight before the muster: what fights beside him
+    // (his own pull takes it), and near a walking boss, `bot` at the stand or about to reach it, trash that does not
+    // reach that stand.
     static bool WaitsForMuster(Player* bot, AiObjectContext* ctx, DungeonBossInfo const& boss, float staticRange,
                                Unit const* trash);
 

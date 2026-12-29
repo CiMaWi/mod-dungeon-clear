@@ -465,6 +465,15 @@ float DungeonClearMultiplier::GetValue(Action* action)
     if ((isWander || isProactiveEngage) && DcOwnFight::Refuses(botAI))
         return 0.0f;
 
+    // Nor by assisting against a marked creature that fights nobody
+    if (DcOwnFightRules::IsGroupAssist(name))
+    {
+        Unit const* const target = action->GetTarget();
+        if (DcOwnFightRules::AssistOpensFight(name, target, target && target->IsInCombat()) &&
+            DcOwnFight::Refuses(botAI))
+            return 0.0f;
+    }
+
     // The leader begins no fight while a member is on its way back (dungeons-4 WJ1b); rest, loot and a fight that comes
     // go on.
     if (DcWipe::WaitHolds(botAI, name))

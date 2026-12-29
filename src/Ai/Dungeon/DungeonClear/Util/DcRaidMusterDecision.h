@@ -81,6 +81,12 @@ namespace DcRaidMusterDecision
                              : "mustered";
     }
 
+    // The muster stored in DcRunState (phase, fought, boss) of `boss` began, released or not, and no fight ended it
+    inline bool Stands(std::uint8_t phase, bool fought, std::uint32_t musterBoss, std::uint32_t boss)
+    {
+        return phase != static_cast<std::uint8_t>(Phase::Idle) && !fought && musterBoss == boss;
+    }
+
     // The muster stored in DcRunState (phase, fought, boss) released the pull of `boss`, and it still holds: a fight
     // since then asks for a new one.
     inline bool Released(std::uint8_t phase, bool fought, std::uint32_t musterBoss, std::uint32_t boss)

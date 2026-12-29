@@ -39,6 +39,9 @@ namespace DcRaidMuster
     bool Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* context,
                DungeonBossInfo const& next);
 
+    // Whether it held the pull in this look of the leader's AI
+    bool HeldJustNow(AiObjectContext* context);
+
     // The raid wiped or its run starts over from where it stands: the next boss, the same one too, gets a muster of
     // its own. `owner`: the run's owner, `run`: its state.
     void Rearm(Player* owner, DcRunState& run);

@@ -65,6 +65,11 @@ constexpr std::uint32_t DC_RAID_WALK_LOOK_MS = 500;
 // twice his run to the stand.
 constexpr std::uint32_t DC_RAID_BOSS_COMES_MS = 10000;
 
+// A raid that musters at a standing boss is at him this much further than it began to: the leader who leaves a trap
+// beside the stand (6.5 yd at most) still waits, and does not go for what stands with the boss
+// (DcEngageGeometry::IsAtBossEngage).
+constexpr float DC_RAID_STAND_KEEP_YD = 8.0f;
+
 // On the last yards to that stand, trash whose aggro ends this far before the stand waits until the boss is dead
 // (DcEngageGeometry::WaitsForMuster).
 constexpr float DC_RAID_STAND_LAST_YD = 20.0f;
