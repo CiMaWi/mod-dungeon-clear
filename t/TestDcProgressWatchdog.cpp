@@ -4,8 +4,8 @@
  */
 
 // Unit tests for the shared progress watchdog (nav review F11). Pins the two
-// progress signals the route-glide / door-walk-in wedge detectors and the swim
-// leg were consolidated onto, at the exact thresholds those sites use, so the
+// progress signals the route-glide / door-walk-in wedge detectors and the raw-path
+// drive were consolidated onto, at the exact thresholds those sites use, so the
 // consolidation stays behavior-preserving.
 //
 // Also covers DcApproachState's blocked-state DOOR watchdog (last section) —
@@ -19,7 +19,7 @@
 namespace
 {
     constexpr float MIN_MOVE  = 0.5f;  // DC_STUCK_DISPLACEMENT
-    constexpr float MIN_CLOSE = 0.5f;  // swim closing-distance epsilon
+    constexpr float MIN_CLOSE = 0.5f;  // the raw path's closing-distance epsilon
 }
 
 // ---- TickDisplacement (route glide / door walk-in wedge) -----------------
@@ -62,7 +62,7 @@ TEST(DcProgressWatchdog, DisplacementFirstUnsampledTickIsNotAWedge)
     EXPECT_EQ(w.TickDisplacement(false, 0.0f, MIN_MOVE), 0u);
 }
 
-// ---- TickClosing (swim leg) ----------------------------------------------
+// ---- TickClosing (raw path) ----------------------------------------------
 
 TEST(DcProgressWatchdog, ClosingFirstSampleArmsAndIsProgress)
 {
@@ -113,7 +113,7 @@ TEST(DcProgressWatchdog, ClosingTracksGlobalMinimumAcrossPoints)
     // original leg-wide lastDistToPoint), and the stale clock keeps its stamp.
     EXPECT_FALSE(w.TickClosing(12.0f, MIN_CLOSE, 3000u));
     EXPECT_EQ(w.lastProgressMs, 2000u);
-    // Swimming past the old min re-registers progress and re-stamps the clock.
+    // Going past the old min re-registers progress and re-stamps the clock.
     EXPECT_TRUE(w.TickClosing(4.0f, MIN_CLOSE, 4000u));
     EXPECT_EQ(w.lastProgressMs, 4000u);
 }

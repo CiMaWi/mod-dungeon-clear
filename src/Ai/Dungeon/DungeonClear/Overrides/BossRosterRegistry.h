@@ -51,6 +51,8 @@ struct BossRosterPatch
     // stays visible/ordered, the picker passes it over, and the all-cleared
     // contract treats it like a skip.
     std::vector<uint32> skipByDesign;
+    // Entries the party tries once and gives up at the first failed attempt (DungeonBossInfo::optional).
+    std::vector<uint32> optional;
     // Difficulty gate. Most patches are Any (5-man rosters mostly match across
     // normal/heroic); a heroic-only correction (an added heroic bonus boss /
     // anchor, or a remove that only applies on heroic) goes in a SECOND patch

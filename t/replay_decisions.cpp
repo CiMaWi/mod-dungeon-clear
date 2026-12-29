@@ -57,7 +57,6 @@ namespace
         EXPECT_EQ(a.allowRecoveryMoves, b.allowRecoveryMoves);
         EXPECT_EQ(a.pathReachable, b.pathReachable);
         EXPECT_EQ(a.startFarFromPoly, b.startFarFromPoly);
-        EXPECT_EQ(a.waterBetween, b.waterBetween);
         EXPECT_EQ(a.offPath, b.offPath);
         EXPECT_EQ(a.hopDone, b.hopDone);
         EXPECT_EQ(a.hopIsJump, b.hopIsJump);

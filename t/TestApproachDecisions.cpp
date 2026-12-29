@@ -88,7 +88,6 @@ TEST(DcApproachRegression, PathEndsShortStallsAtBudget)
     o.hopDone             = true;
     o.engageDist          = 30.0f;
     o.doneNotEngagedTicks = DONE_NOT_ENGAGED_LIMIT;  // budget exhausted
-    o.waterBetween        = false;                   // no swim escape
     EXPECT_EQ(DecideApproach(o), V::Stall);
 }
 
@@ -113,16 +112,6 @@ TEST(DcApproachRegression, DirectPursuitLatchHandsOffToLongPath)
     o.pursuitFailTicks = PURSUIT_FAIL_LIMIT;  // 5: latch tripped
     EXPECT_EQ(DecideApproach(o), V::IssueSplineWindow);
     EXPECT_NE(DecideApproach(o), V::Pursue);
-}
-
-// dc-water-swim-legs: a submerged tunnel leaves no navmesh route (lakebed
-// discarded), but water lies between — take the swim leg instead of stalling.
-TEST(DcApproachRegression, UnreachableWithWaterSwims)
-{
-    Observation o = Healthy();
-    o.pathReachable = false;
-    o.waterBetween  = true;
-    EXPECT_EQ(DecideApproach(o), V::Swim);
 }
 
 // boss-state-index / engage handoff: when the route completes already inside

@@ -63,7 +63,6 @@
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearTuning.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearUtil.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
-#include "Ai/Dungeon/DungeonClear/Util/SwimPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Value/DungeonClearStateValues.h"
 #include "Playerbots.h"
 #include "DcActionShared.h"
@@ -201,16 +200,6 @@ namespace
     // the bot doesn't significantly mis-position, large enough to clear
     // the off-mesh poly the bot may have wedged on.
     constexpr float DC_RECOVERY_OFFSET = 5.0f;
-
-    // --- Submerged swim legs (Tier A) ------------------------------------
-    // 3D proximity at which the swim cursor treats a point as reached.
-    constexpr float DC_SWIM_POINT_REACHED = 3.0f;
-    // If the bot is farther than this from the current swim point, the leg is
-    // stale (teleport / knockback / leftover from a prior run) — drop it.
-    constexpr float DC_SWIM_OFFLEG_MAX = 50.0f;
-    // Abandon a swim leg that makes no closing progress for this long.
-    constexpr uint32 DC_SWIM_STUCK_MS = 6000;
-
 
     // Short label for the active movement generator, for advance telemetry.
     // Names the types the dungeon-clear follower drives (ESCORT/POINT) or
@@ -395,52 +384,6 @@ namespace
     }
 
 
-    // Begin a swim leg from the bot's current position to (bx,by,bz). Gated on
-    // SwimEnable, SwimMaxRange, and water actually lying between. Stores the leg
-    // in "dungeon clear swim state"; DriveActiveSwim issues the spline next tick.
-    // Returns true iff a leg was started.
-    bool TryBeginSwim(Player* bot, AiObjectContext* context,
-                      uint32 targetEntry, float bx, float by, float bz)
-    {
-        if (!bot || !DcSettings::GetBool(bot, "SwimEnable"))
-            return false;
-
-        G3D::Vector3 const start(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
-        G3D::Vector3 const goal(bx, by, bz);
-        if ((goal - start).length() > DcSettings::GetFloat(bot, "SwimMaxRange"))
-            return false;
-        if (!SwimPathfinder::WaterBetween(bot, start, goal))
-            return false;
-
-        SwimPathfinder::Result res = SwimPathfinder::Build(bot, start, goal);
-        if (!res.ok || res.points.empty())
-        {
-            LOG_INFO("playerbots.dungeonclear",
-                     "[DC:{}] swim build failed: {}", bot->GetName(), res.failureReason);
-            return false;
-        }
-
-        DungeonClearSwimState& swim =
-            context->GetValue<DungeonClearSwimState&>(DcKey::SwimState)->Get();
-        swim.Reset();
-        swim.active = true;
-        swim.points = std::move(res.points);
-        swim.cursor = 0;
-        swim.targetEntry = targetEntry;
-        swim.buildStart = start;
-        // Arm the closing-distance watchdog at the initial distance to the first
-        // point (swim.Reset() above cleared it), so the stale clock runs from now.
-        swim.progressWatch.TickClosing((swim.points.front() - start).length(),
-                                       /*minClose*/ 0.5f, getMSTime());
-
-        DcMovement::ResolveEscortConflict(bot);  // drop any stale navmesh glide before swimming
-        LOG_INFO("playerbots.dungeonclear",
-                 "[DC:{}] swim leg started: {} pts toward ({:.1f},{:.1f},{:.1f})",
-                 bot->GetName(), swim.points.size(), bx, by, bz);
-        return true;
-    }
-
-
     // The pack the pull pipeline is walking TO, for BystanderSpheres' `exclude`.
     // It is the glide's destination, never an obstacle to it: pull-idle above the
     // commit range yields the tick to Advance precisely so the tank can close on
@@ -456,126 +399,6 @@ namespace
             return nullptr;
         return DcTargeting::GetPullTarget(botAI);
     }
-
-    // Drive an in-progress swim leg. Returns true if a leg is active and owned
-    // the tick (caller must return true); false if no leg is active or the leg
-    // just completed (caller falls through to normal navmesh navigation).
-    bool DriveActiveSwim(Player* bot, PlayerbotAI* botAI, AiObjectContext* context,
-                         DcApproachState& appr,
-                         uint32 targetEntry,
-                         float engageDist, float engageRange)
-    {
-        DungeonClearSwimState& swim =
-            context->GetValue<DungeonClearSwimState&>(DcKey::SwimState)->Get();
-        if (!swim.active)
-            return false;
-
-        // Target changed since the leg was built — invalidate.
-        if (swim.targetEntry != targetEntry)
-        {
-            swim.Reset();
-            return false;
-        }
-
-        // Arrived at the boss area — hand back to the engage/ladder logic.
-        if (engageDist <= engageRange)
-        {
-            LOG_DEBUG("playerbots.dungeonclear",
-                      "[DC:{}] swim leg complete (within engage range)", bot->GetName());
-            swim.Reset();
-            DcMovement::ResolveEscortConflict(bot);
-            return false;
-        }
-
-        G3D::Vector3 const botPos(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
-
-        // Advance the cursor past points already reached (3D proximity).
-        while (swim.cursor < swim.points.size() &&
-               (botPos - swim.points[swim.cursor]).length() <= DC_SWIM_POINT_REACHED)
-            ++swim.cursor;
-
-        // Consumed the whole leg but still short of engage range — hand back to
-        // the navmesh planner from here (the far mesh island may now reach the
-        // boss; if not, the dead-end logic re-evaluates and may re-swim).
-        if (swim.cursor >= swim.points.size())
-        {
-            LOG_INFO("playerbots.dungeonclear",
-                     "[DC:{}] swim leg consumed -> handing back to navmesh", bot->GetName());
-            swim.Reset();
-            DcMovement::ResolveEscortConflict(bot);
-            appr.longPathExpiresMs = 0;
-            return false;
-        }
-
-        float const distToPoint = (botPos - swim.points[swim.cursor]).length();
-
-        // Off-leg: bot is implausibly far from the current point (teleport,
-        // knockback, stale leg) — drop it and let navigation rebuild.
-        if (distToPoint > DC_SWIM_OFFLEG_MAX)
-        {
-            LOG_INFO("playerbots.dungeonclear",
-                     "[DC:{}] swim leg abandoned: {:.0f}yd off the leg", bot->GetName(), distToPoint);
-            swim.Reset();
-            DcMovement::ResolveEscortConflict(bot);
-            appr.longPathExpiresMs = 0;
-            return false;
-        }
-
-        // Progress watchdog (closing distance to the current point). Displacement
-        // can't see a non-moving bot underwater, so the shared watchdog tracks the
-        // nearest approach; a leg making no headway for DC_SWIM_STUCK_MS is
-        // abandoned. The wrap-safe stale check stays here (getMSTimeDiff).
-        uint32 const now = getMSTime();
-        if (!swim.progressWatch.TickClosing(distToPoint, /*minClose*/ 0.5f, now) &&
-            getMSTimeDiff(swim.progressWatch.lastProgressMs, now) > DC_SWIM_STUCK_MS)
-        {
-            LOG_INFO("playerbots.dungeonclear",
-                     "[DC:{}] swim leg wedged (no progress {}ms) -> abandoning",
-                     bot->GetName(), getMSTimeDiff(swim.progressWatch.lastProgressMs, now));
-            swim.Reset();
-            DcMovement::ResolveEscortConflict(bot);
-            StallNoWay(botAI, targetEntry,
-                "Tried to swim across but got stuck underwater. Use 'dc skip' to move on.");
-            return true;
-        }
-
-        // Leave a healthy in-flight escort glide alone (same re-issue discipline
-        // as the long-path drive — keying on splineRunning, not the LastMovement
-        // wait, so the next window chains seamlessly when the spline finalizes).
-        MotionMaster* mm = bot->GetMotionMaster();
-        bool const splineRunning =
-            mm && mm->GetCurrentMovementGeneratorType() == ESCORT_MOTION_TYPE && bot->isMoving();
-        if (splineRunning)
-        {
-            SetPhase(context, "swimming");
-            ClearStall(context);
-            return true;
-        }
-
-        if (!mm)
-            return false;
-
-        // Build the spline window from the cursor: [live pos, remaining swim
-        // points...] with SUBMERGED Z used verbatim (no UpdateAllowedPositionZ).
-        Movement::PointsArray points;
-        points.push_back(botPos);
-        for (size_t i = swim.cursor;
-             i < swim.points.size() && points.size() < DungeonPathFollower::MAX_SPLINE_WINDOW_POINTS;
-             ++i)
-            points.push_back(swim.points[i]);
-
-        // SplinePath handles stand-up / cast-interrupt / MoveSplinePath and the
-        // NORMAL-priority LastMovement record (and refuses a <2-point window).
-        if (!DcMovement::SplinePath(botAI, points))
-        {
-            swim.Reset();
-            return false;
-        }
-        SetPhase(context, "swimming");
-        ClearStall(context);
-        return true;
-    }
-
 }
 
 DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::TryEngageHold(AdvanceState const& st)
@@ -1126,22 +949,8 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::DoStuckRecover(Advanc
             DcStatusPublisher::SendAddonMessage(botAI, "CHAT\tRepathing around " + next->name + " \xe2\x80\x94 nudging onto the navmesh.");
             return Step::ReturnTrue;
         }
-        // The third dead-end that never reached the swim: "path didn't make
-        // forward progress" is the classification a submerged tunnel produces
-        // when the surface sheet IS meshed but ends at the water (the auto-
-        // detect swim is the fallback for an off anchor on the authored legs,
-        // which is exactly when it earns its keep). Same water-between verdict
-        // as the other two sites.
         uint32 const nudges = appr.nudgeAttempts;
         appr.nudgeAttempts = 0;
-        if (TryBeginSwim(bot, context, next->entry, st.bossX, st.bossY, st.bossZ))
-        {
-            LOG_INFO("playerbots.dungeonclear",
-                     "[DC:{}] stuck ladder exhausted near {} with water between -> swimming",
-                     bot->GetName(), next->name);
-            SetPhase(context, "swimming");
-            return Step::ReturnTrue;
-        }
         LOG_INFO("playerbots.dungeonclear",
                  "[DC:{}] stuck ladder exhausted near {} ({} nudge(s) bought no ground) -> stalling",
                  bot->GetName(), next->name, nudges);
@@ -1248,18 +1057,14 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::DoPursue(AdvanceState
 // ==== Tier B — path-level observation + effects (unreachable / off-path) ===
 
 // Fills the long-path reachability fields. When the route is unreachable it also
-// computes the escape inputs (off-mesh wedge, and — gated on
-// SwimEnable — whether water lies between) so the captured verdict distinguishes
-// FarFromPolyRecover / Swim / Stall honestly; those raycasts run
-// only on the rare unreachable tick. When the route IS reachable it maintains the
+// reads the off-mesh wedge, so the captured verdict distinguishes
+// FarFromPolyRecover / Stall honestly. When the route IS reachable it maintains the
 // off-path tick counter (IsOffPath side effect) and, past the tick budget, tries
 // a cheap Resnap — obs.offPath is set ONLY when that Resnap fails (a rebuild is
 // required); a successful Resnap keeps the cursor on the route and falls through
 // to the hop rungs, exactly as the old ladder's continue did.
 void DungeonClearAdvanceAction::FillPathObs(AdvanceState& st, DungeonClearApproach::Observation& obs)
 {
-    float const bossX = st.bossX, bossY = st.bossY, bossZ = st.bossZ;
-    DcApproachState& appr = *st.appr;
     ChunkedPathfinder::Result const& path = *st.path;
     DungeonFollowerState& follower = *st.follower;
 
@@ -1269,14 +1074,6 @@ void DungeonClearAdvanceAction::FillPathObs(AdvanceState& st, DungeonClearApproa
     if (!path.reachable)
     {
         obs.startFarFromPoly = path.startFarFromPoly;
-        // Water is only consulted when the off-mesh nudge isn't taken
-        // (DecideApproach's unreachable ladder). Compute it only there.
-        if (!(obs.allowRecoveryMoves && obs.startFarFromPoly))
-            obs.waterBetween =
-                DcSettings::GetBool(bot, "SwimEnable") &&
-                SwimPathfinder::WaterBetween(
-                    bot, G3D::Vector3(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()),
-                    G3D::Vector3(bossX, bossY, bossZ));
         return;  // off-path is meaningless while unreachable
     }
 
@@ -1293,13 +1090,12 @@ void DungeonClearAdvanceAction::FillPathObs(AdvanceState& st, DungeonClearApproa
     }
 }
 
-// Unreachable effect. Attempts the step back to the floor and a swim, then stalls for the
+// Unreachable effect. Attempts the step back to the floor, then stalls for the
 // stalled-fallback / `dc skip`. Its internal branching mirrors DecideApproach's
 // unreachable ladder, so the effect and the captured verdict agree.
 DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::DoLongPathUnreachable(AdvanceState& st)
 {
     DungeonBossInfo const* next = st.next;
-    float const bossX = st.bossX, bossY = st.bossY, bossZ = st.bossZ;
     DcApproachState& appr = *st.appr;
     ChunkedPathfinder::Result const& path = *st.path;
 
@@ -1329,18 +1125,10 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::DoLongPathUnreachable
         }
     }
 
-    // No navmesh route at all. Before stalling, try a swim: the target may
-    // sit behind a submerged tunnel the navmesh can't span (only a surface
-    // sheet exists over deep water). Gated on water lying between, so a
-    // genuinely land-locked failure still falls through to the stall.
-    if (TryBeginSwim(bot, context, next->entry, bossX, bossY, bossZ))
-    {
-        LOG_INFO("playerbots.dungeonclear",
-                 "[DC:{}] no navmesh route to {} -> swimming", bot->GetName(), next->name);
-        SetPhase(context, "swimming");
-        return Step::ReturnTrue;
-    }
-
+    // Nothing is left to try: the route is the server's own search, which also
+    // leads a tank under water to its target, but none from one water surface to
+    // another by a dive. The final approach dives to a target under water.
+    //
     // The chunked builder couldn't produce any segment. Failure
     // reason is carried through from PathGenerator's path type
     // (NOPATH, FARFROMPOLY_START, etc.). The stalled-fallback action
@@ -1462,13 +1250,10 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::TryReanchorStaleCurso
 // > window), returning as soon as an owning rung's field is set so the costlier
 // probes below it (RouteDeviation, BuildSplineWindow) are skipped exactly as the
 // old short-circuiting ladder skipped them. The escalation counter is advanced
-// here (the one per-tick side effect); the swim-vs-stall water probe runs only
-// once the final-approach budget is spent, so the captured Swim/Stall verdict is
-// honest without a per-tick raycast. RouteDeviation and the built spline window
+// here (the one per-tick side effect). RouteDeviation and the built spline window
 // are carried in st for the matching effect handlers.
 void DungeonClearAdvanceAction::FillHopObs(AdvanceState& st, DungeonClearApproach::Observation& obs)
 {
-    float const bossX = st.bossX, bossY = st.bossY, bossZ = st.bossZ;
     float const engageDist = st.engageDist, engageRange = st.engageRange;
     DcApproachState& appr = *st.appr;
     ChunkedPathfinder::Result const& path = *st.path;
@@ -1491,18 +1276,7 @@ void DungeonClearAdvanceAction::FillHopObs(AdvanceState& st, DungeonClearApproac
         // boss stepping out of reach exhausts it. Match the old ordering: it only
         // advances after the engageDist<engageRange case is ruled out.
         if (engageDist >= engageRange)
-        {
             appr.finalApproachWatch.TickClosing(engageDist, DC_STUCK_DISPLACEMENT, getMSTime());
-            // Water escape (Swim vs Stall) is consulted only once the budget is
-            // spent; probe it there so the captured verdict is honest, gated on
-            // SwimEnable so it matches the effect when swimming is off.
-            if (appr.finalApproachWatch.stuckTicks >= obs.doneNotEngagedLimit)
-                obs.waterBetween =
-                    DcSettings::GetBool(bot, "SwimEnable") &&
-                    SwimPathfinder::WaterBetween(
-                        bot, G3D::Vector3(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()),
-                        G3D::Vector3(bossX, bossY, bossZ));
-        }
         obs.doneNotEngagedTicks = appr.finalApproachWatch.stuckTicks;
         return;  // hopDone outranks jump / ride / off-line / window
     }
@@ -1729,9 +1503,9 @@ void DungeonClearAdvanceAction::FillHopObs(AdvanceState& st, DungeonClearApproac
 
 // The long-path completed (cursor reached the polyline end). RebuildAndYield is
 // the benign already-in-range case; FinalApproach walks a few straight-line
-// MoveTo attempts at the boss; Swim/Stall are the spent-budget dead-end escape
-// (the water-gate swim, else a stall for `dc skip`). The escalation counter was
-// already advanced in FillHopObs; this handler consumes the verdict.
+// MoveTo attempts at the boss (a dive, where it is under water); Stall is the
+// spent-budget dead-end escape (`dc skip`). The escalation counter was already
+// advanced in FillHopObs; this handler consumes the verdict.
 DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::DoHopDoneEscalation(
     AdvanceState& st, DungeonClearApproach::Verdict v)
 {
@@ -1772,19 +1546,8 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::DoHopDoneEscalation(
         return pushing ? Step::ReturnTrue : Step::ReturnFalse;
     }
 
-    // Budget spent (Swim or Stall). Reset the watchdog and take the water-gate
-    // swim if one exists (submerged tunnel the surface-sheet navmesh can't
-    // descend into), else stall for `dc skip`.
+    // Budget spent. Reset the watchdog and stall for `dc skip`.
     appr.finalApproachWatch.Reset();
-    if (TryBeginSwim(bot, context, next->entry, bossX, bossY, bossZ))
-    {
-        LOG_INFO("playerbots.dungeonclear",
-                 "[DC:{}] route dead-ends short of {} -> swimming the rest",
-                 bot->GetName(), next->name);
-        SetPhase(context, "swimming");
-        return Step::ReturnTrue;
-    }
-
     LOG_INFO("playerbots.dungeonclear",
              "[DC:{}] {} unreachable: route dead-ends {:.0f}yd short after {} approach "
              "attempts -> stalling",
@@ -2201,7 +1964,10 @@ bool DungeonClearAdvanceAction::Execute(Event /*event*/)
     // The walk to this boss is the leader's own: the movement layer names it, so its keep-out does not hold the
     // leader at the boss's aggro reach while the engage point lies inside it (the driver pulls)
     if (liveBoss)
+    {
         DcWalkGoal::Note(botAI, liveBoss->GetGUID());
+        PrepareBreath(bot, liveBoss);
+    }
     float const bossX = liveBoss ? liveBoss->GetPositionX() : next->x;
     float const bossY = liveBoss ? liveBoss->GetPositionY() : next->y;
     float const bossZ = liveBoss ? liveBoss->GetPositionZ() : next->z;
@@ -2248,18 +2014,6 @@ bool DungeonClearAdvanceAction::Execute(Event /*event*/)
     st.engageRange = engageRange;
     st.atBoss = atBoss;
     st.appr = &appr;
-
-    // An active submerged swim leg owns the tick outright: it drives a raw 3D
-    // escort spline through a tunnel the navmesh can't model (the floor under
-    // liquid is discarded at mmap-build time), so NONE of the navmesh-bound
-    // logic below must run while it is active. Crucially this runs BEFORE the
-    // phase ladder: mid-tunnel the boss is often unloaded, which would trip
-    // TryBossNotPresentStall and abort the swim. It self-clears on arrival
-    // (engage range), on consuming the leg, or on going stale, then falls
-    // through to normal navigation.
-    if (DriveActiveSwim(bot, botAI, context, appr, next->entry,
-                        engageDist, engageRange))
-        return true;
 
     // Phase ladder. Each step either handles the tick (and Execute returns the
     // carried bool) or falls through to the next. The pre-route rungs come
@@ -2418,7 +2172,6 @@ bool DungeonClearAdvanceAction::Execute(Event /*event*/)
     {
         case DungeonClearApproach::Verdict::RebuildAndYield:
         case DungeonClearApproach::Verdict::FinalApproach:
-        case DungeonClearApproach::Verdict::Swim:
         case DungeonClearApproach::Verdict::Stall:
             return DoHopDoneEscalation(st, vC) == Step::ReturnTrue;
         case DungeonClearApproach::Verdict::JumpLeg:

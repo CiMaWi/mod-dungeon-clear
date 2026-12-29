@@ -137,9 +137,6 @@ AC_ADD_CONFIG_FILE("${CMAKE_CURRENT_LIST_DIR}/conf/mod_dungeon_clear.conf.dist")
 #   (per-run settings registry + override accessor)
 # Value/DungeonClearPullModeCurrentValue.{h,cpp}
 #   (order-independent live pull-mode / Dynamic-verdict accessor)
-# Util/SwimPathfinder.{h,cpp}
-#   (Tier A greedy 3D swim navigator for submerged tunnels; driven via a raw
-#    3D escort spline off the new DungeonClearSwimState value)
 # Util/DungeonClearTuning.h
 #   (single home for shared DC_* tuning constants — constant-centralization)
 # Util/DcEngageGeometry.{h,cpp}
@@ -1041,13 +1038,10 @@ AC_ADD_CONFIG_FILE("${CMAKE_CURRENT_LIST_DIR}/conf/mod_dungeon_clear.conf.dist")
 #    from the portal and checks none crosses the Ring of Law arena floor, which
 #    is why map 230 needs no wing-tagged nav fence.)
 
-# New files added: Util/DcRawPathDrive.h, Util/DcPartyWideChain.{h,cpp},
-#   Util/DcBreathSource.h, Util/DcBreathProvision.{h,cpp},
+# New files added: Util/DcPartyWideChain.{h,cpp},
 #   Data/Events/BlackfathomDeepsEvents.cpp
 #   (Blackfathom Deeps, map 48: party-wide off-mesh chains — the authored
-#    RawPath / Jump steps every bot runs itself, with a fall volume — and water
-#    breathing for the Serra'kis dive: the shaman / warlock / elixir planner,
-#    the EnsureWaterBreathing step and the breath watchdog.)
+#    Jump steps every bot runs itself, with a fall volume.)
 
 # New files added: Data/Events/ZulGurubEvents.cpp,
 #   Data/Events/TempleOfAhnQirajEvents.cpp, t/TestClassicRaids.cpp

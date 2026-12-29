@@ -83,6 +83,7 @@ namespace
             m.isTank = member == anchor;
             m.distToTank = anchor->GetDistance(member);
             m.distToGate = camp ? member->GetDistance(*camp) : -1.0f;
+            m.inWater = member->IsInWater();
             out.push_back(m);
         }
     }
@@ -320,23 +321,27 @@ namespace DcStrandedRecovery
         // encounter detector.
         bool const progressed =
             partyEngaged || DcRunProgress::Detect(driver.runOwner, leaderAI, run.progress);
-        if (progressed || run.progress.stampMs == 0)
-            DcRunProgress::Stamp(run.progress, now);
 
         DcStrandedDecision::Inputs in;
         in.enabled = true;
         in.nowMs = now;
-        in.lastProgressMs = run.progress.stampMs;
         in.noProgressTimeoutMs = DcSettings::GetUInt(bot, "StrandedRecoveryNoProgressSecs") * 1000;
         in.partyEngaged = partyEngaged;
         in.maxSpread = bounds.maxSpread;
         in.gateSpread = bounds.campSpread;
 
+        // A party in the water is judged by the wait's bound alone
+        std::vector<int> const strays = DcStrandedDecision::Strays(in, members);
+        bool const swims = DcStrandedDecision::SwimsApart(members, strays);
+        if (progressed || swims || run.progress.stampMs == 0)
+            DcRunProgress::Stamp(run.progress, now);
+        in.lastProgressMs = run.progress.stampMs;
+
         // The wait's own clock (DcStrandedDecision::kWaitBoundFactor): only the end of the wait or the anchor's
         // own fight re-arms it, so the re-arms above can never hold a member out of range for good.
         using DcStrandedDecision::Rearm;
         bool const anchorEngaged = DcCombatFlag::IsEngaged(driver.anchor);
-        bool const anyStray = !DcStrandedDecision::Strays(in, members).empty();
+        bool const anyStray = !strays.empty();
         run.strandedSinceMs = DcStrandedDecision::NextStrandedSince(run.strandedSinceMs, anyStray, anchorEngaged, now);
         if (!anyStray)
             run.strandedRearm = static_cast<uint8>(Rearm::None);
@@ -344,6 +349,8 @@ namespace DcStrandedRecovery
             run.strandedRearm = static_cast<uint8>(!partyEngaged  ? Rearm::Progress
                                                    : anchorEngaged ? Rearm::AnchorFight
                                                                    : Rearm::MemberFight);
+        else if (swims)
+            run.strandedRearm = static_cast<uint8>(Rearm::Water);
         in.strandedSinceMs = run.strandedSinceMs;
         in.anchorEngaged = anchorEngaged;
 

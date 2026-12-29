@@ -93,7 +93,6 @@
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearTuning.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearUtil.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
-#include "Ai/Dungeon/DungeonClear/Util/SwimPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Value/DungeonClearStateValues.h"
 #include "Playerbots.h"
 #include "DcActionShared.h"
@@ -1952,7 +1951,7 @@ bool DungeonClearEngageActionBase::DriveChainStep(DungeonEvent const& ev, EventS
     switch (DcPartyWideChain::DriveStep(bot, botAI, context, ev, step, st))
     {
         case DcPartyWideChain::StepOutcome::Running:
-            SetPhase(context, step.swim ? "swimming" : "objective");
+            SetPhase(context, "objective");
             ClearStall(context);
             return true;
         case DcPartyWideChain::StepOutcome::Done:
@@ -1981,10 +1980,7 @@ bool DungeonClearEngageActionBase::DriveChainStep(DungeonEvent const& ev, EventS
                 return false;  // Drive -> RunStep reports it Blocked: one retry, then the event ends
             }
             StallDungeonClear(botAI,
-                              step.swim ? "Tried to swim the passage but got stuck underwater. "
-                                          "Use 'dc skip' to move on."
-                                        : "Got stuck on the crossing at " + ev.name +
-                                              ". Use 'dc skip' to move on.");
+                              "Got stuck on the crossing at " + ev.name + ". Use 'dc skip' to move on.");
             return true;
     }
     return false;
@@ -2577,13 +2573,12 @@ bool DcObjectiveArriveAction::Execute(Event /*event*/)
                 if (DriveDropInHole(step))
                     return true;
             }
-            // RawPath, and every movement step of a PARTY-WIDE chain: the same
-            // argument — the raw spline / stone hop must not be cancelled by the
+            // Every movement step of a PARTY-WIDE chain: the same
+            // argument — the stone hop must not be cancelled by the
             // Hold below. DriveChainStep returns false once the step is complete,
             // so we fall through to Drive and RunStep's gate (the straggler wait
             // on the last movement step) latches it.
-            else if (step.kind == EventStepKind::RawPath ||
-                     (ev->partyWide && IsMovementStepKind(step.kind)))
+            else if (ev->partyWide && IsMovementStepKind(step.kind))
             {
                 if (DriveChainStep(*ev, step, prog))
                     return true;
@@ -3028,6 +3023,13 @@ bool DungeonClearDisableOnDeathAction::Execute(Event /*event*/)
     // The DungeonRun wipe row (dungeons WD1b), on the run owner, whether the run
     // regroups or ends below; point index 0 until checkpoints exist.
     PlayerbotAI* const ownerAI = RunOwnerAI(bot, botAI);
+    // A body nobody raised at an optional boss: the boss is given up and the party gets its time anew
+    if (ownerAI && plan.verdict.reason == DcRezDecision::Reason::TimedOut &&
+        DcActionShared::GiveUpOptionalBoss(ownerAI, bot->GetMap(), DcOptionalBossRules::Lost::Rez))
+    {
+        DcRun::Of(ownerAI).rezPendingSinceMs = 0;
+        return true;
+    }
     if (Player* const owner = ownerAI ? ownerAI->GetBot() : nullptr)
         if (DcRun::Of(ownerAI).enabled)
             EventLog::DungeonRun(owner, DcRun::Of(ownerAI).runMap ? DcRun::Of(ownerAI).runMap : owner->GetMapId(),

@@ -12,7 +12,6 @@
 #include <memory>
 #include <string>
 #include <utility>
-#include <unordered_map>
 #include <vector>
 
 #include "G3D/Vector3.h"
@@ -22,10 +21,10 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcChessConductor.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcHoldTraceRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeftBehindRules.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcProgressWatchdog.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunProgress.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcOptionalBossRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSectionRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStandRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStuckCombatRules.h"
@@ -215,6 +214,11 @@ struct DcRunState
     // section that credit ended), written and cleared by DcRunStop::NoteFights on the world tick at the party's next
     // fight start. Moves with the run to another tank; a server stop between the kill and the next pull loses it.
     DcSectionRules::Watch section;
+
+    // The attempt at an optional boss (water-movement WM17b), kept by the target picker on the run's owner. And when
+    // the party's breathing was last looked at before a boss under water (DcActionShared::PrepareBreath).
+    DcOptionalBossRules::Attempt optionalBoss;
+    uint32 breathLookMs = 0;
 
     // === Smart Rest hysteresis latch (leader-owned, read cross-bot) ================
     // Maintained by DcSmartRest::UpdateLatch from the leader's between-pulls gate;
@@ -684,18 +688,6 @@ struct DcRunState
     // the stone coordinates are right.
     uint32 chainFalls = 0;
 
-    // Blackfathom Deeps' Forgotten Pool exit (BlackfathomDeepsEvents.cpp): the
-    // swim leg from where the tank fell in to the ramp, its cursor, progress
-    // watchdog and wedge count. Built on the event's first tick, dropped when it
-    // ends. `poolExits` counts the climbs this run, published as the `poolExits`
-    // test extra.
-    std::vector<G3D::Vector3> poolExitLeg;
-    uint32 poolExitCursor = 0;
-    uint32 poolExitWedges = 0;
-    DcProgressWatchdog poolExitWatch;
-    uint32 poolExitDriveMs = 0;  // getMSTime() of the climb's last tick
-    uint32 poolExits = 0;
-
     // Stratholme's trap-alley pit rescues this run (StratholmeEvents.cpp,
     // DcStratTrapAlley.h), published as the `stratPitRescues` test extra.
     uint32 stratPitRescues = 0;
@@ -703,18 +695,6 @@ struct DcRunState
     // Karazhan's library-pit rescues this run (KarazhanEvents.cpp,
     // DcKaraLibraryPit.h), published as the `karaPitRescues` test extra.
     uint32 karaPitRescues = 0;
-
-    void ClearPoolExit()
-    {
-        poolExitLeg.clear();
-        poolExitCursor = 0;
-        poolExitWedges = 0;
-        poolExitWatch.Reset();
-    }
-
-    // Breath watchdog stamps (DcBreathProvision::WatchdogTick): member guid ->
-    // getMSTime() it was first seen under water; erased the tick it surfaces.
-    std::unordered_map<uint64, uint32> underwaterSinceMs;
 
     void BumpEventProgress() { ++eventProgressSeq; }
 

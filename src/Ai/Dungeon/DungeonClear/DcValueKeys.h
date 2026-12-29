@@ -78,7 +78,6 @@ namespace DcKey
     inline constexpr char BlockingDoor[]                 = "dungeon clear blocking door";
     inline constexpr char EngageTrashTarget[]            = "dungeon clear engage trash target";
     inline constexpr char FollowerState[]                = "dungeon clear follower state";
-    inline constexpr char SwimState[]                    = "dungeon clear swim state";
     inline constexpr char ChainState[]                   = "dungeon clear chain state";
     inline constexpr char LootSkip[]                     = "dungeon clear loot skip";
     inline constexpr char LootCampGuid[]                 = "dungeon clear loot camp guid";

@@ -11,24 +11,7 @@
 
 #include "GameObject.h"
 #include "InstanceScript.h"
-#include "Log.h"
 #include "Map.h"
-#include "MotionMaster.h"
-#include "MoveSplineInitArgs.h"
-#include "PathGenerator.h"
-#include "Player.h"
-#include "PlayerbotAI.h"
-#include "Playerbots.h"
-#include "Timer.h"
-#include "Ai/Dungeon/DungeonClear/DcRunState.h"
-#include "Ai/Dungeon/DungeonClear/Overrides/ObjectiveHookRegistry.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcPoolExitDecision.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcRawPathDrive.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
-#include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
-#include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
-#include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
 
 // --- Blackfathom Deeps (map 48) ----------------------------------------------
 //
@@ -38,11 +21,11 @@
 // on map 48 (DungeonEncounter.dbc). The order is kept natural (user decision,
 // 2026-10-21): Kelris and Aku'mai last.
 //
-// OLD SERRA'KIS IS SKIPPED (user decision, 2026-10-21). He patrols the floor
-// of the Forgotten Pool, 20-25yd under water in a cave with no air pocket;
-// the authored dive / underwater fight / surface legs did not hold up and left
-// the party stranded on the pool floor. He is removed from the roster, so the
-// run never targets him and the all-cleared contract does not wait on him.
+// OLD SERRA'KIS IS OPTIONAL (water-movement WM17b). He patrols the floor of the
+// Forgotten Pool, 20-25yd under water in a cave with no air pocket. The party
+// reaches him by the ordinary route: the server's search and the bots' own
+// movement dive, and each bot goes up for air by itself. The first attempt that
+// fails gives him up (DcOptionalBossRules) and the run goes on to Kelris.
 //
 // The navmesh (190 components; tools/bfd_islands in the research notes) makes
 // Ghamoo-ra's lake -> Gelihast -> Lorgus -> Kelris -> Portal -> Aku'mai ONE
@@ -67,11 +50,11 @@
 //   2. THE PASSAGE TO LADY SAREVESS (events 1 and 2). Her chamber (island #6)
 //      is cut off from the lake by solid rock between x -390..-370; the only
 //      link is a submerged passage under the chamber's south lip around
-//      (-365..-345, 295..315), ~30yd long and ~10yd deep. The surface sheets
-//      (#0/#4) and the pool floor (#2) are meshed but UNLINKED, so a navmesh
-//      bot can never descend. An authored 3D polyline is swum verbatim, both
-//      ways, party-wide; stock boss-nav takes over on the far island (her 29-
-//      point patrol under mod-individual-progression is an ordinary patrol).
+//      (-365..-345, 295..315), ~30yd long and ~10yd deep. The server's search
+//      dives only where an end of the way is under water, so each leg goes to
+//      the passage's floor first and on from there, both ways, party-wide;
+//      stock boss-nav takes over on the far island (her 29-point patrol under
+//      mod-individual-progression is an ordinary patrol).
 //
 //   3. THE FIRES OF AKU'MAI AND THE PORTAL (event 5). instance_blackfathom_deeps
 //      opens the Portal of Aku'mai (21117) ONLY when all four fires (21118-
@@ -83,19 +66,10 @@
 //      Aku'mai never tries to open it (lock 85 would otherwise read as
 //      clickable and auto-pause the run at a locked door).
 //
-//   4. THE FORGOTTEN POOL (event 8). Kelris is reached along a WALKWAY (#0)
-//      over Serra'kis's pool — you cannot swim to him (user, 2026-10-22). A bot
-//      that falls off lands on the pool floor (#1) or its surface sheet (#7),
-//      neither linked to #0, so every route rebuilt from the water dead-ends
-//      ~12yd UNDER Kelris; the tank reads as "within engage range" there and
-//      the approach loops on rebuild-and-yield until the 600s watchdog — every
-//      BFD timeout of sk-20261022-002111 (and the dive pulls Serra'kis). The way
-//      out is the ramp at the pool's north end (user .gps); the floor route to
-//      it is long and winding, so it is Detour's floor corridor, swum 1.5yd off
-//      the floor, then up the ramp. Conditional + Repeatable: it fires whenever
-//      the tank is in the pool, before or after Kelris. Followers need nothing:
-//      the breath watchdog teleports a drowning follower to the tank, which is
-//      on land once this has run.
+//   4. THE FORGOTTEN POOL needs nothing here. Kelris is reached along a WALKWAY
+//      (#0) over Serra'kis's pool. A bot that falls off lands on the pool floor
+//      or its surface, neither linked to #0: the server's search leads out from
+//      both, through the water and up the ramp at the pool's north end.
 //
 // Lorgus Jett needs nothing here: under mod-individual-progression he is a
 // 1-of-3 spawn pool (guids 26173 / 695095 / 695096, all on the #0 corridor),
@@ -104,10 +78,8 @@
 // in sub-yard water on the #0 sheet: plain boss-nav.
 //
 // Coordinates: every anchor and boss position is from the live acore_world DB;
-// the jump puzzle is a live .gps capture; the swim polylines are OFFLINE
-// estimates from the map-48 mmtiles and the VMAP collision survey (1yd grid)
-// and are marked CAPTURE LIVE in the plan
-// (deployment-files/docs/mod-dungeon-clear_blackfathom-deeps_plan.md §4). A
+// the jump puzzle is a live .gps capture; the passage's points were checked
+// offline against the map's mesh and water boxes. A
 // wrong jump coordinate shows up as a fall, which the chain handler logs,
 // counts (`chainFalls`) and retries; it cannot wedge a run.
 
@@ -148,184 +120,15 @@ namespace
     constexpr float BFD_POOL_MIN_Y = 0.0f, BFD_POOL_MAX_Y = 120.0f;
     constexpr float BFD_POOL_WATER_Z = -57.0f;
 
-    // --- 2. the Sarevess passage (S0..S4; capture live) ---------------------
-    G3D::Vector3 const BFD_S0(-378.0f, 292.0f, -56.0f);   // lake surface, #0
-    G3D::Vector3 const BFD_S1(-370.0f, 296.0f, -62.0f);   // under the lip
-    G3D::Vector3 const BFD_S2(-362.0f, 300.0f, -66.0f);   // the floor, #2
-    G3D::Vector3 const BFD_S3(-352.0f, 310.0f, -63.0f);   // floor, chamber side
-    G3D::Vector3 const BFD_S4(-348.0f, 320.0f, -55.5f);   // chamber surface, #6
+    // --- 2. the Sarevess passage --------------------------------------------
+    G3D::Vector3 const BFD_PASSAGE_LAKE(-378.0f, 292.0f, -56.0f);     // the lake's surface, #0
+    G3D::Vector3 const BFD_PASSAGE_FLOOR(-362.0f, 300.0f, -66.0f);    // under water in the middle, on the floor
+    G3D::Vector3 const BFD_PASSAGE_CHAMBER(-348.0f, 320.0f, -55.5f);  // the chamber's surface, #6
 
     // --- 3. the fires -------------------------------------------------------
     constexpr float BFD_FIRES_X = -818.7f, BFD_FIRES_Y = -164.5f, BFD_FIRES_Z = -24.5f;
     constexpr float BFD_FIRE_SEARCH = 100.0f;
 
-    // --- 4. the Forgotten Pool exit -----------------------------------------
-    // The box is the pool floor island's (#1) bbox; Aku'mai's lake (y < -250)
-    // is outside it. The surface is the #7 sheet (-31..-30). The walkway's
-    // north end is ankle-deep water AT the surface (-31.3), which the 3yd depth
-    // gate keeps out; elsewhere the walkway is above the surface.
-    constexpr float BFD_FPOOL_MIN_X = -872.0f, BFD_FPOOL_MAX_X = -679.0f;
-    constexpr float BFD_FPOOL_MIN_Y = -194.0f, BFD_FPOOL_MAX_Y = 5.0f;
-    constexpr float BFD_FPOOL_SURFACE_Z = -30.9f;
-    constexpr float BFD_FPOOL_MIN_DEPTH = 3.0f;
-    // Where the floor corridor ends at the foot of the ramp (#1, offline
-    // pathq from three fall spots), and the top of the ramp (#0, user .gps).
-    G3D::Vector3 const BFD_FPOOL_RAMP_FOOT(-746.7f, -10.9f, -35.2f);
-    G3D::Vector3 const BFD_FPOOL_RAMP_TOP(-740.39f, -2.38f, -31.28f);
-    // Wedges before the climb gives up and stalls the run.
-    constexpr uint32 BFD_FPOOL_MAX_WEDGES = 3;
-
-    // The floor under a bot: the first collision BELOW it (VMAP ignores liquid).
-    float FloorUnder(Player* bot)
-    {
-        return bot->GetMapHeight(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ() + 1.0f);
-    }
-
-    bool InForgottenPool(Player* bot)
-    {
-        DcPoolExit::Pool const& pool = DcBlackfathomDeeps::ForgottenPool();
-        // The box first: this runs on every tick of every BFD leader.
-        if (!DcPoolExit::InBox(pool, bot->GetPositionX(), bot->GetPositionY()))
-            return false;
-        float const floorZ = FloorUnder(bot);
-        if (floorZ <= INVALID_HEIGHT)
-            return false;
-        // The terrain's answer: Player::IsInWater is the flag a client's movement sets, never true for a bot.
-        return DcPoolExit::InPool(pool, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), floorZ,
-                                  bot->Unit::IsInWater());
-    }
-
-    bool ForgottenPoolExitDue(Player* bot, AiObjectContext* /*context*/)
-    {
-        return bot && bot->GetMapId() == 48 && bot->IsAlive() && InForgottenPool(bot);
-    }
-
-    // The server's way from the swimmer's own place to the ramp foot; empty where there is none (today's mesh has no
-    // floor under that water, only its surface).
-    std::vector<G3D::Vector3> FloorCorridor(Player* bot)
-    {
-        PathGenerator gen(bot);
-        DcRouteSearch::SetRunWalls(gen, bot);
-        gen.CalculatePath(BFD_FPOOL_RAMP_FOOT.x, BFD_FPOOL_RAMP_FOOT.y, BFD_FPOOL_RAMP_FOOT.z, false);
-        if (!DcRouteSearch::IsWay(gen))
-            return {};
-        Movement::PointsArray const& points = gen.GetPath();
-        return {points.begin(), points.end()};
-    }
-}
-
-DcPoolExit::Pool const& DcBlackfathomDeeps::ForgottenPool()
-{
-    static DcPoolExit::Pool const pool{BFD_FPOOL_MIN_X, BFD_FPOOL_MAX_X, BFD_FPOOL_MIN_Y, BFD_FPOOL_MAX_Y,
-                                       BFD_FPOOL_SURFACE_Z, BFD_FPOOL_MIN_DEPTH,
-                                       BFD_FPOOL_RAMP_FOOT, BFD_FPOOL_RAMP_TOP,
-                                       /*doneRadius*/ 3.0f, /*floorLift*/ 1.5f};
-    return pool;
-}
-
-namespace
-{
-    // The climb out, one tick at a time: build the leg on the first tick, then
-    // drive it with the shared raw-path cursor (the authored RawPath's rules).
-    // Done the moment the bot is out of the pool — the ramp top, a teleport, a
-    // rez — and Blocked (a stall naming the problem) after repeated wedges.
-    ObjectiveArriveResult DriveForgottenPoolExit(Player* bot, AiObjectContext* context,
-                                                 DungeonBossInfo const& /*info*/)
-    {
-        using namespace DcRawPathDrive;
-        PlayerbotAI* botAI = bot ? GET_PLAYERBOT_AI(bot) : nullptr;
-        if (!botAI || !context || bot->GetMapId() != 48)
-            return ObjectiveArriveResult::Done;
-
-        DcRunState& run = DcRun::Of(context);
-        DcPoolExit::Pool const& pool = DcBlackfathomDeeps::ForgottenPool();
-        G3D::Vector3 const pos(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
-
-        if (!InForgottenPool(bot))
-        {
-            if (!run.poolExitLeg.empty())
-            {
-                LOG_INFO("playerbots.dungeonclear",
-                         "[DC:{}] forgotten pool: out of the water at ({:.1f},{:.1f},{:.1f}) -> back to the clear",
-                         bot->GetName(), pos.x, pos.y, pos.z);
-                DcMovement::ResolveEscortConflict(bot);
-            }
-            run.ClearPoolExit();
-            return ObjectiveArriveResult::Done;
-        }
-
-        uint32 const now = getMSTime();
-        // A tick out of the pool never comes here (the event is not due then), so a climb left behind is dropped at the
-        // next fall, or after a fight in the water: its clocks would read as a wedge at once.
-        if (getMSTimeDiff(run.poolExitDriveMs, now) > DungeonEventExecutor::EventStaleGapMs())
-            run.ClearPoolExit();
-        run.poolExitDriveMs = now;
-        if (run.poolExitLeg.empty())
-        {
-            std::vector<G3D::Vector3> const corridor = FloorCorridor(bot);
-            run.poolExitLeg = DcPoolExit::BuildLeg(pool, corridor);
-            run.poolExitCursor = 0;
-            run.poolExitWatch.Reset();
-            ++run.poolExits;
-            run.SetTestExtra("poolExits", std::to_string(run.poolExits), /*numeric*/ true);
-            DcMovement::ResolveEscortConflict(bot);
-            LOG_INFO("playerbots.dungeonclear",
-                     "[DC:{}] forgotten pool: fell in at ({:.1f},{:.1f},{:.1f}) -> swimming {} pts "
-                     "({}) to the ramp (exit {} this run)",
-                     bot->GetName(), pos.x, pos.y, pos.z, run.poolExitLeg.size(),
-                     corridor.empty() ? "no floor corridor, straight" : "floor corridor", run.poolExits);
-        }
-
-        MotionMaster* mm = bot->GetMotionMaster();
-        bool const splineRunning =
-            mm && mm->GetCurrentMovementGeneratorType() == ESCORT_MOTION_TYPE && bot->isMoving();
-        Decision const d = Step(run.poolExitLeg, run.poolExitCursor, pos, pool.doneRadius, splineRunning, now,
-                                run.poolExitWatch);
-        run.poolExitCursor = d.cursor;
-        switch (d.verdict)
-        {
-            case Verdict::Arrived:
-                LOG_INFO("playerbots.dungeonclear", "[DC:{}] forgotten pool: up the ramp -> back to the clear",
-                         bot->GetName());
-                DcMovement::ResolveEscortConflict(bot);
-                run.ClearPoolExit();
-                return ObjectiveArriveResult::Done;
-            case Verdict::InFlight:
-                return ObjectiveArriveResult::Running;
-            case Verdict::OffLeg:
-                // Knocked or dragged off the leg (a fight in the water): rebuild
-                // from where the bot is now.
-                LOG_INFO("playerbots.dungeonclear",
-                         "[DC:{}] forgotten pool: {:.0f}yd off the leg -> rebuilding it",
-                         bot->GetName(), (pos - run.poolExitLeg[run.poolExitCursor]).length());
-                run.poolExitLeg.clear();
-                return ObjectiveArriveResult::Running;
-            case Verdict::Wedged:
-                ++run.poolExitWedges;
-                run.poolExitWatch.Reset();
-                LOG_INFO("playerbots.dungeonclear",
-                         "[DC:{}] forgotten pool: no progress toward point {} (wedge {} of {})",
-                         bot->GetName(), run.poolExitCursor, run.poolExitWedges, BFD_FPOOL_MAX_WEDGES);
-                if (run.poolExitWedges >= BFD_FPOOL_MAX_WEDGES)
-                {
-                    run.ClearPoolExit();
-                    return ObjectiveArriveResult::Blocked;
-                }
-                DcMovement::ResolveEscortConflict(bot);
-                [[fallthrough]];
-            case Verdict::Issue:
-                break;
-        }
-
-        // Spline window from the cursor, Z verbatim (submerged; no navmesh snap).
-        Movement::PointsArray pts;
-        pts.push_back(pos);
-        for (size_t i = run.poolExitCursor;
-             i < run.poolExitLeg.size() && pts.size() < DungeonPathFollower::MAX_SPLINE_WINDOW_POINTS; ++i)
-            pts.push_back(run.poolExitLeg[i]);
-        DcMovement::SplinePath(botAI, pts);
-        return ObjectiveArriveResult::Running;
-    }
 }
 
 void RegisterBlackfathomDeepsEvents(std::vector<DungeonEvent>& out)
@@ -366,18 +169,18 @@ void RegisterBlackfathomDeepsEvents(std::vector<DungeonEvent>& out)
 
     // --- 2. The Sarevess passage, both ways (OBJ(1) key 1, OBJ(2) key 2) -----
     // The Wailing Caverns Serpentis pattern with a swim in place of the jump:
-    // boss-nav delivers the tank to S0 like any boss, the event swims S0->S4,
+    // boss-nav delivers the tank to the lake's end like any boss, the event dives through,
     // stock boss-nav takes it the rest of the way on island #6 (trash +
     // Sarevess, patrol-aware). After the kill the second objective brings the
-    // party back. PERSISTENT for the one-way reason; the RawPath is idempotent
-    // (Done within `arrive` of the last point), the second guard.
+    // party back. PERSISTENT: a rewind would swim it back to the start.
     out.push_back(
         EventBuilder(48, 1, "Swim the passage to Lady Sarevess")
             .Anchored(/*encounterIndex*/ 1)
             .Persistent()
             .PartyWide()
-            .MoveTo(BFD_S0.x, BFD_S0.y, BFD_S0.z, /*radius*/ 3.0f)
-            .RawPath({BFD_S1, BFD_S2, BFD_S3, BFD_S4}, /*arriveRadius*/ 4.0f).Swim()
+            .MoveTo(BFD_PASSAGE_LAKE.x, BFD_PASSAGE_LAKE.y, BFD_PASSAGE_LAKE.z, /*radius*/ 3.0f)
+            .MoveTo(BFD_PASSAGE_FLOOR.x, BFD_PASSAGE_FLOOR.y, BFD_PASSAGE_FLOOR.z, /*radius*/ 3.0f)
+            .MoveTo(BFD_PASSAGE_CHAMBER.x, BFD_PASSAGE_CHAMBER.y, BFD_PASSAGE_CHAMBER.z, /*radius*/ 4.0f)
             .Build());
 
     out.push_back(
@@ -385,8 +188,9 @@ void RegisterBlackfathomDeepsEvents(std::vector<DungeonEvent>& out)
             .Anchored(/*encounterIndex*/ 2)
             .Persistent()
             .PartyWide()
-            .MoveTo(BFD_S4.x, BFD_S4.y, BFD_S4.z, /*radius*/ 3.0f)
-            .RawPath({BFD_S3, BFD_S2, BFD_S1, BFD_S0}, /*arriveRadius*/ 4.0f).Swim()
+            .MoveTo(BFD_PASSAGE_CHAMBER.x, BFD_PASSAGE_CHAMBER.y, BFD_PASSAGE_CHAMBER.z, /*radius*/ 3.0f)
+            .MoveTo(BFD_PASSAGE_FLOOR.x, BFD_PASSAGE_FLOOR.y, BFD_PASSAGE_FLOOR.z, /*radius*/ 3.0f)
+            .MoveTo(BFD_PASSAGE_LAKE.x, BFD_PASSAGE_LAKE.y, BFD_PASSAGE_LAKE.z, /*radius*/ 4.0f)
             .Build());
 
     // --- 3. Light the Fires of Aku'mai (OBJ(3) key 7, before Aku'mai) --------
@@ -420,51 +224,31 @@ void RegisterBlackfathomDeepsEvents(std::vector<DungeonEvent>& out)
             .WaitForGOState(BFD_GO_PORTAL, GO_STATE_ACTIVE, /*timeout*/ 60000, /*search*/ 60.0f)
             .Build());
 
-    // --- 4. Climb out of the Forgotten Pool (conditional, event 8) -----------
-    // Fires whenever the tank is in the pool; the condition going false (up the
-    // ramp) is the only "done", so a second fall re-arms it. Steps own movement
-    // (the hook issues its own spline). PanelAfterBoss, never PanelBeforeBoss:
-    // a Repeatable event never latches, so a BeforeBoss gate would hold the
-    // pull at Kelris forever ([[dc-panelbeforeboss-repeatable-permanent-hold]]).
-    out.push_back(
-        EventBuilder(48, DcBlackfathomDeeps::EVENT_POOL_EXIT, "Climb out of the Forgotten Pool")
-            .Conditional(&ForgottenPoolExitDue)
-            .Repeatable()
-            .StepsOwnMovement()
-            .PanelAfterBoss(DcBlackfathomDeeps::NPC_LORGUS_JETT)
-            .Custom(DcBlackfathomDeeps::HOOK_POOL_EXIT)
-                .Timeout(DcBlackfathomDeeps::POOL_EXIT_TIMEOUT_MS)
-            .Build());
-}
-
-void RegisterBlackfathomDeepsHooks(ObjectiveHookRegistry::HookTable& out)
-{
-    ObjectiveHookRegistry::AddHook(out, DcBlackfathomDeeps::HOOK_POOL_EXIT, &DriveForgottenPoolExit);
 }
 
 // --- roster patch ----------------------------------------------------------
 // Four travel OBJECTIVES, each sharing its ordering key with the boss it
 // precedes (the objective-before-boss tie-break runs it first); every kept
 // boss keeps its DungeonEncounter bit and position. Old Serra'kis (bit 5) is
-// removed — see the header. Final order:
+// optional — see the header. Final order:
 //   0 jump puzzle -> Ghamoo-ra | 1 dive -> Sarevess | 2 swim back -> Gelihast |
-//   3 Lorgus (live spawn) | 6 Kelris | 7 fires -> Aku'mai.
+//   3 Lorgus (live spawn) | 5 Serra'kis | 6 Kelris | 7 fires -> Aku'mai.
 void RegisterBlackfathomDeepsRoster(std::vector<BossRosterPatch>& t)
 {
     using namespace DcRoster;
 
     BossRosterPatch p;
     p.mapId = 48;
-    p.remove = { BFD_NPC_SERRAKIS };
+    p.optional = { BFD_NPC_SERRAKIS };
     p.add = {
         MakeObjective(OBJ(0), /*encounterIndex*/ 0, 48, "Cross the jump puzzle",
                       BFD_TAKEOFF_X, BFD_TAKEOFF_Y, BFD_TAKEOFF_Z, /*arriveRadius*/ 4.0f,
                       /*gateEntry*/ 0, /*hook*/ 0, /*eventId*/ 6),
         MakeObjective(OBJ(1), /*encounterIndex*/ 1, 48, "Dive into the passage to Lady Sarevess",
-                      BFD_S0.x, BFD_S0.y, BFD_S0.z, /*arriveRadius*/ 6.0f,
+                      BFD_PASSAGE_LAKE.x, BFD_PASSAGE_LAKE.y, BFD_PASSAGE_LAKE.z, /*arriveRadius*/ 6.0f,
                       /*gateEntry*/ 0, /*hook*/ 0, /*eventId*/ 1),
         MakeObjective(OBJ(2), /*encounterIndex*/ 2, 48, "Swim back to the Pool of Ask'ar",
-                      BFD_S4.x, BFD_S4.y, BFD_S4.z, /*arriveRadius*/ 6.0f,
+                      BFD_PASSAGE_CHAMBER.x, BFD_PASSAGE_CHAMBER.y, BFD_PASSAGE_CHAMBER.z, /*arriveRadius*/ 6.0f,
                       /*gateEntry*/ 0, /*hook*/ 0, /*eventId*/ 2),
         MakeObjective(OBJ(3), /*encounterIndex*/ 7, 48, "Light the Fires of Aku'mai",
                       BFD_FIRES_X, BFD_FIRES_Y, BFD_FIRES_Z, /*arriveRadius*/ 8.0f,

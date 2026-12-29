@@ -70,7 +70,8 @@ namespace
         EachMember(bot, [&](Player* member)
         {
             if (route == Route::None &&
-                DcEngageGeometry::ReachForFight(member, creature) != DcStuckCombatRules::Reach::None)
+                DcEngageGeometry::ReachForFight(member, creature, nullptr, nullptr, /*asApproach*/ true) !=
+                    DcStuckCombatRules::Reach::None)
                 route = Route::Some;
         });
         return route;

@@ -6,9 +6,12 @@
 #include "DungeonClearActions.h"
 #include "Ai/Dungeon/DungeonClear/Action/DcWipeActions.h"
 #include "Ai/Dungeon/DungeonClear/Data/HealLeashRegistry.h"
+#include "Ai/Awareness/Awareness.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcAwayTable.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcHazard.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
+#include "Ai/Steering/BreathRules.h"
+#include "Mgr/Move/BotMotion.h"
 #include "TestRun/DcTestRunManager.h"
 
 #include <algorithm>
@@ -17,6 +20,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -80,7 +84,6 @@
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearUtil.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
 #include "Ai/Dungeon/DungeonClear/Util/NavmeshSnap.h"
-#include "Ai/Dungeon/DungeonClear/Util/SwimPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Value/DungeonClearStateValues.h"
 #include "Playerbots.h"
 #include "PullStrategy.h"
@@ -412,6 +415,88 @@ namespace DcActionShared
             if (uint32 const passed =
                     DcSectionRules::OnBossDown(run.section, number, static_cast<uint32>(model.sections.size())))
                 EventLog::DungeonRun(owner, runMap, "section", passed);
+    }
+
+    bool GiveUpOptionalBoss(PlayerbotAI* ownerAI, Map* map, DcOptionalBossRules::Lost lost)
+    {
+        char const* const word = DcOptionalBossRules::RowWord(lost);
+        if (!word || !ownerAI || !map)
+            return false;
+        DcRunState& run = DcRun::Of(ownerAI);
+        uint32 const entry = run.optionalBoss.entry;
+        if (!run.enabled || !entry)
+            return false;
+
+        AiObjectContext* const context = ownerAI->GetAiObjectContext();
+        Player* const owner = ownerAI->GetBot();
+        uint32 const runMap = run.runMap ? run.runMap : map->GetId();
+        context->GetValue<std::unordered_set<uint32>&>(DcKey::Skipped)->Get().insert(entry);
+        DcOptionalBossRules::Aim(run.optionalBoss, 0);
+        if (run.selectedBossEntry == entry)
+            run.selectedBossEntry = 0u;
+        EventLog::DungeonRun(owner, runMap, word, entry, 1);
+        LOG_INFO("playerbots.dungeonclear", "[DC:{}] optional boss {} given up ({}) -> the run goes on",
+                 owner->GetName(), entry, word);
+
+        // Its section is passed as one whose boss fell: the row comes with the party's next pull
+        std::vector<DungeonBossInfo> const bosses =
+            context->GetValue<std::vector<DungeonBossInfo>>(DcKey::DungeonBosses)->Get();
+        DcSectionRules::Model const model = DcSectionRules::Build(
+            DcSectionPoints::Points(runMap, bosses, sObjectMgr->GetDungeonEncounterList(runMap, map->GetDifficulty())),
+            DcSectionRules::Pos{}, {});
+        for (DungeonBossInfo const& info : bosses)
+            if (info.entry == entry)
+                if (uint32 const passed =
+                        DcSectionRules::OnBossDown(run.section, model.SectionOfBoss(info.encounterIndex),
+                                                   static_cast<uint32>(model.sections.size())))
+                    EventLog::DungeonRun(owner, runMap, "section", passed);
+        return true;
+    }
+
+    void PrepareBreath(Player* leader, Creature const* boss)
+    {
+        // Every water-breathing means lasts for minutes, and the way down begins within this of the boss
+        constexpr float NEAR_YARDS = 60.0f;
+        constexpr uint32 LOOK_MS = 1000;
+
+        Group* const group = leader->GetGroup();
+        DcRunState& run = DcRun::Of(GET_PLAYERBOT_AI(leader));
+        uint32 const now = std::max<uint32>(getMSTime(), 1u);
+        if (!group || !boss || !boss->IsAlive() || leader->IsInCombat() ||
+            (run.breathLookMs && getMSTimeDiff(run.breathLookMs, now) < LOOK_MS) ||
+            leader->GetExactDist(boss) > NEAR_YARDS || !boss->IsUnderWater())
+            return;
+        run.breathLookMs = now;
+
+        std::vector<Player*> members;
+        std::vector<float> dealers;
+        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+        {
+            Player* const member = ref->GetSource();
+            if (!member || !member->IsInWorld() || member->GetMap() != leader->GetMap() || !member->IsAlive())
+                continue;
+            PlayerbotAI* const memberAI = GET_PLAYERBOT_AI(member);
+            if (!PlayerbotAI::IsTank(member) && !PlayerbotAI::IsHeal(member))
+                dealers.push_back(Awareness::FightSeconds(memberAI));
+            if (memberAI && member->GetExactDist(boss) <= NEAR_YARDS)
+                members.push_back(member);
+        }
+        if (dealers.empty())
+            dealers.push_back(Awareness::FightSeconds(GET_PLAYERBOT_AI(leader)));
+        float const seconds = DcOptionalBossRules::FightSeconds(dealers, boss->GetCreatureTemplate()->ModHealth);
+        float const depth = std::max(boss->GetLiquidData().Level - boss->GetPositionZ(), 0.0f);
+        for (Player* const member : members)
+        {
+            PlayerbotAI* const memberAI = GET_PLAYERBOT_AI(member);
+            std::optional<uint32> const full = member->GetFullBreath();
+            if (!full || !BotMotion::HasBreathMeans(*member))
+                continue;
+            Breath::Piece const dive{true, depth, 1u};
+            uint32 const air = Breath::AirMs(std::span<Breath::Piece const>(&dive, 1), member->GetSpeed(MOVE_SWIM),
+                                             static_cast<uint32>(seconds * IN_MILLISECONDS), true);
+            if (Breath::TakesBefore(air, *full, member->GetBreathLeft().value_or(*full), member->IsUnderWater()))
+                BotMotion::TakeBreath(*memberAI, *member, "breath_long");
+        }
     }
 
     void WriteBossRow(Map* map, uint32 completedMask, std::list<DungeonEncounter const*> const* encounters,

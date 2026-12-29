@@ -38,7 +38,6 @@ namespace DungeonClearApproach
         StuckRecover,        // posStuckTicks >= stuckTickLimit
         Pursue,              // live boss in LOS+range, pursuit latch not tripped
         FarFromPolyRecover,  // no path, wedged off the navmesh — nudge onto it
-        Swim,                // no path / dead-end, water lies between — swim leg
         Stall,               // no navigable route / route dead-ends short
         OffPathRebuild,      // drifted off the corridor past the tick budget
         RebuildAndYield,     // hop done but already inside engage range — rebuild
@@ -68,7 +67,6 @@ namespace DungeonClearApproach
         // --- long-path state ---
         bool  pathReachable    = true;
         bool  startFarFromPoly = false;     // wedged off the navmesh
-        bool  waterBetween     = false;     // a swim leg could span the gap
         bool  offPath          = false;     // off the corridor past OFF_PATH_TICK_LIMIT
 
         // --- post-NextHop / hop cluster ---

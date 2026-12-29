@@ -469,10 +469,6 @@ bool DcOnAction::Execute(Event event)
     // The breadcrumb trail is part of the pull context already cleared by
     // ResetPullTransient above.
     context->GetValue<DungeonFollowerState&>(DcKey::FollowerState)->Get() = DungeonFollowerState{};
-    // Drop any active submerged swim leg so a stale 3D route can't resume on the
-    // next run (the drive path also self-invalidates, but this is the clean
-    // teardown alongside the rest of the run state).
-    context->GetValue<DungeonClearSwimState&>(DcKey::SwimState)->Get().Reset();
 
     std::optional<DungeonBossInfo> next = AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);
     std::string const target = next.has_value() ? next->name : "the next boss";
@@ -1475,7 +1471,10 @@ bool DcDoorStandAction::Execute(Event event)
 bool DcDoorStandAction::ExecuteNoWay(Event event, DcRunState& run)
 {
     uint32 const entry = run.way.target;
-    if (run.way.stand.looked)
+    bool const givenUp =
+        run.way.stand.looked && run.optionalBoss.entry == entry &&
+        DcActionShared::GiveUpOptionalBoss(botAI, bot->GetMap(), DcOptionalBossRules::Lost::NoWay);
+    if (run.way.stand.looked && !givenUp)
     {
         LOG_INFO("playerbots.dungeonclear", "[DC:{}] stand: still no way to boss {} after a return -> run ended",
                  bot->GetName(), entry);
