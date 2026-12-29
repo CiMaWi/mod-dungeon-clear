@@ -75,13 +75,12 @@ namespace DcTestRunRecord
     // stamped on at the instant of the transition.
     struct DeathEntry
     {
-        std::uint32_t t = 0;
+        std::uint32_t t = 0;       // when they died, not when the monitor saw it
         std::string name;          // who died
         std::string opponent;      // what was on the party; "" if out of combat
         std::uint32_t opponentEntry = 0;
         bool onBoss = false;       // opponent is a roster/flagged boss
-        // The killing blow, as the core's hooks saw it (DcDeathWatch); all empty
-        // when they saw none.
+        // The killing blow, as the core's hooks saw it (DcDeathWatch).
         std::string killer;        // "" when nobody dealt it (a fall, lava)
         std::uint32_t killerEntry = 0;
         std::uint32_t killerSpell = 0;     // 0 for a plain swing
@@ -203,7 +202,9 @@ namespace DcTestRunRecord
         // 16: added deaths[].killer* / blow / victimAction, bossFights and
         //     encounterActions (WPE13b). An empty encounterActions says the map
         //     has no strategy; before 16 it says nothing.
-        std::uint32_t schema = 16;
+        // 17: deaths holds every death on the run's map. Before, a member raised
+        //     again within the second was missing: older counts are too low.
+        std::uint32_t schema = 17;
         std::string runId;
         std::string planId;       // owning `.dc test plan`, "" for ad-hoc runs
         std::string dungeon;      // registry token
