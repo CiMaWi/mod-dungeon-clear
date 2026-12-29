@@ -5,6 +5,7 @@
 
 #include "gtest/gtest.h"
 
+#include <array>
 #include <cmath>
 #include <initializer_list>
 #include <string>
@@ -449,9 +450,11 @@ TEST(DungeonEventBlackfathom, AnOptionalBossIsGivenUpAtTheSecondRise)
         EXPECT_EQ(std::string(RowWord(lost)).rfind("gave_up ", 0), 0u);
     EXPECT_EQ(RowWord(Lost::None), nullptr);
 
-    // Three dealers share the fight; a party without any counts as one
-    EXPECT_FLOAT_EQ(FightSeconds(12.0f, 5.0f, 3), 20.0f);
-    EXPECT_FLOAT_EQ(FightSeconds(12.0f, 0.5f, 0), 12.0f);
+    // One length for the whole party: its dealers' rates add up, and a slow one hardly shortens the fight
+    EXPECT_FLOAT_EQ(FightSeconds(std::array{12.0f, 12.0f, 12.0f}, 5.0f), 20.0f);
+    EXPECT_FLOAT_EQ(FightSeconds(std::array{10.0f, 40.0f}, 4.0f), 32.0f);
+    EXPECT_FLOAT_EQ(FightSeconds(std::array{12.0f}, 0.5f), 12.0f);
+    EXPECT_FLOAT_EQ(FightSeconds({}, 5.0f), 0.0f);
 }
 
 TEST(DungeonEventBlackfathom, BuilderStampsPartyWideAndLastMovementOntoSteps)

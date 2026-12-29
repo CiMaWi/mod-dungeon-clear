@@ -469,17 +469,21 @@ namespace DcActionShared
         run.breathLookMs = now;
 
         std::vector<Player*> members;
-        uint32 dealers = 0;
+        std::vector<float> dealers;
         for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
         {
             Player* const member = ref->GetSource();
             if (!member || !member->IsInWorld() || member->GetMap() != leader->GetMap() || !member->IsAlive())
                 continue;
+            PlayerbotAI* const memberAI = GET_PLAYERBOT_AI(member);
             if (!PlayerbotAI::IsTank(member) && !PlayerbotAI::IsHeal(member))
-                ++dealers;
-            if (GET_PLAYERBOT_AI(member) && member->GetExactDist(boss) <= NEAR_YARDS)
+                dealers.push_back(Awareness::FightSeconds(memberAI));
+            if (memberAI && member->GetExactDist(boss) <= NEAR_YARDS)
                 members.push_back(member);
         }
+        if (dealers.empty())
+            dealers.push_back(Awareness::FightSeconds(GET_PLAYERBOT_AI(leader)));
+        float const seconds = DcOptionalBossRules::FightSeconds(dealers, boss->GetCreatureTemplate()->ModHealth);
         float const depth = std::max(boss->GetLiquidData().Level - boss->GetPositionZ(), 0.0f);
         for (Player* const member : members)
         {
@@ -488,8 +492,6 @@ namespace DcActionShared
             if (!full || !BotMotion::HasBreathMeans(*member))
                 continue;
             Breath::Piece const dive{true, depth, 1u};
-            float const seconds = DcOptionalBossRules::FightSeconds(
-                Awareness::FightSeconds(memberAI), boss->GetCreatureTemplate()->ModHealth, dealers);
             uint32 const air = Breath::AirMs(std::span<Breath::Piece const>(&dive, 1), member->GetSpeed(MOVE_SWIM),
                                              static_cast<uint32>(seconds * IN_MILLISECONDS), true);
             if (Breath::TakesBefore(air, *full, member->GetBreathLeft().value_or(*full), member->IsUnderWater()))

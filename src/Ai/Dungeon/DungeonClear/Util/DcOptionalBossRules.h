@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <span>
 
 // The game-free half of an optional boss (DungeonBossInfo::optional, water-movement WM17b): the party tries it once.
 // The first attempt that fails puts it on the run's skip set, and the run goes on to the next boss; it never ends the
@@ -73,11 +74,14 @@ namespace DcOptionalBossRules
         return ++attempt.rises >= kRises ? Lost::Air : Lost::None;
     }
 
-    // The seconds a fight with a boss is expected to last: the bot's own seconds for a usual creature, for a creature
-    // of `health` times the usual health that `dealers` members share
-    inline float FightSeconds(float ownSeconds, float health, uint32_t dealers)
+    // The seconds the party's fight with a boss of `health` times the usual health is expected to last: one length for
+    // all its members. `ownSeconds`: what each member that deals the damage needs for a usual creature alone
+    inline float FightSeconds(std::span<float const> ownSeconds, float health)
     {
-        return ownSeconds * std::max(health, 1.0f) / static_cast<float>(std::max(dealers, 1u));
+        float creaturesPerSecond = 0.0f;
+        for (float const seconds : ownSeconds)
+            creaturesPerSecond += 1.0f / std::max(seconds, 1.0f);
+        return creaturesPerSecond > 0.0f ? std::max(health, 1.0f) / creaturesPerSecond : 0.0f;
     }
 }  // namespace DcOptionalBossRules
 
