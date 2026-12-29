@@ -13,6 +13,7 @@
 class Map;
 class Player;
 class Unit;
+struct DcOwnState;
 struct DcRunState;
 
 // The IMPERATIVE half of an Oculus flight leg: the drake mover, the landing probe
@@ -45,7 +46,7 @@ namespace DcFlightLeg
     // Once per drake (latched on its GUID): the packet-only client-control hand-off
     // zone_borean_tundra uses "to make the waypoints function", pathfinding off on
     // the base, and a log of the fly flags it arrived with.
-    void PrepareBase(Player* bot, Unit* base, DcRunState& st);
+    void PrepareBase(Player* bot, Unit* base, DcOwnState& mine);
 
     enum class Move : uint8
     {
@@ -57,7 +58,7 @@ namespace DcFlightLeg
     // Point-move the drake to (x, y, z). Re-issues the same point only after
     // MOVE_REISSUE_MS, or at once if the drake has stopped short of it. Writes the
     // fly flags (FLYING included, which selects MOVE_FLIGHT speed) on every issue.
-    Move MoveBase(Player* bot, Unit* base, DcRunState& st, float x, float y, float z);
+    Move MoveBase(Player* bot, Unit* base, DcRunState& st, DcOwnState& mine, float x, float y, float z);
 
     // Nearest navmesh point within SNAP_RADIUS x SNAP_VERT.
     bool SnapOnMesh(Map const* map, float x, float y, float z, DcOculusFlight::Vec& out);

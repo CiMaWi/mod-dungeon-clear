@@ -742,10 +742,11 @@ bool DcOwnFight::Refuses(PlayerbotAI* botAI)
     if (!map || !map->IsDungeon())
         return false;
     DcRunState const& run = DcRun::Of(botAI);
+    DcOwnState const& mine = DcRun::Own(botAI);
     DcOwnFightRules::Facts facts;
     facts.inInstance = true;
-    facts.walkingOut = run.exit && run.exit->instanceId == map->GetInstanceId();
-    facts.ownerAway = run.away.sinceMs && DcWipeRules::AwayOwnerLive(run.away, map->GetInstanceId(), getMSTime(),
+    facts.walkingOut = mine.exit && mine.exit->instanceId == map->GetInstanceId();
+    facts.ownerAway = mine.away.sinceMs && DcWipeRules::AwayOwnerLive(mine.away, map->GetInstanceId(), getMSTime(),
                                                                      DcWipe::RecoveryMs(bot));
     if (!facts.walkingOut && !facts.ownerAway)
     {

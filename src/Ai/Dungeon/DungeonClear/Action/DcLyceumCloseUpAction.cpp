@@ -49,7 +49,7 @@ namespace
         if (!bot || !botAI || bot->isDead() || bot->GetMapId() != DcBlackrockDepths::MAP_ID)
             return v;
 
-        DcRunState& st = DcRun::Of(botAI);
+        DcOwnState& mine = DcRun::Own(botAI);
         // A running clear only (a paused or finished one hands the bot back), a
         // member that is not the tank, both in the room, both in this instance.
         Player* tank = botAI->GetAiObjectContext()->GetValue<Player*>(DcKey::PartyTank)->Get();
@@ -57,20 +57,20 @@ namespace
             tank->GetInstanceId() != bot->GetInstanceId() || DcLeaderSignal::IsDungeonClearLeader(bot) ||
             !InRoom(bot) || !InRoom(tank))
         {
-            st.lyceumCloseUpMs = 0;
+            mine.lyceumCloseUpMs = 0;
             return v;
         }
 
         v.verdict = DcLyceumCloseUp::Decide(bot->GetPositionX(), bot->GetPositionY(), tank->GetPositionX(),
-                                            tank->GetPositionY(), st.lyceumCloseUpMs != 0);
+                                            tank->GetPositionY(), mine.lyceumCloseUpMs != 0);
         if (!v.verdict.close)
         {
-            st.lyceumCloseUpMs = 0;
+            mine.lyceumCloseUpMs = 0;
             return v;
         }
-        v.fresh = st.lyceumCloseUpMs == 0;
+        v.fresh = mine.lyceumCloseUpMs == 0;
         if (v.fresh)
-            st.lyceumCloseUpMs = getMSTime() ? getMSTime() : 1u;
+            mine.lyceumCloseUpMs = getMSTime() ? getMSTime() : 1u;
         v.dist = bot->GetExactDist2d(tank);
         v.z = tank->GetPositionZ();
         return v;
@@ -113,7 +113,7 @@ bool DungeonClearLyceumCloseUpAction::Execute(Event /*event*/)
                   /*react*/ false, /*normal_only*/ false, /*exact_waypoint*/ false,
                   MovementPriority::MOVEMENT_COMBAT))
     {
-        st.lyceumCloseUpMs = 0;
+        DcRun::Own(botAI).lyceumCloseUpMs = 0;
         return false;
     }
 

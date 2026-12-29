@@ -528,7 +528,7 @@ namespace DcActionShared
             PlayerbotAI* const memberAI = member ? GET_PLAYERBOT_AI(member) : nullptr;
             if (!memberAI)
                 continue;
-            DcAwayOwner& away = DcRun::Of(memberAI).away;
+            DcAwayOwner& away = DcRun::Own(memberAI).away;
             if (DcWipeRules::AwayOwnerLive(away, map->GetInstanceId(), now, DcWipe::RecoveryMs(member)) &&
                 DcWipeRules::NoteAwayCredit(away, map->GetInstanceId(), completedMask, creditedBits))
                 ++kept;
@@ -593,6 +593,7 @@ namespace DcActionShared
         // in lockstep. See DcRunState. The pull preference/bool + daze revoke below
         // are deliberately separate (their pre-run lifetime differs).
         DcRun::Of(ctx).Reset();
+        DcRun::Own(ctx) = {};
         if (bot && wasEnabled)
         {
             if (DcRunRowRules::NeedsCause(end) && !(cause && *cause))

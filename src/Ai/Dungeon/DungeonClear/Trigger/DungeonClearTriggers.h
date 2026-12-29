@@ -152,7 +152,7 @@ public:
 };
 
 // Every member bot after a finished run (dungeons WD3a): active while the run's end
-// has handed this bot a way out of the instance (DcRunState::exit). One state read;
+// has handed this bot a way out of the instance (DcOwnState::exit). One state read;
 // DungeonClearLeaveInstanceAction checks the rest.
 class DungeonClearLeaveInstanceTrigger : public Trigger
 {

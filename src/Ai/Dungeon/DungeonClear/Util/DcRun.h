@@ -8,6 +8,7 @@
 
 #include "AiObjectContext.h"
 #include "PlayerbotAI.h"
+#include "Ai/Dungeon/DungeonClear/DcOwnState.h"
 #include "Ai/Dungeon/DungeonClear/DcRunState.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 
@@ -28,6 +29,17 @@ namespace DcRun
     inline DcRunState& Of(PlayerbotAI* botAI)
     {
         return Of(botAI->GetAiObjectContext());
+    }
+
+    // The asking bot's own part of the run (DcOwnState): always this bot's own value.
+    inline DcOwnState& Own(AiObjectContext* ctx)
+    {
+        return ctx->GetValue<DcOwnState&>(DcKey::OwnState)->Get();
+    }
+
+    inline DcOwnState& Own(PlayerbotAI* botAI)
+    {
+        return Own(botAI->GetAiObjectContext());
     }
 
     // Is this a raid run? Reads the caller's own run state — meaningful on the

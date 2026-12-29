@@ -427,7 +427,7 @@ bool DcOnAction::Execute(Event event)
 
     // Reset transient state and enable. A way out left from an earlier run's end
     // (dungeons WD3a) does not survive a new run.
-    DcRun::Of(context).exit.reset();
+    DcRun::Own(context).exit.reset();
     DcRun::Of(context).enabled = true;
     if (movedDrain)
         DcRun::Of(context).drain = true;

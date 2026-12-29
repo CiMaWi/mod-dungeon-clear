@@ -79,8 +79,6 @@ struct DcTestExtra
     bool numeric = false;
 };
 
-struct DcExitWalk;  // Util/DcExitWalk.h
-
 namespace DcNoFightRules
 {
 struct Memory;  // Util/DcNoFightRules.h
@@ -125,11 +123,10 @@ struct DcRunState
 
     // What the party inside does about its members away (DcWipe::AskAway), asked anew every kAwayAskMs. On the owner
     // `awayAnswer`: Wait holds its rungs that go to a fight (the multiplier), Leave takes the party out; `awayStopped`:
-    // it stands still for this wait. On another member `ownerLeft`: the owner left and ended the run.
+    // it stands still for this wait.
     uint32 awayAskedMs = 0;
     DcWipeRules::Answer awayAnswer = DcWipeRules::Answer::GoOn;
     bool awayStopped = false;
-    bool ownerLeft = false;
 
     // Short human phrase describing WHY the run is paused, for the status panel to
     // tell a manual `dc pause` apart from a door auto-pause. Set at each pause site
@@ -339,9 +336,8 @@ struct DcRunState
     // What holds the leader, for the log (dungeons WF1a, Util/DcHoldTrace.h).
     DcHoldTraceRules::Watch holdTrace;
     // The creatures nobody can reach that the party leaves alone (dungeons WF1b, Util/DcNoFight.h), on the run's owner;
-    // null until a member was in combat. And each bot's own clock of its look at them.
+    // null until a member was in combat.
     std::shared_ptr<DcNoFightRules::Memory> noFight;
-    uint32 noFightTickMs = 0;
 
     // === a fight that never ends (dungeons WD17, DcStuckCombatRules) ==============
     // The party's force-clears at the run's point (any member's, kept on the run's owner): the bound writes one
@@ -358,15 +354,6 @@ struct DcRunState
     // time is not taken from the loot's.
     uint32 finalFightHoldSinceMs = 0;
 
-    // === leaving the instance (every member bot, dungeons WD3a) ===================
-    // Set on each member bot of an all-bot party by DungeonClearDisableOnClearedAction
-    // AFTER the run's Reset, so the run's end hands its members a way out; read by
-    // the `dungeon clear leave instance` trigger (non-null = leaving) and its
-    // action, and by DcStrategyGate's strip, which writes the `leave` row once the
-    // member stands outside. Held by pointer so this header stays light; Reset() and
-    // `dc on` clear it, and it is bound to the instance id it was set in.
-    std::shared_ptr<DcExitWalk> exit;
-
     // === the party's way out (owner-owned, dungeons WD25-i, WD.39) ===================
     // The leg from the last boss to the door the leader chose once: set by DungeonClearDisableOnClearedAction, read
     // by NextDungeonBossValue (the door's anchor is the run's target while Walking) and by the all-cleared trigger.
@@ -374,24 +361,14 @@ struct DcRunState
     DcWalkOutRules::Leg wayOut;
 
     // === a wipe (dungeons WD3b, Util/DcWipeRules.h) ================================
-    // `wipe`: this member's way back after its party died, on its own state (a ghost walks on another map's thread
-    // than the run's owner). Set by the first body that sees the wipe (DcWipe::NoteBody), read by the "find corpse"
-    // override (the walk to the entrance), the `dungeon clear wipe recovery` rung (risen inside) and DcStrategyGate's
-    // strip, which keeps the run of a member in recovery. `wipeHold`/`wipeCount`: the owner's hold until the retry and
-    // the run's wipes per place. All cleared by Reset() (`dc on`/`dc off`, the run's end); the end of a run at its
-    // second wipe sets the members' `wipe` again after that reset.
-    DcWipeRecovery wipe;
+    // `wipeHold`/`wipeCount`: the owner's hold until the retry and the run's wipes per place. Cleared by Reset()
+    // (`dc on`/`dc off`, the run's end). Each member's own way back is DcOwnState::wipe.
     DcWipeHold wipeHold;
     DcWipeRules::Count wipeCount;
     // A raid's tries per boss (PvE development WPE40), and the lowest health percent of a boss in the current or last
     // fight (DcRunStop::NoteFights). Both on the run's owner; the tries move with the run.
     std::vector<DcWipeRules::BossTries> raidTries;
     uint32 bossLeftPct = DcWipeRules::kUntouchedPct;
-    // `away` (dungeons WD19): the run's owner away on its own way back (a death short of a wipe), on this member's own
-    // state: stamped by the owner's body on the members on its map before it releases (or by a member risen alone
-    // with no owner inside), cleared by the owner when it rises inside; a member alive inside past its bound leaves.
-    DcAwayOwner away;
-
     // === Blackwing Lair — Razorgore's orb and egg run (leader-owned) =============
     // The one encounter DC orchestrates from INSIDE a raid fight (see
     // DungeonEvent::encounterActive). All of it is the leader's; the runner GUID is
@@ -562,33 +539,6 @@ struct DcRunState
     uint32 horEscapeIdleMs = 0;
     bool   horEscapeReachedStand = false;
 
-    // THE PER-FOLLOWER ADVANCE LATCH (DcHorEscape::DecideFollow). Set when this
-    // bot is further from the party's stand point than STAND_LEAVE_LEASH,
-    // cleared when it gets inside STAND_LEASH — the same Schmitt pair the driver
-    // uses on the tank, and for the same reason: without the hysteresis the rung
-    // hands the tick back to MoveChase halfway through a 136yd leg and the bot
-    // is walked back onto the add it left.
-    bool   horFollowAdvancing = false;
-
-    // --- Blackrock Depths: the Iron Hall's safe-spot hop (map 230) -------------
-    //
-    // The hop in flight (DungeonClearIronHallSafeSpot): where this bot is going
-    // and when it set off (0 = none). While it is set the rung keeps the tick and
-    // the follow-tank clamp holds, so neither MoveChase nor the follow can turn
-    // the bot round halfway and park it back in the fire.
-    float  ironHallHopX = 0.0f;
-    float  ironHallHopY = 0.0f;
-    uint32 ironHallHopMs = 0;
-    // When this bot was first seen standing still in the fire (0 = it is not).
-    uint32 ironHallStillMs = 0;
-
-    // --- Blackrock Depths: the Lyceum close-up (map 230) ----------------------
-    //
-    // When this bot started walking back inside DcLyceumCloseUp::CLOSE_TO of its
-    // tank (0 = it is not closing up). The latch is the hysteresis: begun past
-    // LEASH, the walk runs until CLOSE_TO, not until the bot crosses LEASH again.
-    uint32 lyceumCloseUpMs = 0;
-
     // --- The Culling of Stratholme: the ten waves (map 595) ------------------
     //
     // ONE CLOCK AND ONE STATE ID, which is all this phase needs — and the reason
@@ -649,24 +599,6 @@ struct DcRunState
     uint32 ocMusterSinceMs = 0;
     uint32 ocLandWaitSinceMs = 0;
     uint32 ocLastRegroupMs = 0;
-
-    // --- The Oculus: this member's drake (map 578, on EVERY member) ------------
-    ObjectGuid ocBaseGuid;             // the drake PrepareBase last set up
-    uint32 ocMountIssuedMs = 0;        // the Call cast went out (the settle clock)
-    uint32 ocMasterWaitSinceMs = 0;    // a master holding its own mount for its members, since
-    uint32 ocEssenceWaitSinceMs = 0;   // on Drakos's ring without an essence, since (GIVER_WAIT_MS)
-    uint32 ocLegSeq = 0;               // the plan leg this member's cursor belongs to
-    uint8  ocLegDest = 0xFF;
-    uint8  ocLegPhase = 0;
-    bool   ocLegPadCentre = false;     // re-planned onto lane 0 after PAD_FALLBACK_MS
-    uint8  ocLegCount = 0;
-    uint8  ocLegCursor = 0;
-    float  ocLegWp[18]{};              // up to six waypoints, x y z
-    uint32 ocLegArrivedMs = 0;
-    uint32 ocProgressMs = 0;           // when the drake last moved LEG_PROGRESS_YD
-    float  ocProgressX = 0.0f, ocProgressY = 0.0f, ocProgressZ = 0.0f;
-    bool   ocStallReissued = false;
-    uint8  ocRiderAction = 0;          // DcOculusRider::Action last logged
 
     // --- Karazhan: the chess event (map 532) --------------------------------------
     //
@@ -879,7 +811,6 @@ struct DcRunState
         horEscapeTargetStopMs = 0;
         horEscapeIdleMs = 0;
         horEscapeReachedStand = false;
-        horFollowAdvancing = false;
         ClearThrottle(DcThrottle::HorWaveLog);
         ClearThrottle(DcThrottle::HorEscapeLog);
         ClearThrottle(DcThrottle::HorIntroLog);
@@ -916,22 +847,6 @@ struct DcRunState
         ClearThrottle(DcThrottle::TocMoveIssue);
         ClearThrottle(DcThrottle::TocWarn);
         ClearThrottle(DcThrottle::TocClick);
-    }
-
-    // Drop this member's drake leg: a new leg, a dismount, or a mount on a
-    // different drake all start from where the drake is, never from a stale cursor.
-    void ClearOcLeg()
-    {
-        ocLegSeq = 0;
-        ocLegDest = 0xFF;
-        ocLegPhase = 0;
-        ocLegPadCentre = false;
-        ocLegCount = 0;
-        ocLegCursor = 0;
-        ocLegArrivedMs = 0;
-        ocProgressMs = 0;
-        ocStallReissued = false;
-        ClearThrottle(DcThrottle::OcMoveIssue);
     }
 
     void ClearTransit()

@@ -531,7 +531,7 @@ struct DcAwayCredit
     uint32_t bits = 0;           // the encounter bits the credit set
 };
 
-// The run's owner away on its way back, on each member's own run state. Two write it: the owner's body before it
+// The run's owner away on its way back, on each member's own state. Two write it: the owner's body before it
 // releases, for every member on its map (the same thread), and a member that rises inside without the owner, for itself
 // (WaitForOwner). Over when the owner stands inside again, when the instance's record says that it is not coming
 // (OwnerGone), or, the bound below both, past the recovery's time. It tells a member's body and a risen member that the
@@ -667,7 +667,7 @@ namespace DcWipeRules
     }
 }
 
-// A member's way back after a wipe, on the member's own run state (its own thread: a ghost walks on the continent's
+// A member's way back after a wipe, on the member's own state (its own thread: a ghost walks on the continent's
 // map while the run's owner is elsewhere). Set by the first body that sees the wipe, for every member on its map, or
 // by a body that releases while another member lives (`alone`, dungeons WD19).
 struct DcWipeRecovery

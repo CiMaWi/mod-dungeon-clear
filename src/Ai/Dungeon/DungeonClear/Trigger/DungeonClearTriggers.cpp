@@ -1007,7 +1007,7 @@ bool DungeonClearRezPartyTrigger::IsActive()
 bool DungeonClearLeaveInstanceTrigger::IsActive()
 {
     // A dead member keeps its way out (the strip writes `leave released`) but does not tick (dungeons WD25-i)
-    return bot && DcWalkOutRules::LeaveTicks(DcRun::Of(context).exit != nullptr, bot->IsAlive());
+    return bot && DcWalkOutRules::LeaveTicks(DcRun::Own(context).exit != nullptr, bot->IsAlive());
 }
 
 bool DungeonClearAllClearedTrigger::IsActive()

@@ -544,6 +544,7 @@ namespace
             // that somehow re-enters the window holding a spent restart latch
             // would replay the whole first half without ever naming the wipe.
             st.ClearHor();
+            DcRun::Own(context).horFollowAdvancing = false;
             return ObjectiveArriveResult::Done;
         }
 
@@ -1135,6 +1136,7 @@ namespace
         if (v.complete)
         {
             st.ClearHor();
+            DcRun::Own(context).horFollowAdvancing = false;
             return ObjectiveArriveResult::Done;
         }
 

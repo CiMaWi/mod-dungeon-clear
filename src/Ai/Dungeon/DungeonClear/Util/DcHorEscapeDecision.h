@@ -625,7 +625,7 @@ namespace DcHorEscape
         float standLeash = 0.0f;
         float standLeaveLeash = 0.0f;
 
-        // The stored advance latch (DcRunState::horFollowAdvancing).
+        // The stored advance latch (DcOwnState::horFollowAdvancing).
         bool advancing = false;
 
         // THIS BOT IS THE ONE HOOK 35 STEERS (the dungeon-clear leader). The

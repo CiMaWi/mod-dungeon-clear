@@ -39,6 +39,7 @@ namespace DcKey
     // — see DcRunState.h. The former standalone "dungeon clear enabled/paused/pause
     // reason/paused door/selected boss" values were folded in; access via DcRun::Of.
     inline constexpr char RunState[]                     = "dungeon clear run state";
+    inline constexpr char OwnState[]                     = "dungeon clear own state";
     inline constexpr char Skipped[]                      = "dungeon clear skipped";
     inline constexpr char ClearedAnchors[]               = "dungeon clear cleared anchors";
     inline constexpr char SeenBosses[]                   = "dungeon clear seen bosses";

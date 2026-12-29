@@ -240,7 +240,7 @@ namespace
                 continue;
             // The leave trigger lives in the run's strategies: a member that logged in inside may not have them yet
             DcStrategyGate::Reconcile(member);
-            if (!DcRun::Of(memberAI).exit)
+            if (!DcRun::Own(memberAI).exit)
                 DcActionShared::BeginLeaving(member);
         }
     }
@@ -305,7 +305,7 @@ void DcRunStop::WalkOut(uint32 asker, uint32 map, std::unordered_set<uint32>& ha
         if (!memberAI || DcPlayerbotCompat::IsSelfBot(member) || !member->IsInWorld() || member->IsBeingTeleported() ||
             member->GetMapId() != map)
             continue;
-        if (DcExitWalk const* const exit = DcRun::Of(memberAI).exit.get())
+        if (DcExitWalk const* const exit = DcRun::Own(memberAI).exit.get())
             door = exit->runDoor;
         if (member->IsAlive() && !handed.count(member->GetGUID().GetCounter()))
             late.push_back(member);
@@ -334,7 +334,7 @@ std::string DcRunStop::SequenceOf(Player* owner, PlayerbotAI* ownerAI, bool with
             for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
                 if (Player* const member = ref->GetSource())
                     if (PlayerbotAI* const memberAI = GET_PLAYERBOT_AI(member);
-                        memberAI && DcRun::Of(memberAI).wipe.active)
+                        memberAI && DcRun::Own(memberAI).wipe.active)
                         return "wipe";
     if (DcRezRecovery::IsPending(owner))
         return "rez";

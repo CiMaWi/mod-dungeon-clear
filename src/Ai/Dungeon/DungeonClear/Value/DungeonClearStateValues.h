@@ -16,6 +16,7 @@
 #include "Position.h"
 #include "Value.h"
 #include "Ai/Dungeon/DungeonClear/DcApproachState.h"
+#include "Ai/Dungeon/DungeonClear/DcOwnState.h"
 #include "Ai/Dungeon/DungeonClear/DcPullContext.h"
 #include "Ai/Dungeon/DungeonClear/DcRunState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcHandInRules.h"
@@ -52,6 +53,21 @@ public:
 
 private:
     DcRunState data;
+};
+
+// The bot's own part of the run (DcOwnState). Access through DcRun::Own.
+class DungeonClearOwnStateValue : public ManualSetValue<DcOwnState&>
+{
+public:
+    DungeonClearOwnStateValue(PlayerbotAI* botAI)
+        : ManualSetValue<DcOwnState&>(botAI, data, DcKey::OwnState)
+    {
+    }
+
+    void Reset() override { data = {}; }
+
+private:
+    DcOwnState data;
 };
 
 class DungeonClearSkippedValue : public ManualSetValue<std::unordered_set<uint32>&>

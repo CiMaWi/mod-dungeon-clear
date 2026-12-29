@@ -34,7 +34,7 @@ class PlayerbotAI;
 // and no wipe ends the run. A ghost of a party of bots whose run is over, or that has no party any more, takes the
 // spirit healer instead of walking in (dungeons-4 WJ1a).
 //
-// Threading: each member's way back is on its own run state (DcRunState::wipe): a ghost ticks on the continent's
+// Threading: each member's way back is on its own state (DcOwnState::wipe): a ghost ticks on the continent's
 // map thread while the owner is elsewhere. The first body that sees the wipe marks it for every member on its own
 // map (same thread), before any of them released. What the others must know of it goes through Util/DcAwayTable.h.
 namespace DcWipe
@@ -70,8 +70,9 @@ namespace DcWipe
     // The bot's group has a dungeon purpose with a person (groups-3 GC17). One read of the published view.
     bool WithPerson(Player* bot);
 
-    // Asks for the bot what its party does about members away, into its DcRunState (awayAnswer, ownerLeft). A living
-    // bot in a 5-man dungeon or a raid with a purpose, on its own tick; one locked lookup, at most every kAwayAskMs.
+    // Asks for the bot what its party does about members away, into its DcRunState (awayAnswer) and DcOwnState
+    // (ownerLeft). A living bot in a 5-man dungeon or a raid with a purpose, on its own tick; one locked lookup, at
+    // most every kAwayAskMs.
     // True: the recovery action has something to do for it (leave, or stand still for a wait that begins).
     bool AskAway(PlayerbotAI* botAI);
 

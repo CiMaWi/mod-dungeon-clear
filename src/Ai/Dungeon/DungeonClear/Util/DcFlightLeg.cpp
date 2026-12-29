@@ -14,6 +14,7 @@
 #include "Playerbots.h"
 #include "Unit.h"
 
+#include "Ai/Dungeon/DungeonClear/DcOwnState.h"
 #include "Ai/Dungeon/DungeonClear/DcRunState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcThrottle.h"
@@ -75,11 +76,11 @@ namespace DcFlightLeg
     // MovementInform clears DISABLE_GRAVITY when it lands next to its summoner.
     constexpr uint32 FLIGHT_FLAGS = MOVEMENTFLAG_CAN_FLY | MOVEMENTFLAG_DISABLE_GRAVITY | MOVEMENTFLAG_FLYING;
 
-    void PrepareBase(Player* bot, Unit* base, DcRunState& st)
+    void PrepareBase(Player* bot, Unit* base, DcOwnState& mine)
     {
-        if (!bot || !base || st.ocBaseGuid == base->GetGUID())
+        if (!bot || !base || mine.ocBaseGuid == base->GetGUID())
             return;
-        st.ocBaseGuid = base->GetGUID();
+        mine.ocBaseGuid = base->GetGUID();
 
         bot->SetClientControl(base, /*allowMove*/ false, /*packetOnly*/ true);
         base->AddUnitState(UNIT_STATE_IGNORE_PATHFINDING);
@@ -92,7 +93,7 @@ namespace DcFlightLeg
                  base->CanFly() ? 1 : 0, (flags & FLIGHT_FLAGS) != FLIGHT_FLAGS ? " (fly flags written)" : "");
     }
 
-    Move MoveBase(Player* bot, Unit* base, DcRunState& st, float x, float y, float z)
+    Move MoveBase(Player* bot, Unit* base, DcRunState& st, DcOwnState& mine, float x, float y, float z)
     {
         if (!bot || !base)
             return Move::Refused;
@@ -100,7 +101,7 @@ namespace DcFlightLeg
             if (!DcMovement::DcMovementAllowed(ai))
                 return Move::Refused;
 
-        PrepareBase(bot, base, st);
+        PrepareBase(bot, base, mine);
 
         bool const throttled =
             st.ThrottledIssue(DcThrottle::OcMoveIssue, x, y, z, /*epsilon*/ 1.0f, MOVE_REISSUE_MS);
