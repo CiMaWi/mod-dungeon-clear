@@ -344,3 +344,33 @@ TEST(DcStrandedRecoveryTest, RescueSpreadIgnoresANonPositiveGate)
     EXPECT_FLOAT_EQ(RescueSpread(25.0f, 0.0f, true), 25.0f);
     EXPECT_FLOAT_EQ(RescueSpread(25.0f, -1.0f, true), 25.0f);
 }
+
+// Water (water-movement WM17b): the no-progress clock does not run for a party that swims; the wait's bound still does
+TEST(DcStrandedRecoveryTest, ASwimmingPartyIsLeftToTheWaitsBound)
+{
+    Inputs in = StaleInputs();
+    std::vector<Member> party = BaseParty();
+    Strand(party, 2, 27.0f);
+    auto swims = [&] { return DcStrandedDecision::SwimsApart(party, DcStrandedDecision::Strays(in, party)); };
+
+    // Dry land: as before, also with a swimmer that is in range
+    EXPECT_FALSE(swims());
+    party[1].inWater = true;
+    EXPECT_FALSE(swims());
+    // The stray swims, or the anchor does
+    party[2].inWater = true;
+    EXPECT_TRUE(swims());
+    party[2].inWater = false;
+    party[0].inWater = true;
+    EXPECT_TRUE(swims());
+
+    // The glue stamps the clock then: a second out of range moves nobody, the bound does
+    in.lastProgressMs = in.nowMs;
+    in.strandedSinceMs = in.nowMs - 1000;
+    EXPECT_FALSE(Decide(in, party).recover);
+    in.nowMs = in.strandedSinceMs + in.noProgressTimeoutMs * DcStrandedDecision::kWaitBoundFactor;
+    in.lastProgressMs = in.nowMs;
+    Result const r = Decide(in, party);
+    EXPECT_TRUE(r.recover);
+    EXPECT_TRUE(r.byBound);
+}
