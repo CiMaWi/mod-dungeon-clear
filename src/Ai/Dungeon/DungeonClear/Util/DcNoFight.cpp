@@ -75,7 +75,8 @@ namespace
         });
         return DcNoFightRules::AskNearest(yards, [&](std::size_t i)
         {
-            return DcEngageGeometry::ReachForFight(members[i], creature) != DcStuckCombatRules::Reach::None;
+            return DcEngageGeometry::ReachForFight(members[i], creature, nullptr, nullptr, /*asApproach*/ true) !=
+                   DcStuckCombatRules::Reach::None;
         });
     }
 

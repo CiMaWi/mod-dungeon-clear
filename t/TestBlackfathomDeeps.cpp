@@ -5,8 +5,10 @@
 
 #include "gtest/gtest.h"
 
+#include <array>
 #include <cmath>
 #include <initializer_list>
+#include <string>
 #include <vector>
 
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
@@ -14,16 +16,13 @@
 #include "Ai/Dungeon/DungeonClear/Data/DungeonEventRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
 #include "Ai/Dungeon/DungeonClear/Overrides/BossRosterRegistry.h"
-#include "Ai/Dungeon/DungeonClear/Overrides/ObjectiveHookRegistry.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcBreathSource.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcOptionalBossRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPartyWideChain.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcPoolExitDecision.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcRawPathDrive.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
 
 // Blackfathom Deeps (map 48): the pure kernels behind the party-wide chains
-// (the raw-path cursor, the follower release rule, the fall volume, the breath
-// planner and watchdog rule, the pooled-spawn resolution) and the shape of the
+// (the follower release rule, the fall volume, the
+// pooled-spawn resolution) and the shape of the
 // seven authored events + the roster patch.
 
 namespace
@@ -35,12 +34,6 @@ namespace
         DungeonEvent const* ev = DungeonEventRegistry::Find(BFD, id);
         EXPECT_NE(ev, nullptr) << "map 48 event " << id << " is not registered";
         return ev;
-    }
-
-    std::vector<G3D::Vector3> Line()
-    {
-        return {G3D::Vector3(0, 0, 0), G3D::Vector3(10, 0, 0), G3D::Vector3(20, 0, 0),
-                G3D::Vector3(30, 0, 0)};
     }
 
     struct WaveCreature
@@ -83,79 +76,9 @@ namespace
     }
 }
 
-// --- DcRawPathDrive ---------------------------------------------------------
-
-TEST(DcRawPathDrive, FirstTickIssuesFromTheCursorAndArmsTheWatch)
-{
-    DcProgressWatchdog w;
-    auto const d = DcRawPathDrive::Step(Line(), 0, G3D::Vector3(-5, 0, 0), 3.0f, /*spline*/ false, 1000, w);
-    EXPECT_EQ(d.verdict, DcRawPathDrive::Verdict::Issue);
-    EXPECT_EQ(d.cursor, 0u);
-    EXPECT_EQ(w.lastProgressMs, 1000u);
-}
-
-TEST(DcRawPathDrive, CursorAdvancesPastReachedPointsAndRearmsPerPoint)
-{
-    DcProgressWatchdog w;
-    DcRawPathDrive::Step(Line(), 0, G3D::Vector3(-5, 0, 0), 3.0f, false, 1000, w);
-    // Standing on point 1 (10,0,0): points 0 and 1 are consumed, the cursor
-    // moves to 2, and the watchdog is re-armed for the new point.
-    auto const d = DcRawPathDrive::Step(Line(), 0, G3D::Vector3(10.5f, 0, 0), 3.0f, true, 3000, w);
-    EXPECT_EQ(d.cursor, 2u);
-    EXPECT_EQ(d.verdict, DcRawPathDrive::Verdict::InFlight);
-    EXPECT_EQ(w.lastProgressMs, 3000u);
-}
-
-TEST(DcRawPathDrive, LastPointIsNeverConsumedShortOfTheArriveRadius)
-{
-    DcProgressWatchdog w;
-    // 2.9yd from the last point with pointReached 3 but arriveRadius 1.5: the
-    // leg is NOT done and the cursor stays on the last point.
-    auto const d = DcRawPathDrive::Step(Line(), 3, G3D::Vector3(27.1f, 0, 0), 1.5f, false, 1000, w);
-    EXPECT_NE(d.verdict, DcRawPathDrive::Verdict::Arrived);
-    EXPECT_EQ(d.cursor, 3u);
-    auto const e = DcRawPathDrive::Step(Line(), 3, G3D::Vector3(29.0f, 0, 0), 1.5f, false, 1000, w);
-    EXPECT_EQ(e.verdict, DcRawPathDrive::Verdict::Arrived);
-}
-
-TEST(DcRawPathDrive, ArrivedIsIdempotentFromAnyCursor)
-{
-    DcProgressWatchdog w;
-    auto const d = DcRawPathDrive::Step(Line(), 0, G3D::Vector3(30, 0.5f, 0), 3.0f, false, 1000, w);
-    EXPECT_EQ(d.verdict, DcRawPathDrive::Verdict::Arrived);
-}
-
-TEST(DcRawPathDrive, NoProgressForStuckMsIsAWedge)
-{
-    DcProgressWatchdog w;
-    DcRawPathDrive::Step(Line(), 0, G3D::Vector3(-5, 0, 0), 3.0f, false, 1000, w);
-    EXPECT_EQ(DcRawPathDrive::Step(Line(), 0, G3D::Vector3(-5, 0, 0), 3.0f, true, 6000, w).verdict,
-              DcRawPathDrive::Verdict::InFlight);
-    EXPECT_EQ(DcRawPathDrive::Step(Line(), 0, G3D::Vector3(-5, 0, 0), 3.0f, true, 7100, w).verdict,
-              DcRawPathDrive::Verdict::Wedged);
-    // Closing again (after the caller re-issued) is progress and clears the wedge.
-    w.Reset();
-    EXPECT_EQ(DcRawPathDrive::Step(Line(), 0, G3D::Vector3(-2, 0, 0), 3.0f, true, 7200, w).verdict,
-              DcRawPathDrive::Verdict::InFlight);
-}
-
-TEST(DcRawPathDrive, FarFromTheCurrentPointIsOffLeg)
-{
-    DcProgressWatchdog w;
-    auto const d = DcRawPathDrive::Step(Line(), 1, G3D::Vector3(10, 80, 0), 3.0f, false, 1000, w);
-    EXPECT_EQ(d.verdict, DcRawPathDrive::Verdict::OffLeg);
-}
-
-TEST(DcRawPathDrive, EmptyPathIsArrived)
-{
-    DcProgressWatchdog w;
-    EXPECT_EQ(DcRawPathDrive::Step({}, 0, G3D::Vector3(0, 0, 0), 3.0f, false, 1, w).verdict,
-              DcRawPathDrive::Verdict::Arrived);
-}
-
 // --- DcChainRelease ----------------------------------------------------------
 
-TEST(DcChainRelease, ReleaseAfterStepIsTheFirstJumpElseTheFirstRawPath)
+TEST(DcChainRelease, ReleaseAfterStepIsTheFirstJump)
 {
     DungeonEvent const* puzzle = Ev(6);
     ASSERT_NE(puzzle, nullptr);
@@ -165,7 +88,8 @@ TEST(DcChainRelease, ReleaseAfterStepIsTheFirstJumpElseTheFirstRawPath)
 
     DungeonEvent const* swim = Ev(1);
     ASSERT_NE(swim, nullptr);
-    EXPECT_EQ(DcChainRelease::ReleaseAfterStep(*swim), 1u);
+    // No hop to keep clear: a follower dives as soon as the bot ahead has left the start.
+    EXPECT_EQ(DcChainRelease::ReleaseAfterStep(*swim), 0u);
 }
 
 TEST(DcChainRelease, ThreeFollowersReleaseOneStoneApart)
@@ -246,98 +170,14 @@ TEST(DcFallVolume, ArmedFromTheFirstHopNotOnTheApproachSwim)
     for (uint32 i = 1; i < puzzle->steps.size(); ++i)
         EXPECT_TRUE(DcPartyWideChain::FallArmed(*puzzle, i)) << "step " << i;
 
-    // A submerged RawPath is an approach, not a hop: never arms the volume.
-    DungeonEvent swim;
+    // A chain of walks and dives alone has no hop: it never arms the volume.
+    DungeonEvent chain;
     EventStep move;
     move.kind = EventStepKind::MoveTo;
-    EventStep sub;
-    sub.kind = EventStepKind::RawPath;
-    sub.swim = true;
-    swim.steps = {move, sub};
-    EXPECT_FALSE(DcPartyWideChain::FallArmed(swim, 1));
-    swim.steps[1].swim = false;
-    EXPECT_TRUE(DcPartyWideChain::FallArmed(swim, 1));
-}
-
-// --- DcBreathSource -----------------------------------------------------------
-
-namespace
-{
-    DcBreathSource::Member Bot(bool aura = false, bool shaman = false, bool warlock = false)
-    {
-        DcBreathSource::Member m;
-        m.isBot = true;
-        m.alive = true;
-        m.hasAura = aura;
-        m.canCastShamanBreath = shaman;
-        m.canCastWarlockBreath = warlock;
-        return m;
-    }
-}
-
-TEST(DcBreathSource, ShamanCoversEveryoneIncludingItself)
-{
-    std::vector<DcBreathSource::Member> party = {Bot(), Bot(false, true), Bot(), Bot(), Bot()};
-    auto const plan = DcBreathSource::Plan(party);
-    ASSERT_EQ(plan.size(), 5u);
-    for (auto const& a : plan)
-    {
-        EXPECT_EQ(a.kind, DcBreathSource::Kind::Shaman);
-        EXPECT_EQ(a.caster, 1);
-    }
-    EXPECT_FALSE(DcBreathSource::AllBotsCovered(plan));
-}
-
-TEST(DcBreathSource, WarlockWithoutShamanThenElixirWithNeither)
-{
-    std::vector<DcBreathSource::Member> party = {Bot(), Bot(false, false, true), Bot()};
-    auto const plan = DcBreathSource::Plan(party);
-    for (auto const& a : plan)
-    {
-        EXPECT_EQ(a.kind, DcBreathSource::Kind::Warlock);
-        EXPECT_EQ(a.caster, 1);
-    }
-    std::vector<DcBreathSource::Member> none = {Bot(), Bot(), Bot()};
-    for (auto const& a : DcBreathSource::Plan(none))
-    {
-        EXPECT_EQ(a.kind, DcBreathSource::Kind::Elixir);
-        EXPECT_EQ(a.caster, -1);
-    }
-}
-
-TEST(DcBreathSource, ShamanBeatsWarlockAndCoveredHumanDeadAreLeftAlone)
-{
-    DcBreathSource::Member human;
-    human.isBot = false;
-    human.alive = true;
-    DcBreathSource::Member dead = Bot();
-    dead.alive = false;
-    std::vector<DcBreathSource::Member> party = {Bot(true), Bot(false, false, true), Bot(false, true), human, dead};
-    auto const plan = DcBreathSource::Plan(party);
-    EXPECT_EQ(plan[0].kind, DcBreathSource::Kind::Covered);
-    EXPECT_EQ(plan[1].kind, DcBreathSource::Kind::Shaman);
-    EXPECT_EQ(plan[1].caster, 2);
-    EXPECT_EQ(plan[2].kind, DcBreathSource::Kind::Shaman);
-    EXPECT_EQ(plan[3].kind, DcBreathSource::Kind::Human);
-    EXPECT_EQ(plan[4].kind, DcBreathSource::Kind::Dead);
-
-    std::vector<DcBreathSource::Member> covered = {Bot(true), Bot(true), human, dead};
-    EXPECT_TRUE(DcBreathSource::AllBotsCovered(DcBreathSource::Plan(covered)));
-}
-
-TEST(DcBreathSource, UnderwaterVerdicts)
-{
-    using namespace DcBreathSource;
-    // Short dips are nothing.
-    EXPECT_EQ(DecideUnderwater(5000, false, false), Verdict::None);
-    // 20s under with no swim leg and no fight: stranded -> rescue.
-    EXPECT_EQ(DecideUnderwater(21000, false, false), Verdict::Rescue);
-    // The same 20s ON a swim leg, or in combat: leave it.
-    EXPECT_EQ(DecideUnderwater(21000, true, false), Verdict::None);
-    EXPECT_EQ(DecideUnderwater(21000, false, true), Verdict::None);
-    // 150s of the 180s timer: rescue out of combat, log only in it.
-    EXPECT_EQ(DecideUnderwater(151000, true, false), Verdict::Rescue);
-    EXPECT_EQ(DecideUnderwater(151000, true, true), Verdict::LogOnly);
+    chain.steps = {move, move};
+    EXPECT_FALSE(DcPartyWideChain::FallArmed(chain, 1));
+    chain.steps[1].kind = EventStepKind::Jump;
+    EXPECT_TRUE(DcPartyWideChain::FallArmed(chain, 1));
 }
 
 // --- pooled spawns -------------------------------------------------------------
@@ -386,7 +226,7 @@ TEST(DungeonEventBlackfathom, JumpPuzzleIsAPartyWideChainWithAFallVolume)
     EXPECT_FLOAT_EQ(ev->fall.finalY, 68.71f);
 }
 
-TEST(DungeonEventBlackfathom, SwimsAreMoveToThenASubmergedRawPathBothWays)
+TEST(DungeonEventBlackfathom, SwimsAreMoveTosByAPointUnderWaterBothWays)
 {
     for (uint32 id : {1u, 2u})
     {
@@ -394,19 +234,24 @@ TEST(DungeonEventBlackfathom, SwimsAreMoveToThenASubmergedRawPathBothWays)
         ASSERT_NE(ev, nullptr);
         EXPECT_TRUE(ev->persistent) << id;
         EXPECT_TRUE(ev->partyWide) << id;
-        ASSERT_EQ(ev->steps.size(), 2u) << id;
-        EXPECT_EQ(ev->steps[0].kind, EventStepKind::MoveTo) << id;
-        EXPECT_EQ(ev->steps[1].kind, EventStepKind::RawPath) << id;
-        EXPECT_TRUE(ev->steps[1].swim) << id;
-        EXPECT_TRUE(ev->steps[1].lastMovementStep) << id;
+        ASSERT_EQ(ev->steps.size(), 3u) << id;
+        for (EventStep const& s : ev->steps)
+            EXPECT_EQ(s.kind, EventStepKind::MoveTo) << id;
+        // The server's search dives only where an end of the way is under water: the middle point must stay well under
+        // the surface (-56) wherever in its radius a bot arrives.
+        EXPECT_LT(ev->steps[1].z + ev->steps[1].radius, -56.0f - 3.0f) << id;
+        EXPECT_TRUE(ev->steps[2].lastMovementStep) << id;
     }
-    // The return legs are the forward legs reversed: event 2 ends where 1 starts.
+    // The way back is the way there reversed.
     DungeonEvent const* there = Ev(1);
     DungeonEvent const* back = Ev(2);
     ASSERT_NE(there, nullptr);
     ASSERT_NE(back, nullptr);
-    EXPECT_FLOAT_EQ(back->steps[1].path.back().x, there->steps[0].x);
-    EXPECT_FLOAT_EQ(there->steps[1].path.back().x, back->steps[0].x);
+    for (size_t i = 0; i < 3; ++i)
+    {
+        EXPECT_FLOAT_EQ(back->steps[2 - i].x, there->steps[i].x) << i;
+        EXPECT_FLOAT_EQ(back->steps[2 - i].z, there->steps[i].z) << i;
+    }
 }
 
 TEST(DungeonEventBlackfathom, FiresNeverReclickAndWaitForThePortal)
@@ -504,7 +349,7 @@ TEST(DungeonEventBlackfathom, StaticCrustaceanDoesNotHoldCompletedWaveThree)
     EXPECT_EQ(ev->steps[prog.stepIndex].goEntry, 21121u);
 }
 
-TEST(DungeonEventBlackfathom, RosterSkipsSerrakisAndInsertsFourObjectivesInNaturalOrder)
+TEST(DungeonEventBlackfathom, SerrakisIsOptionalAndFourObjectivesStandInNaturalOrder)
 {
     ASSERT_TRUE(BossRosterRegistry::HasPatch(BFD));
     // A stand-in derived roster with the seven real bosses on their DBC bits
@@ -524,8 +369,8 @@ TEST(DungeonEventBlackfathom, RosterSkipsSerrakisAndInsertsFourObjectivesInNatur
         base.push_back(b);
     }
     std::vector<DungeonBossInfo> roster = BossRosterRegistry::Apply(BFD, DcDiffKey::Dungeon(DUNGEON_DIFFICULTY_NORMAL), base);
-    // Seven bosses less Old Serra'kis, plus four objectives.
-    ASSERT_EQ(roster.size(), 10u);
+    // Seven bosses plus four objectives.
+    ASSERT_EQ(roster.size(), 11u);
     uint32 objectives = 0;
     for (DungeonBossInfo const& b : roster)
     {
@@ -555,19 +400,61 @@ TEST(DungeonEventBlackfathom, RosterSkipsSerrakisAndInsertsFourObjectivesInNatur
     ASSERT_GE(fires, 0);
     EXPECT_LT(kelris, fires);
     EXPECT_EQ(fires + 1, akumai);
-    // Old Serra'kis is removed (the underwater fight is skipped); no other boss
-    // was removed or reordered: every other bit survives on its entry.
+    // No boss was removed or reordered, and only Old Serra'kis is optional.
     for (Row const& r : rows)
     {
         bool found = false;
         for (DungeonBossInfo const& b : roster)
             if (b.entry == r.entry && b.encounterIndex == r.bit && b.orderOverride < 0)
-                found = true;
-        EXPECT_EQ(found, r.entry != 4830) << r.name;
+                found = b.optional == (r.entry == 4830) && !b.skipByDesign;
+        EXPECT_TRUE(found) << r.name;
     }
     // The dive, surface and breath top-up events went with him.
-    for (uint32 id : {3u, 4u, 7u})
+    // The server's search leads out of the pool: no event for a fall into it.
+    for (uint32 id : {3u, 4u, 7u, 8u})
         EXPECT_EQ(DungeonEventRegistry::Find(BFD, id), nullptr) << id;
+}
+
+TEST(DungeonEventBlackfathom, AnOptionalBossIsGivenUpAtTheSecondRise)
+{
+    using namespace DcOptionalBossRules;
+    Attempt attempt;
+    // No optional target: rises count for nothing
+    EXPECT_EQ(OnLook(attempt, true), Lost::None);
+    EXPECT_EQ(OnLook(attempt, false), Lost::None);
+    EXPECT_EQ(OnLook(attempt, true), Lost::None);
+    EXPECT_EQ(attempt.rises, 0u);
+
+    // A rise that goes on when the target changes is not the new target's
+    Aim(attempt, 4830);
+    EXPECT_EQ(OnLook(attempt, true), Lost::None);
+    EXPECT_EQ(attempt.rises, 0u);
+    EXPECT_EQ(OnLook(attempt, false), Lost::None);
+
+    // One rise, seen over many looks, is one; the same target keeps it
+    for (int i = 0; i < 5; ++i)
+    {
+        Aim(attempt, 4830);
+        EXPECT_EQ(OnLook(attempt, true), Lost::None);
+    }
+    EXPECT_EQ(OnLook(attempt, false), Lost::None);
+    EXPECT_EQ(attempt.rises, 1u);
+    EXPECT_EQ(OnLook(attempt, true), Lost::Air);
+
+    // The next target starts anew
+    Aim(attempt, 0);
+    EXPECT_EQ(attempt.entry, 0u);
+    EXPECT_EQ(attempt.rises, 0u);
+
+    for (Lost const lost : {Lost::Wipe, Lost::Air, Lost::NoWay, Lost::Rez})
+        EXPECT_EQ(std::string(RowWord(lost)).rfind("gave_up ", 0), 0u);
+    EXPECT_EQ(RowWord(Lost::None), nullptr);
+
+    // One length for the whole party: its dealers' rates add up, and a slow one hardly shortens the fight
+    EXPECT_FLOAT_EQ(FightSeconds(std::array{12.0f, 12.0f, 12.0f}, 5.0f), 20.0f);
+    EXPECT_FLOAT_EQ(FightSeconds(std::array{10.0f, 40.0f}, 4.0f), 32.0f);
+    EXPECT_FLOAT_EQ(FightSeconds(std::array{12.0f}, 0.5f), 12.0f);
+    EXPECT_FLOAT_EQ(FightSeconds({}, 5.0f), 0.0f);
 }
 
 TEST(DungeonEventBlackfathom, BuilderStampsPartyWideAndLastMovementOntoSteps)
@@ -576,122 +463,25 @@ TEST(DungeonEventBlackfathom, BuilderStampsPartyWideAndLastMovementOntoSteps)
                           .Anchored(0)
                           .Persistent()
                           .PartyWide()
-                          .EnsureWaterBreathing()
                           .MoveTo(0, 0, 0, 2)
-                          .RawPath({G3D::Vector3(1, 0, 0), G3D::Vector3(2, 0, 0)}, 1.5f)
-                          .Swim()
+                          .MoveTo(2, 0, 0, 1.5f)
                           .Jump(3, 0, 0, 1.5f)
                           .JumpSpeedZ(5.0f)
                           .UseGO(7, 10)
                           .SkipIfInstanceData(4, 3)
                           .Build();
-    ASSERT_EQ(ev.steps.size(), 5u);
+    ASSERT_EQ(ev.steps.size(), 4u);
     EXPECT_TRUE(ev.partyWide);
     for (EventStep const& s : ev.steps)
         EXPECT_TRUE(s.partyWide);
+    EXPECT_FALSE(ev.steps[0].lastMovementStep);
     EXPECT_FALSE(ev.steps[1].lastMovementStep);
-    EXPECT_FALSE(ev.steps[2].lastMovementStep);
-    EXPECT_TRUE(ev.steps[3].lastMovementStep);
-    EXPECT_FALSE(ev.steps[4].lastMovementStep);
-    EXPECT_TRUE(ev.steps[2].swim);
-    EXPECT_FLOAT_EQ(ev.steps[2].x, 2.0f) << "RawPath mirrors its last point into x/y/z";
-    EXPECT_FLOAT_EQ(ev.steps[3].jumpSpeedZ, 5.0f);
-    EXPECT_EQ(ev.steps[4].skipIfDataId, 4);
-    EXPECT_EQ(ev.steps[4].skipIfDataValue, 3u);
-    EXPECT_TRUE(IsMovementStepKind(EventStepKind::RawPath));
+    EXPECT_TRUE(ev.steps[2].lastMovementStep);
+    EXPECT_FALSE(ev.steps[3].lastMovementStep);
+    EXPECT_FLOAT_EQ(ev.steps[2].jumpSpeedZ, 5.0f);
+    EXPECT_EQ(ev.steps[3].skipIfDataId, 4);
+    EXPECT_EQ(ev.steps[3].skipIfDataValue, 3u);
     EXPECT_TRUE(IsOffMeshStepKind(EventStepKind::Jump));
     EXPECT_FALSE(IsOffMeshStepKind(EventStepKind::MoveTo));
-    EXPECT_FALSE(IsMovementStepKind(EventStepKind::EnsureWaterBreathing));
-}
-
-// --- the Forgotten Pool exit --------------------------------------------------
-// Positions are the sk-20261022-002111 timeouts' own (tank parked under Kelris,
-// swimming the pool) and the walkway they fell from; floors are the offline
-// navmesh/VMAP reads. A bot is "in the pool" only over deep water inside it.
-
-TEST(DcPoolExit, InPoolOnlyOverDeepWaterInsideThePool)
-{
-    DcPoolExit::Pool const& pool = DcBlackfathomDeeps::ForgottenPool();
-    // tr-...-1026's final tank position, on the pool floor under Kelris.
-    EXPECT_TRUE(DcPoolExit::InPool(pool, -808.3f, -153.0f, -36.2f, -38.4f, true));
-    // tr-...-690's, bobbing at the surface under the walkway overhang.
-    EXPECT_TRUE(DcPoolExit::InPool(pool, -818.8f, -154.5f, -29.5f, -40.0f, true));
-    // Swimming mid-pool where it fell in.
-    EXPECT_TRUE(DcPoolExit::InPool(pool, -689.9f, -55.9f, -36.6f, -37.2f, true));
-
-    // The walkway's north end: ankle-deep water at the surface level.
-    EXPECT_FALSE(DcPoolExit::InPool(pool, -770.1f, -14.5f, -31.3f, -31.3f, true));
-    // Kelris's walkway: above the surface.
-    EXPECT_FALSE(DcPoolExit::InPool(pool, -818.8f, -155.6f, -25.9f, -25.9f, true));
-    // The ramp top itself (the leg's end) is out, whatever is under it.
-    EXPECT_FALSE(DcPoolExit::InPool(pool, -740.39f, -2.38f, -31.28f, -40.0f, true));
-    // Outside the box: Aku'mai's lake, and the corridor in from Lorgus.
-    EXPECT_FALSE(DcPoolExit::InPool(pool, -848.4f, -453.9f, -33.9f, -50.0f, true));
-    EXPECT_FALSE(DcPoolExit::InPool(pool, -709.7f, 28.4f, -29.8f, -40.0f, true));
-}
-
-TEST(DcPoolExit, ADryLeaderIsNotInThePool)
-{
-    DcPoolExit::Pool const& pool = DcBlackfathomDeeps::ForgottenPool();
-    // The dry hall on the driver's own route that shares the pool's box (pathing-instances PI2): height alone put these
-    // in the pool.
-    G3D::Vector3 const dry[] = { { -719.5f, -22.2f, -37.7f }, { -723.1f, -17.8f, -37.8f }, { -720.8f, -24.3f, -37.7f },
-        { -723.1f, -71.2f, -37.7f }, { -721.9f, -6.4f, -34.3f }, { -735.8f, -55.9f, -34.2f } };
-    for (G3D::Vector3 const& p : dry)
-        EXPECT_FALSE(DcPoolExit::InPool(pool, p.x, p.y, p.z, p.z - 0.5f, false));
-}
-
-TEST(DcPoolExit, LegFollowsTheFloorCorridorOffTheFloorThenUpTheRamp)
-{
-    DcPoolExit::Pool const& pool = DcBlackfathomDeeps::ForgottenPool();
-    // pathq's floor corridor from the -1026 spot (start point first).
-    std::vector<G3D::Vector3> const corridor = {
-        {-808.3f, -153.0f, -38.4f}, {-801.6f, -110.7f, -37.8f}, {-768.0f, -64.0f, -44.2f},
-        {-760.8f, -49.1f, -40.5f},  {-746.7f, -10.9f, -35.2f}};
-    std::vector<G3D::Vector3> const leg = DcPoolExit::BuildLeg(pool, corridor);
-    // Start dropped, the four corridor points, then the ramp top (the foot is
-    // already the corridor's end, so it is not doubled).
-    ASSERT_EQ(leg.size(), 5u);
-    EXPECT_FLOAT_EQ(leg[0].x, -801.6f);
-    EXPECT_FLOAT_EQ(leg[1].z, -44.2f + pool.floorLift) << "swum off the floor";
-    for (G3D::Vector3 const& q : leg)
-        EXPECT_LE(q.z, pool.surfaceZ) << "never above the water";
-    EXPECT_EQ(leg.back(), pool.rampTop);
-    // It reaches the walkway (#0) at the user's .gps.
-    EXPECT_FLOAT_EQ(leg.back().x, -740.39f);
-    EXPECT_FLOAT_EQ(leg.back().y, -2.38f);
-}
-
-TEST(DcPoolExit, NoCorridorStillSwimsToTheFootAndUpTheRamp)
-{
-    DcPoolExit::Pool const& pool = DcBlackfathomDeeps::ForgottenPool();
-    std::vector<G3D::Vector3> const leg = DcPoolExit::BuildLeg(pool, {});
-    ASSERT_EQ(leg.size(), 2u);
-    EXPECT_FLOAT_EQ(leg[0].x, pool.rampFoot.x);
-    EXPECT_EQ(leg[1], pool.rampTop);
-    // A partial corridor that stops short gets the foot appended.
-    std::vector<G3D::Vector3> const partial = DcPoolExit::BuildLeg(
-        pool, {{-808.3f, -153.0f, -38.4f}, {-783.7f, -133.6f, -31.4f}});
-    ASSERT_EQ(partial.size(), 3u);
-    EXPECT_FLOAT_EQ(partial[1].x, pool.rampFoot.x);
-}
-
-TEST(DungeonEventBlackfathom, PoolExitIsARepeatableConditionalCustomHook)
-{
-    using namespace DcBlackfathomDeeps;
-    DungeonEvent const* ev = Ev(EVENT_POOL_EXIT);
-    ASSERT_NE(ev, nullptr);
-    EXPECT_EQ(ev->activation, EventActivation::Conditional);
-    EXPECT_TRUE(ev->condition != nullptr);
-    EXPECT_TRUE(ev->repeatable) << "a second fall must re-arm it";
-    EXPECT_TRUE(ev->stepsOwnMovement) << "the hook issues its own spline";
-    EXPECT_FALSE(ev->drivesInCombat) << "a fight in the water is the combat engine's";
-    ASSERT_EQ(ev->steps.size(), 1u);
-    EXPECT_EQ(ev->steps[0].kind, EventStepKind::Custom);
-    EXPECT_EQ(ev->steps[0].hookId, HOOK_POOL_EXIT);
-    EXPECT_EQ(ev->steps[0].timeoutMs, POOL_EXIT_TIMEOUT_MS);
-    EXPECT_TRUE(ObjectiveHookRegistry::Has(HOOK_POOL_EXIT));
-    // PanelBeforeBoss on a Repeatable event is a permanent pull hold.
-    EXPECT_EQ(ev->panelGatesBossEntry, 0u);
-    EXPECT_EQ(ev->panelSortAfterBossEntry, NPC_LORGUS_JETT);
+    EXPECT_FALSE(IsMovementStepKind(EventStepKind::UseGameObject));
 }

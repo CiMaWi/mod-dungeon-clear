@@ -414,11 +414,6 @@ std::string DcStatusPublisher::BuildStatusPayload(PlayerbotAI* botAI)
                 stateStr = "pathing";
                 detail = "Plotting a route to " + bossName + ".";
             }
-            else if (phase == "swimming")
-            {
-                stateStr = "moving";
-                detail = next.has_value() ? ("Swimming toward " + bossName + ".") : "Swimming.";
-            }
             else if (phase == "moving" || bot->isMoving())
             {
                 stateStr = "moving";

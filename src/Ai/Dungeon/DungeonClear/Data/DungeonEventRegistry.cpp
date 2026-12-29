@@ -220,35 +220,6 @@ EventBuilder& EventBuilder::VerifyPartyJumpBelow(float maxZ)
     return *this;
 }
 
-EventBuilder& EventBuilder::RawPath(std::vector<G3D::Vector3> pts, float arriveRadius)
-{
-    EventStep& s = Add(EventStepKind::RawPath);
-    if (!pts.empty())
-    {
-        // Mirror the destination into the shared x/y/z so every single-point
-        // consumer (lint, panel, diag) sees where the leg ends.
-        s.x = pts.back().x;
-        s.y = pts.back().y;
-        s.z = pts.back().z;
-    }
-    s.path = std::move(pts);
-    s.radius = arriveRadius;
-    return *this;
-}
-
-EventBuilder& EventBuilder::Swim()
-{
-    if (!_ev.steps.empty())
-        _ev.steps.back().swim = true;
-    return *this;
-}
-
-EventBuilder& EventBuilder::EnsureWaterBreathing()
-{
-    Add(EventStepKind::EnsureWaterBreathing);
-    return *this;
-}
-
 EventBuilder& EventBuilder::PartyWide()
 {
     _ev.partyWide = true;

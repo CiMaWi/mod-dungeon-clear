@@ -676,8 +676,10 @@ public:
         bool holds = false;
         Position end;
     };
+    // `asApproach`: the route a fight's approach would take (SearchBound.h): none beyond its range or its cost bound,
+    // so a creature on a walkway over a swimmer, 460 yd round by the floor, is not reached.
     static DcStuckCombatRules::Reach ReachForFight(Player* bot, Unit* u, Position* standAt = nullptr,
-                                                   ReachProbe* probe = nullptr);
+                                                   ReachProbe* probe = nullptr, bool asApproach = false);
 
     // The same question about a bare POINT rather than a creature, with no
     // same-level fast path and no detour bound: is there a complete

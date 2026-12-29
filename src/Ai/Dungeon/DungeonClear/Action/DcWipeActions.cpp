@@ -506,7 +506,10 @@ namespace
         }
         // A wipe while the party still holds for its retry counts at the same place, so it ends the run. The run's
         // ending wipe: the party regroups, then leaves together (WD.39, DcWalkOutRules *After a wipe*)
-        DcWipeRules::Next const next = DcWipeRules::OnWipe(run.wipeCount, judged.point);
+        // A wipe at an optional boss gives that boss up; it is not counted against the place
+        DcWipeRules::Next const next = DcActionShared::GiveUpOptionalBoss(ownerAI, map, DcOptionalBossRules::Lost::Wipe)
+                                           ? DcWipeRules::Next::Recover
+                                           : DcWipeRules::OnWipe(run.wipeCount, judged.point);
         judged.atWipe = DcWalkOutRules::OnWipeDecided(
             next == DcWipeRules::Next::End, run.wipeHold.active && run.wipeHold.endsRun, run.wayOut.stage, party);
         judged.there = run.wipeCount.wipes;

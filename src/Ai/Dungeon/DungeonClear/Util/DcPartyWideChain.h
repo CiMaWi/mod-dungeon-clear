@@ -10,18 +10,17 @@
 
 #include "Common.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonEventRegistry.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcProgressWatchdog.h"
 
 class Player;
 class PlayerbotAI;
 class AiObjectContext;
 
 // A PARTY-WIDE event (DungeonEvent::partyWide) is a chain of movement steps
-// every bot runs itself — the Blackfathom jump puzzle, the authored swims.
+// every bot runs itself — the Blackfathom jump puzzle, a passage through water.
 // Each bot keeps its own progress record here ("dungeon clear chain state"):
 // the leader's step pointer stays the event progress (DungeonEventProgress,
 // driven by DcObjectiveArriveAction), and this record carries the per-step
-// cursor, watchdog and fall count beside it; a follower's record is the whole
+// wedge count and fall count beside it; a follower's record is the whole
 // of its chain (step pointer included), driven from the follow-tank rung.
 //
 // Why a copy of the event pointer: the leader's objective latches the moment
@@ -44,11 +43,10 @@ struct DcChainState
     bool   done{false};
     bool   stalled{false};    // leader: the step failed, for the executor to judge (TakeStall)
 
-    // Active-step scratch: the RawPath cursor + watchdog, the Jump launch stamp.
-    uint32 cursor{0};
-    DcProgressWatchdog watch;
+    // Active-step scratch: the Jump's failed launches and its launch stamp; when the walk was last asked for.
     uint32 wedges{0};
     uint32 jumpIssuedMs{0};
+    uint32 walkIssuedMs{0};
 
     // Fall handling + the leader's straggler clock.
     uint32 falls{0};
@@ -59,10 +57,9 @@ struct DcChainState
         stepStartMs = now;
         lastDriveMs = now;
         stalled = false;
-        cursor = 0;
-        watch.Reset();
         wedges = 0;
         jumpIssuedMs = 0;
+        walkIssuedMs = 0;
     }
 
     void Reset()
@@ -90,14 +87,11 @@ namespace DcChainRelease
 
     // The step index the bot ahead must be PAST before the next one starts: the
     // first Jump of the event (a follower starts the rim once the bot ahead has
-    // landed stone A and is working on B), else the first RawPath, else 0.
+    // landed stone A and is working on B), else 0.
     inline uint32 ReleaseAfterStep(DungeonEvent const& ev)
     {
         for (size_t i = 0; i < ev.steps.size(); ++i)
             if (ev.steps[i].kind == EventStepKind::Jump)
-                return static_cast<uint32>(i);
-        for (size_t i = 0; i < ev.steps.size(); ++i)
-            if (ev.steps[i].kind == EventStepKind::RawPath)
                 return static_cast<uint32>(i);
         return 0;
     }
@@ -131,7 +125,7 @@ namespace DcPartyWideChain
     constexpr uint32 DC_CHAIN_SPACING_MS = 8000;
 
     // PURE: is the event's fall volume ARMED on `stepIndex`? Only from the
-    // chain's first off-mesh hop (a Jump, or a land RawPath) onward. The steps
+    // chain's first off-mesh hop (a Jump) onward. The steps
     // before it are the approach, and an approach may legitimately run through
     // the very water the volume covers — Blackfathom's jump puzzle starts with
     // a swim across the first pool to the take-off, exactly as players do it.
@@ -141,7 +135,7 @@ namespace DcPartyWideChain
         for (size_t i = 0; i < ev.steps.size() && i <= stepIndex; ++i)
         {
             EventStep const& s = ev.steps[i];
-            if (s.kind == EventStepKind::Jump || (s.kind == EventStepKind::RawPath && !s.swim))
+            if (IsOffMeshStepKind(s.kind))
                 return true;
         }
         return false;
@@ -186,8 +180,8 @@ namespace DcPartyWideChain
         return true;
     }
 
-    // IMPURE: drive ONE movement step (MoveTo / RawPath / Jump) of `ev` for
-    // `bot` from its own position, using `st` for the cursor/watchdog scratch.
+    // IMPURE: drive ONE movement step (MoveTo / Jump) of `ev` for
+    // `bot` from its own position, using `st` for the step's scratch.
     // The fall volume is checked first on every tick. Any other step kind
     // reports Done immediately (followers skip the leader-only steps).
     StepOutcome DriveStep(Player* bot, PlayerbotAI* botAI, AiObjectContext* context,
@@ -211,17 +205,6 @@ namespace DcPartyWideChain
     // Mark every alive bot follower's chain for `ev` done (after a straggler
     // teleport, so a pulled bot does not keep driving a chain it was lifted off).
     void FinishFollowerChains(Player* leader, DungeonEvent const& ev);
-
-    // True while `bot` is driving a SUBMERGED RawPath step of its own chain (a
-    // follower), or — for the leader — its active event step is one. The breath
-    // watchdog's "driving a swim leg" and the druid aquatic-form veto read this.
-    bool IsOnSwimLeg(Player* bot);
-
-    // IsOnSwimLeg, widened to the LEG: true while this bot's leader is inside an
-    // event that contains a submerged step or a water-breathing gate (a dive
-    // with breath provisioning and a fight at the bottom), or the bot itself
-    // is on a swim step. The druid aquatic-form veto reads it.
-    bool IsWaterLegActive(Player* bot);
 
     // The chain record of `bot` (any bot with a DC context). nullptr for a human.
     DcChainState* StateOf(Player* bot);

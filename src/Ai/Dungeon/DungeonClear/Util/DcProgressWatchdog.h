@@ -11,8 +11,8 @@
 // One reusable "am I making progress toward my objective; escalate after a
 // budget" detector, replacing the per-movement-mode stuck counters that had
 // accreted one at a time (route-glide posStuck, its byte-identical door-walk-in
-// twin, the swim closing-distance timer — nav review F11). Each site had grown
-// its own copy of the metric + threshold + reset; folding them onto one tested
+// twin, a closing-distance timer — nav review F11). Each site had grown its
+// own copy of the metric + threshold + reset; folding them onto one tested
 // primitive gives them a single implementation and a single Reset so they can't
 // drift or be forgotten by a reset — the same win DcApproachState brought to the
 // latch/counter sprawl, and it makes the state struct the honest home the review
@@ -27,15 +27,15 @@
 //     resets. Blind to a fully stalled bot by design — that case belongs to other
 //     rungs (direct-pursuit / dead-end) — matching the original posStuck exactly.
 //
-//   * ClosingDistance — "am I getting nearer the target". Used by the swim leg,
-//     the direct-pursuit shortcut, and the dead-end final approach: progress is
+//   * ClosingDistance — "am I getting nearer the target". Used by the raw-path
+//     drive, the direct-pursuit shortcut, and the dead-end final approach: progress is
 //     the straight-line distance to the objective dropping below the closest seen
 //     so far. Works whether or not the bot is moving, so it ALSO catches a fully
 //     stalled bot — the non-moving blind spot displacement can't see, which is
 //     exactly why pursuit and final-approach had grown their own MoveTo-refusal /
 //     tick counters. Each no-progress tick both increments stuckTicks (a TICK
 //     budget, for pursuit/final-approach) and leaves lastProgressMs unstamped (a
-//     wall-clock TIME budget, for the swim leg, checked by the caller with the
+//     wall-clock TIME budget, for the raw-path drive, checked by the caller with the
 //     wrap-safe getMSTimeDiff); a progress tick resets both.
 struct DcProgressWatchdog
 {
@@ -91,7 +91,7 @@ struct DcProgressWatchdog
     // increments stuckTicks. The first sample (bestDist < 0) arms the tracker and
     // counts as progress. Returns true iff progress was made this tick. A tick-
     // budgeted caller (pursuit / final approach) compares stuckTicks to its
-    // budget; a time-budgeted caller (swim) compares getMSTimeDiff(lastProgressMs,
+    // budget; a time-budgeted caller (raw path) compares getMSTimeDiff(lastProgressMs,
     // nowMs) to its stale limit.
     bool TickClosing(float distToTarget, float minClose, std::uint32_t nowMs)
     {

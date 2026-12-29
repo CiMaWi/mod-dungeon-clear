@@ -1697,7 +1697,8 @@ bool DcEngageGeometry::FightsParty(Player* bot, Unit* u)
     return owner && (owner == bot || owner->IsInSameGroupWith(bot));
 }
 
-DcStuckCombatRules::Reach DcEngageGeometry::ReachForFight(Player* bot, Unit* u, Position* standAt, ReachProbe* probe)
+DcStuckCombatRules::Reach DcEngageGeometry::ReachForFight(Player* bot, Unit* u, Position* standAt, ReachProbe* probe,
+                                                           bool asApproach)
 {
     using DcStuckCombatRules::Reach;
     if (!bot || !u || !bot->IsInWorld() || !u->IsInWorld() || bot->GetMap() != u->GetMap())
@@ -1714,6 +1715,9 @@ DcStuckCombatRules::Reach DcEngageGeometry::ReachForFight(Player* bot, Unit* u, 
     float endToTarget = -1.0f;
     {
         PathGenerator gen(bot);
+        bool told = true;  // a refusal at the bound is an answer here, not a fault to be told
+        if (asApproach)
+            gen.SetCaller(Acore::CornerPath::Caller::FightApproach, &told);
         gen.CalculatePath(u->GetPositionX(), u->GetPositionY(), u->GetPositionZ(), /*forceDest*/ false);
         type = gen.GetPathType();
         bool const straight = (type & PATHFIND_NOT_USING_PATH) != 0;

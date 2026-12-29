@@ -89,6 +89,7 @@ namespace DcStrandedDecision
         bool  isTank = false;      // the reference we teleport TO; never itself moved
         float distToTank = 0.0f;   // tank->GetDistance(member)
         float distToGate = -1.0f;  // member->GetDistance(camp) when the gate is camp-anchored; < 0 = n/a
+        bool  inWater = false;     // it swims
     };
 
     struct Inputs
@@ -128,6 +129,7 @@ namespace DcStrandedDecision
         AnchorFight = 1,
         MemberFight = 2,
         Progress = 3,
+        Water = 4,
     };
 
     inline char const* RearmWord(Rearm why)
@@ -140,6 +142,8 @@ namespace DcStrandedDecision
                 return "a member's fight";
             case Rearm::Progress:
                 return "progress";
+            case Rearm::Water:
+                return "the water";
             default:
                 return "nothing";
         }
@@ -193,6 +197,21 @@ namespace DcStrandedDecision
                 idx.push_back(static_cast<int>(i));
         }
         return idx;
+    }
+
+    // Does the party's way lead through water: the anchor swims, or a stray (`strays`, from Strays)? The no-progress
+    // clock reads the anchor's distance to its boss, and a swim out of a pool or round a walkway brings it no nearer
+    // while the party moves: members one second out of range were pulled out of the water (water-movement WM17b). So
+    // the clock starts anew there and the wait's own bound alone ends it. On dry land nothing changes.
+    inline bool SwimsApart(std::vector<Member> const& members, std::vector<int> const& strays)
+    {
+        for (Member const& m : members)
+            if (m.isTank && m.inWater)
+                return true;
+        for (int const i : strays)
+            if (members[static_cast<std::size_t>(i)].inWater)
+                return true;
+        return false;
     }
 
     // The verdict. Returns recover=false (no strays) whenever the feature is off or the timeout disabled, or

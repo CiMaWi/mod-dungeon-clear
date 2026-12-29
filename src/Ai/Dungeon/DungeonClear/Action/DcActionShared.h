@@ -21,9 +21,11 @@
 
 #include "Define.h"
 #include "GroupPurposeRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcOptionalBossRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWalkOutRules.h"
 
+class Creature;
 class Map;
 class PlayerbotAI;
 class Player;
@@ -195,6 +197,15 @@ namespace DcActionShared
     // The rows of one credit on the run's owner: `boss`, and `section` where a section ended (as above).
     void WriteRunBossRow(Player* owner, PlayerbotAI* ownerAI, Map* map, uint32 completedMask,
                          std::list<DungeonEncounter const*> const* encounters, uint32 creditedBits);
+
+    // The attempt at an optional boss failed (water-movement WM17b): with one as the run's target it goes on the run's
+    // skip set, its `gave_up` row is written and its section counts as passed. False: nothing was given up. On the
+    // map's thread; from the target picker, a wipe, and the places that would end the run otherwise.
+    bool GiveUpOptionalBoss(PlayerbotAI* ownerAI, Map* map, DcOptionalBossRules::Lost lost);
+
+    // Before a boss under water, on the leader, out of a fight: each member near it whose breath the way down and the
+    // fight ask too much of takes its own breathing (its spell or item, mod-playerbots' WM19 rule). Once a second.
+    void PrepareBreath(Player* leader, Creature const* boss);
 
     // The run's place for its wipe rows (dungeons WD3b): the bosses of the run's roster down in `map`'s instance,
     // counted as the boss row counts them. 0 before the first kill.

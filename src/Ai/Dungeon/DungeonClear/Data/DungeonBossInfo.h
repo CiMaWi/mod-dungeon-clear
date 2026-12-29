@@ -121,6 +121,10 @@ struct DungeonBossInfo
     // every run of the map. Stamped by a BossRosterPatch::skipByDesign entry.
     bool skipByDesign{false};
 
+    // Optional: the party tries this boss once, and the first failed attempt puts it on the run's skip set instead of
+    // ending or stalling the run (DcOptionalBossRules). Stamped by a BossRosterPatch::optional entry.
+    bool optional{false};
+
     // EVERY spawn point of this entry on the map, in creature_data order, when
     // there is more than one — x/y/z above hold the first. BossSpawnIndex dedups
     // the derived roster by entry (one anchor per boss), and for most bosses that

@@ -169,10 +169,10 @@ protected:
     // through to Drive and RunStep's gate pulls the followers down + latches.
     bool DriveDropInHole(EventStep const& step);
 
-    // Drive ONE movement step of a PARTY-WIDE event (or any RawPath step) for the
-    // LEADER from its own position: a raw polyline spline, a stone-to-stone
+    // Drive ONE movement step of a PARTY-WIDE event for the
+    // LEADER from its own position: a stone-to-stone
     // MoveJump, or a short MoveTo, through DcPartyWideChain::DriveStep with the
-    // leader's chain record for the cursor/watchdog. Owns the tick (returns true)
+    // leader's chain record. Owns the tick (returns true)
     // while the step is in flight so the at-objective StopBot(Hold) cannot cancel
     // the off-mesh spline (the DropInHole argument); returns false once the step
     // reports Done, so the caller falls through to Drive and RunStep's gate — the
@@ -301,7 +301,7 @@ private:
 
     Step DoStuckRecover(AdvanceState& st);
     Step DoPursue(AdvanceState& st);                 // Continue = hand off to the long-path
-    Step DoLongPathUnreachable(AdvanceState& st);    // FarFromPoly / Swim / Stall
+    Step DoLongPathUnreachable(AdvanceState& st);    // FarFromPoly / Stall
     Step DoOffPathRebuild(AdvanceState& st);
     Step TryReanchorStaleCursor(AdvanceState& st);   // never terminates; only re-anchors the cursor
     Step DoHopDoneEscalation(AdvanceState& st, DungeonClearApproach::Verdict v);

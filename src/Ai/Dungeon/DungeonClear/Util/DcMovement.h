@@ -90,7 +90,7 @@ namespace DcMovement
 
     // Issue the upcoming polyline as ONE EscortMovementGenerator spline (the
     // continuous glide that replaces per-point stops). Absorbs the issuance
-    // ritual that was hand-duplicated at the advance, swim, and pull-maneuver
+    // ritual that was hand-duplicated at the advance and pull-maneuver
     // sites: stand up, interrupt any cast, MoveSplinePath, then record a
     // NORMAL-priority LastMovement with a hold sized to the window travel time (for
     // priority arbitration only
@@ -113,8 +113,8 @@ namespace DcMovement
     // stop/start per tick — the half-step stutter on the pull approach. Folded
     // into DcMovementAction::DcMoveTo (so a point move is
     // never left coasting under an old glide); also called directly at the bare
-    // glide-kill sites that drop a stale glide before a non-move (swim hand-back,
-    // posStuck rebuild, off-path resnap).
+    // glide-kill sites that drop a stale glide before a non-move (posStuck
+    // rebuild, off-path resnap).
     void ResolveEscortConflict(Player* bot);
 }
 

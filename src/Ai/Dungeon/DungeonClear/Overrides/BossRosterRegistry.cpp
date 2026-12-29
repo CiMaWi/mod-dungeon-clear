@@ -145,6 +145,15 @@ namespace
                     break;
                 }
 
+        // 1d. Stamp the optional bosses.
+        for (uint32 const entry : patch.optional)
+            for (DungeonBossInfo& b : result)
+                if (b.entry == entry)
+                {
+                    b.optional = true;
+                    break;
+                }
+
         // 2. Append the added anchors and re-sort into clear order so
         //    objectives and replacement bosses slot in. Ordering keys on
         //    BossOrderKey (the explicit orderOverride when set, else

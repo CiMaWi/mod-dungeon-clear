@@ -19,11 +19,10 @@ namespace DungeonClearApproachIo
         // Verdict <-> name table. Order mirrors the enum for readability only;
         // the lookups below are by value/string, so reordering the enum is safe.
         struct VerdictNamePair { Verdict v; char const* name; };
-        constexpr std::array<VerdictNamePair, 13> kVerdictNames = {{
+        constexpr std::array<VerdictNamePair, 12> kVerdictNames = {{
             { Verdict::StuckRecover,       "StuckRecover"       },
             { Verdict::Pursue,             "Pursue"             },
             { Verdict::FarFromPolyRecover, "FarFromPolyRecover" },
-            { Verdict::Swim,               "Swim"               },
             { Verdict::Stall,              "Stall"              },
             { Verdict::OffPathRebuild,     "OffPathRebuild"     },
             { Verdict::RebuildAndYield,    "RebuildAndYield"    },
@@ -153,7 +152,6 @@ namespace DungeonClearApproachIo
           << ",\"allowRecoveryMoves\":" << (o.allowRecoveryMoves ? "true" : "false")
           << ",\"pathReachable\":" << (o.pathReachable ? "true" : "false")
           << ",\"startFarFromPoly\":" << (o.startFarFromPoly ? "true" : "false")
-          << ",\"waterBetween\":" << (o.waterBetween ? "true" : "false")
           << ",\"offPath\":" << (o.offPath ? "true" : "false")
           << ",\"hopDone\":" << (o.hopDone ? "true" : "false")
           << ",\"hopIsJump\":" << (o.hopIsJump ? "true" : "false")
@@ -194,7 +192,6 @@ namespace DungeonClearApproachIo
         o.allowRecoveryMoves  = GetB(m, "allowRecoveryMoves", o.allowRecoveryMoves);
         o.pathReachable       = GetB(m, "pathReachable", o.pathReachable);
         o.startFarFromPoly    = GetB(m, "startFarFromPoly", o.startFarFromPoly);
-        o.waterBetween        = GetB(m, "waterBetween", o.waterBetween);
         o.offPath             = GetB(m, "offPath", o.offPath);
         o.hopDone             = GetB(m, "hopDone", o.hopDone);
         o.hopIsJump           = GetB(m, "hopIsJump", o.hopIsJump);

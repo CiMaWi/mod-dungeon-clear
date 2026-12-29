@@ -20,6 +20,8 @@
 //
 // The rules:
 // - Note: a creature that evades where it stands and that no member has a route to is no fight. The run remembers it.
+//   A route is one that a fight's approach takes: the creature on a walkway over a swimming party had one of 460 yd,
+//   which neither side walks, and the leader stood under it for good (water-movement WM17b).
 //   One that moves, that a member can reach, or that fights on without evading is an ordinary fight, whatever was
 //   remembered. A boss is never judged: the at-boss path takes it, from the route's end if need be.
 // - ToAsk, AskNearest: only the kAskMost members nearest to it and within kAskYards search for a route, so a creature

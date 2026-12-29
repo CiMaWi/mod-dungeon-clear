@@ -171,7 +171,6 @@ int main()
     Check(Same(DcRunRowRules::GrantWord(Grant::Item), "grant item"), "grant item");
     Check(Same(DcRunRowRules::GrantWord(Grant::Revive), "grant revive"), "grant revive");
     Check(Same(DcRunRowRules::GrantWord(Grant::TpStranded), "grant tp_stranded"), "grant tp_stranded");
-    Check(Same(DcRunRowRules::GrantWord(Grant::TpBreath), "grant tp_breath"), "grant tp_breath");
     Check(Same(DcRunRowRules::GrantWord(Grant::TpGap), "grant tp_gap"), "grant tp_gap");
     Check(Same(DcRunRowRules::GrantWord(Grant::TpParty), "grant tp_party"), "grant tp_party");
     Check(Same(DcRunRowRules::GrantWord(Grant::TpSettle), "grant tp_settle"), "grant tp_settle");
