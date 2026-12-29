@@ -119,7 +119,7 @@ struct DcRunState
     // runs after the map changed. A run that moves to another tank carries both (DcOnAction).
     uint32      startMs = 0;
     uint32      runMap  = 0;
-    uint32      runInstance = 0;  // its instance: the end may come after the owner left it (DcAwayTable::RunOver)
+    uint32      runInstance = 0;  // its instance: the end may come after the owner left it (DcRecord::RunOver)
 
     // What the party inside does about its members away (DcWipe::AskAway), asked anew every kAwayAskMs. On the owner
     // `awayAnswer`: Wait holds its rungs that go to a fight (the multiplier), Leave takes the party out; `awayStopped`:

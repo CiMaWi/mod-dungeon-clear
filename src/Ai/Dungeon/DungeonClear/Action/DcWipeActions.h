@@ -36,7 +36,7 @@ class PlayerbotAI;
 //
 // Threading: each member's way back is on its own state (DcOwnState::wipe): a ghost ticks on the continent's
 // map thread while the owner is elsewhere. The first body that sees the wipe marks it for every member on its own
-// map (same thread), before any of them released. What the others must know of it goes through Util/DcAwayTable.h.
+// map (same thread), before any of them released. What the others must know of it goes through Util/DcRecord.h.
 namespace DcWipe
 {
     // A dead body (not a ghost) on a dungeon map, called by the auto release override before it lets the body

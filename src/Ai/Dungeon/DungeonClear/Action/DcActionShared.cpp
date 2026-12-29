@@ -7,7 +7,7 @@
 #include "Ai/Dungeon/DungeonClear/Action/DcWipeActions.h"
 #include "Ai/Dungeon/DungeonClear/Data/HealLeashRegistry.h"
 #include "Ai/Awareness/Awareness.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcAwayTable.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRecord.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcHazard.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Steering/BreathRules.h"
@@ -583,7 +583,7 @@ namespace DcActionShared
             if (Group const* const group = bot->GetGroup())
             {
                 bool const ownerLeft = cause && std::string_view(cause) == DcRunRowRules::kCauseLeftMap;
-                DcAwayTable::RunOver(DcRun::Of(ctx).runInstance, group->GetGUID().GetCounter(),
+                DcRecord::RunOver(DcRun::Of(ctx).runInstance, group->GetGUID().GetCounter(),
                                      ownerLeft ? std::max<uint32>(getMSTime(), 1u) : 0u);
             }
         DcRunRowRules::Fight fight = DcRun::Of(ctx).fight;

@@ -20,7 +20,7 @@
 #include "Log.h"
 
 #include "Ai/Dungeon/DungeonClear/Action/DcActionShared.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcAwayTable.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRecord.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcExitWalk.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFollowerLifecycle.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
@@ -68,7 +68,7 @@ namespace
         if (mine.wipe.active && bot->IsAlive())
         {
             if (Group const* const group = bot->GetGroup())
-                DcAwayTable::Settle(mine.wipe.instanceId, group->GetGUID().GetCounter(), bot->GetGUID().GetCounter(),
+                DcRecord::Settle(mine.wipe.instanceId, group->GetGUID().GetCounter(), bot->GetGUID().GetCounter(),
                                     DcWipeRules::Away::GaveUp);
             mine.wipe = DcWipeRecovery{};
         }

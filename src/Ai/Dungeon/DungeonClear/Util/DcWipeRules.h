@@ -333,7 +333,7 @@ namespace DcWipeRules
     inline bool OwnerBackInside(bool ownerAliveInside, bool ownerWayOpen) { return ownerAliveInside && !ownerWayOpen; }
 
     // === Who is away from the instance (dungeons-4 WJ1a, WJ.2) ===
-    // One record per instance (Util/DcAwayTable.h). A member's row begins with its way back and is settled where that
+    // One record per instance (Util/DcRecord.h). A member's row begins with its way back and is settled where that
     // ends; each member writes its own on whatever thread it is, or a body for the bodies beside it. A body a raiser
     // can still reach has no row: it is not away.
     enum class Away : uint8_t

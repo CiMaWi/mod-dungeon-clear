@@ -19,7 +19,7 @@
 #include "Ai/Dungeon/DungeonClear/DcPullContext.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcAwayTable.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRecord.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcCombatFlag.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcExitWalk.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
@@ -137,7 +137,7 @@ namespace
         mine.exit = std::move(exit);
     }
 
-    // The bot's group as the table of the members that are away names it (0: none)
+    // The bot's group as the record's away half names it (0: none)
     uint32 GroupKey(Player const* bot)
     {
         Group const* const group = bot->GetGroup();
@@ -147,7 +147,7 @@ namespace
     // The run of the instance has lost its owner for good (DcWipeRules::OwnerGone). One locked lookup.
     bool OwnerGone(Player const* bot, uint32 instanceId, DcWipeRules::Party party)
     {
-        return DcWipeRules::OwnerGone(party, DcAwayTable::Of(instanceId, GroupKey(bot)));
+        return DcWipeRules::OwnerGone(party, DcRecord::AwayOf(instanceId, GroupKey(bot)));
     }
 
     // What the bot's map knows of the run's owner (DcWipeRules::AwayGoesOn): the owner on it, that it is gone, or the
@@ -225,7 +225,7 @@ namespace
             if (state.enabled)
                 owner = marked.back();
         }
-        DcAwayTable::SetOut(map->GetInstanceId(), GroupKey(bot), marked, owner, sinceMs);
+        DcRecord::SetOut(map, GroupKey(bot), marked, owner, sinceMs);
         return static_cast<uint32>(marked.size());
     }
 
@@ -362,7 +362,7 @@ namespace
             if (!mine.wipe.active)
                 continue;
             mine.wipe = DcWipeRecovery{};
-            DcAwayTable::Settle(map->GetInstanceId(), GroupKey(bot), member->GetGUID().GetCounter(),
+            DcRecord::Settle(map->GetInstanceId(), GroupKey(bot), member->GetGUID().GetCounter(),
                                 DcWipeRules::Away::Back);
         }
     }
@@ -676,8 +676,8 @@ bool DcWipe::AskAway(PlayerbotAI* botAI)
     if ((drives || (!run.enabled && !mine.exit)) && map && map->IsDungeon() && map->GetId() != DcOculus::MAP_ID &&
         (!map->IsRaid() || PurposeSight(bot).IsRaid()))
     {
-        DcWipeRules::AwayRecord const record = DcAwayTable::Of(map->GetInstanceId(), GroupKey(bot));
-        uint32 const now = getMSTime();  // after the copy (DcAwayTable::Of)
+        DcWipeRules::AwayRecord const record = DcRecord::AwayOf(map->GetInstanceId(), GroupKey(bot));
+        uint32 const now = getMSTime();  // after the copy (DcRecord::AwayOf)
         if (run.enabled && !record.rows.empty() && map->IsRaid())
             answer = DcWipeRules::RaidAnswer(record, PartyInside(bot), bot->GetGroup()->GetMembersCount(), now,
                                              RecoveryMs(bot));
@@ -783,7 +783,7 @@ void DcWipe::NoteBody(Player* bot, bool heldForRaiser)
             way.sinceMs = now;
             bool const isOwner = ownerHere && owner == bot;
             uint32 const member = bot->GetGUID().GetCounter();
-            DcAwayTable::SetOut(map->GetInstanceId(), GroupKey(bot), {member}, isOwner ? member : 0, now);
+            DcRecord::SetOut(map, GroupKey(bot), {member}, isOwner ? member : 0, now);
             if (isOwner)
             {
                 // Outside, the owner cannot read the instance: kept for a `wipe all` row on giving up
@@ -880,7 +880,7 @@ bool DungeonClearFindCorpseAction::GiveUp(char const* why)
     // Beside a person the run rests until its owner has walked in again; after a wipe it rests already
     if (giveUp == DcWipeRules::GiveUp::Hold && !run.wipeHold.active)
         BeginHold(run, mine.wipe.point, Now(), false);
-    DcAwayTable::Settle(mine.wipe.instanceId, GroupKey(bot), bot->GetGUID().GetCounter(), DcWipeRules::Away::GaveUp);
+    DcRecord::Settle(mine.wipe.instanceId, GroupKey(bot), bot->GetGUID().GetCounter(), DcWipeRules::Away::GaveUp);
     mine.wipe = DcWipeRecovery{};
     if (giveUp == DcWipeRules::GiveUp::EndWipedOut)
         DcActionShared::DisableDungeonClear(botAI,
@@ -905,7 +905,7 @@ bool DungeonClearFindCorpseAction::WalkBack()
         return true;
     uint32 const now = Now();
     bool const over = DcWipeRules::TurnsBack(PurposeSight(bot).PartyOf(AllBots(bot)), bot->GetGroup() != nullptr,
-                                             DcAwayTable::Of(way.instanceId, GroupKey(bot)).over);
+                                             DcRecord::AwayOf(way.instanceId, GroupKey(bot)).over);
     if (over || DcWipeRules::Overdue(way.sinceMs, now, DcWipe::RecoveryMs(bot)))
     {
         if (botAI->GetTravel().HoldsGhostTrip())
@@ -1186,7 +1186,7 @@ bool DungeonClearWipeRecoveryAction::Execute(Event /*event*/)
         bool const inside = map->GetId() == way.map && map->GetInstanceId() == way.instanceId;
         // Alive anywhere else: the way back is over (risen by the healer, or in another instance).
         mine.wipe = DcWipeRecovery{};
-        DcAwayTable::Settle(way.instanceId, GroupKey(bot), bot->GetGUID().GetCounter(),
+        DcRecord::Settle(way.instanceId, GroupKey(bot), bot->GetGUID().GetCounter(),
                             inside ? DcWipeRules::Away::Back : DcWipeRules::Away::GaveUp);
         if (inside)
             Risen(way, map, now);
