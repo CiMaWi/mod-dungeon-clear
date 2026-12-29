@@ -66,15 +66,18 @@ namespace
 
     Route RouteTo(Player* bot, Creature* creature)
     {
-        Route route = Route::None;
+        std::vector<Player*> members;
+        std::vector<float> yards;
         EachMember(bot, [&](Player* member)
         {
-            if (route == Route::None &&
-                DcEngageGeometry::ReachForFight(member, creature, nullptr, nullptr, /*asApproach*/ true) !=
-                    DcStuckCombatRules::Reach::None)
-                route = Route::Some;
+            members.push_back(member);
+            yards.push_back(member->GetExactDist(creature));
         });
-        return route;
+        return DcNoFightRules::AskNearest(yards, [&](std::size_t i)
+        {
+            return DcEngageGeometry::ReachForFight(members[i], creature, nullptr, nullptr, /*asApproach*/ true) !=
+                   DcStuckCombatRules::Reach::None;
+        });
     }
 
     // What the game says of the creature that needs no look over time. Raids keep their rules: nothing is hidden there.

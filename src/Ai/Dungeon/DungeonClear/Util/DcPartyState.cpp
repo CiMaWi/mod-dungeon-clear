@@ -123,22 +123,27 @@ bool DcPartyState::IsPartyReady(Player* bot, float minHpPct, float minMpPct, flo
     if (DungeonCompanyRules::HoldsPull(run, minHpPct > 0.0f || minMpPct > 0.0f))
         return false;
 
+    bool const raid = bot->GetMap() && bot->GetMap()->IsRaid();
+
     // One member's readiness against the bars. Factored so the strict 5-man
     // walk and the raid quorum walk below judge a member identically.
-    auto const memberMeetsBars = [&](Player* member)
+    auto const memberInReach = [&](Player* member)
     {
-        if (member != bot)
-        {
-            float const spread = spreadAnchor ? member->GetDistance(*spreadAnchor)
-                                              : bot->GetDistance(member);
-            if (spread > DcLeftBehindRules::GateFor(maxSpread, AtMeal(member), spreadAnchor != nullptr))
-                return false;
-            // Absolute tank<->member backstop (camp-anchored mode only): a stale
-            // camp sitting where the party stands passes the anchored spread
-            // forever while the tank glides away — cap the real gap too.
-            if (maxTankGap > 0.0f && bot->GetDistance(member) > maxTankGap)
-                return false;
-        }
+        if (member == bot)
+            return true;
+        float const spread = spreadAnchor ? member->GetDistance(*spreadAnchor)
+                                          : bot->GetDistance(member);
+        // The meal's margin is a party's: a raid does not wait for one member's meal (RaidWaitsForMember)
+        bool const atMeal = !raid && AtMeal(member);
+        if (spread > DcLeftBehindRules::GateFor(maxSpread, atMeal, spreadAnchor != nullptr))
+            return false;
+        // Absolute tank<->member backstop (camp-anchored mode only): a stale
+        // camp sitting where the party stands passes the anchored spread
+        // forever while the tank glides away — cap the real gap too.
+        return maxTankGap <= 0.0f || bot->GetDistance(member) <= maxTankGap;
+    };
+    auto const memberRecovered = [&](Player* member)
+    {
         if (member->GetHealthPct() < minHpPct)
             return false;
         if (member->getPowerType() == POWER_MANA)
@@ -158,12 +163,11 @@ bool DcPartyState::IsPartyReady(Player* bot, float minHpPct, float minMpPct, flo
     // whole run on any one straggler forever. Ready when every TANK and HEALER
     // meets the bars (the roles a pull genuinely cannot start without) AND at
     // least RaidReadyQuorumPct of living same-map members meet them AND no
-    // failing member is still visibly walking in (isMoving — someone closing
+    // member out of reach is still visibly walking in (isMoving — someone closing
     // will pass in a moment; releasing under them wastes the wait). A wedged
     // straggler (failing, stationary) is quorum-tolerated and left to the
     // stranded-recovery ladder. Dungeons keep the strict every-member walk.
     // Boss musters stay strict on top of this via the Plan C muster gate.
-    bool const raid = bot->GetMap() && bot->GetMap()->IsRaid();
     uint32 living = 0;
     uint32 meeting = 0;
 
@@ -184,7 +188,8 @@ bool DcPartyState::IsPartyReady(Player* bot, float minHpPct, float minMpPct, flo
                        // living-but-low member and the floors hold the tank
                        // while they eat/drink back up.
 
-        bool const ok = memberMeetsBars(member);
+        bool const inReach = memberInReach(member);
+        bool const ok = inReach && memberRecovered(member);
         if (!raid)
         {
             if (!ok)
@@ -198,9 +203,8 @@ bool DcPartyState::IsPartyReady(Player* bot, float minHpPct, float minMpPct, flo
             ++meeting;
             continue;
         }
-        if (member == bot || PlayerbotAI::IsTank(member) || PlayerbotAI::IsHeal(member))
-            return false;
-        if (member->isMoving())
+        bool const tankOrHealer = member == bot || PlayerbotAI::IsTank(member) || PlayerbotAI::IsHeal(member);
+        if (DungeonClearMath::RaidWaitsForMember(tankOrHealer, inReach, member->isMoving()))
             return false;
     }
 
@@ -391,7 +395,7 @@ DcPartyState::RestGate DcPartyState::GetRestGate(Player* bot, AiObjectContext* c
     //   healer, and one priest single-target buffing thirty-nine people is a
     //   healer who is never at full mana. So the trigger stays down, the engage
     //   action never runs, the muster's clocks are never SAMPLED, and every one
-    //   of its budgets (rest / rebuff / whole-muster) silently cannot fire.
+    //   of its budgets (arrival / rest / rebuff) silently cannot fire.
     //
     // Live at Vaelastrasz, 2026-08-28, five concurrent 40-mans on a 60s ceiling:
     // the kernel was evaluated three times in 126s (13:28:40, 13:29:32,
@@ -447,8 +451,22 @@ bool DcPartyState::IsBetweenPullsReady(Player* bot, AiObjectContext* context, bo
         return false;
     SpreadGate const gate = GetSpreadGate(bot, context);
     RestGate const rest = GetRestGate(bot, context);
-    return IsPartyReady(bot, rest.minHp, rest.minMp, gate.maxSpread, gate.anchor,
-                        gate.maxTankGap);
+    bool const rested = IsPartyReady(bot, rest.minHp, rest.minMp, gate.maxSpread, gate.anchor, gate.maxTankGap);
+    if (!bot->GetMap() || !bot->GetMap()->IsRaid())
+        return rested;
+
+    // A raid's rest has an end (DC_RAID_REST_MAX_MS); the next fight or a full recovery starts its time anew
+    DcRunState& run = DcRun::Of(context);
+    if (rested)
+    {
+        run.raidRestSinceMs = 0;
+        return true;
+    }
+    uint32 const now = getMSTime();
+    if (!run.raidRestSinceMs)
+        run.raidRestSinceMs = now ? now : 1u;
+    return getMSTimeDiff(run.raidRestSinceMs, now) >= DC_RAID_REST_MAX_MS &&
+           IsPartyReady(bot, 0.0f, 0.0f, gate.maxSpread, gate.anchor, gate.maxTankGap);
 }
 bool DcPartyState::IsScriptedStageMustering(Player* bot, AiObjectContext* context)
 {
@@ -701,7 +719,7 @@ std::string DcPartyState::DescribePartyNotReady(Player* bot,
                            : bot->GetDistance(member)) > maxSpread ||
              (maxTankGap > 0.0f && bot->GetDistance(member) > maxTankGap)))
             reason = "out of range";
-        else if (member != bot && !spreadAnchor && AtMeal(member) &&
+        else if (member != bot && !spreadAnchor && !member->GetMap()->IsRaid() && AtMeal(member) &&
                  bot->GetDistance(member) > DcLeftBehindRules::GateFor(maxSpread, true, false))
             reason = "at its meal";
         else if (member->GetHealthPct() < minHpPct)

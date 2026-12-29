@@ -71,7 +71,8 @@ public:
     // one (the tank commits to the pull right as it would aggro anyway). Falls
     // back to `staticRange` when the boss isn't loaded yet or the dynamic-aggro
     // config is off. The trigger ladder and the advance action MUST both read
-    // this so they agree on "are we at the boss".
+    // this so they agree on "are we at the boss". On a raid map the cap
+    // does not apply: the raid musters here before the pull.
     // Is an anchored hop still ahead of the route cursor and out of reach? The
     // last segment is the boss anchor itself and never counts. Three rungs must
     // agree on this: the at-boss trigger and TryEngageHold (both gate the engage
@@ -404,6 +405,44 @@ public:
     // all gate on this so they agree on "are we at the boss".
     static bool IsAtBossEngage(Player* bot, AiObjectContext* ctx,
                                DungeonBossInfo const& boss, float staticRange);
+
+    // Where the boss counts as standing for that: where he is now, and for a raid's boss that walks a path the point of
+    // his walk nearest to `bot`. The raid musters off that point (DcRaidMuster) and waits there until he walks up.
+    static Position MusterPlace(Player* bot, DungeonBossInfo const& boss, Creature const* live);
+
+    // The boss is about as near as the stand is to his walk (IsAtBossEngage), so his walk always brings him there,
+    // however large he is or far he notices. Always true of a boss that walks no path.
+    static bool HasWalkedUp(Player* bot, AiObjectContext* ctx, DungeonBossInfo const& boss, float staticRange,
+                            Creature const* live);
+
+    // The raid of the leader `bot` is mustered for a boss that walks a path and lives: he looks out for him.
+    static bool WatchesBossWalk(Player* bot, AiObjectContext* ctx);
+
+    // The walk-in's ranged opener may fire at `target`. At the run's next boss only once the hand-off to the at-boss
+    // gate is reached, in a raid once that gate's muster released the pull: the opener can reach further than the
+    // hand-off, and a walk-in on his trash or along his way may name him.
+    static bool OpenerMayFire(Player* bot, AiObjectContext* ctx, Unit const* target);
+
+    // The leader tagged `target` from the stand. Does nothing unless it is the boss HasWalkedUp waited for.
+    static void NoteTagAtStand(Player* leader, AiObjectContext* ctx, Unit const* target);
+
+    // From that tag until the boss is in melee of the leader, DC_RAID_BOSS_COMES_MS at most: nobody runs at him, since
+    // the trash left beside his walk would join (WaitsForMuster). Trash within 10 yd of his escort joins even so: it
+    // answers the escort's call. `bot` is any member.
+    static bool RaidLetsBossCome(Player* bot);
+
+    // Whether `creature` and the boss fight together: one formation, his summon, or within the engine's assistance
+    // radius.
+    static bool FightsBeside(Creature const* creature, Creature const* boss);
+
+    // Trash that is left alone in a raid, since the boss would join its fight before the muster: what fights beside him
+    // (his own pull takes it), and near a walking boss, `bot` at the stand or about to reach it, trash that does not
+    // reach that stand.
+    static bool WaitsForMuster(Player* bot, AiObjectContext* ctx, DungeonBossInfo const& boss, float staticRange,
+                               Unit const* trash);
+
+    // Yards `bot` still has to go until IsAtBossEngage; 0: there, or no live boss to walk to.
+    static float YardsToHandOff(Player* bot, AiObjectContext* ctx, DungeonBossInfo const& boss, float staticRange);
 
     // True when the tank is inside the room-clear ENVELOPE of a room-aggro boss —
     // the whole region the deliberate room-clear roams: max(room radius, skirt

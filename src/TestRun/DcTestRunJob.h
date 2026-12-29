@@ -9,6 +9,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -17,6 +18,7 @@
 #include "ObjectGuid.h"
 #include "TestRun/DcTestDungeonRegistry.h"
 #include "TestRun/DcTestGearTiers.h"
+#include "TestRun/DcEncounterActs.h"
 #include "TestRun/DcTestAreaTriggers.h"
 #include "TestRun/DcTestComp.h"
 #include "TestRun/DcTestRunLiveJson.h"
@@ -163,6 +165,22 @@ public:
     // reaches Monitoring, and score it with the ten oracles at teardown. Call
     // before Monitoring; a no-op afterwards.
     void EnableTrace() { _traceRequested = true; }
+    // What the run's bots know of the encounters instead of the book; set before they enter.
+    void SetKnows(bool all) { _knows = all; }
+    // The run's bots have simulated flask and food effects (DcStrategyGate); set before they enter.
+    void SetBuffs() { _buffs = true; }
+    // `.dc test start ... section=K` (pve-development WPE12): the run clears
+    // section K alone (`dc sections` lists them) and ends when it is cleared.
+    // It starts at K, with the sections before it left as a clear leaves them
+    // (DcSectionStart), or, where K cannot be started directly, at the last
+    // section before it that can. Call before the run is ticked; 0 = no-op.
+    void SetSection(uint32 section)
+    {
+        _section = section;
+        _record.section = section;
+    }
+    // Why the row has no section K to run; empty when it has.
+    static std::string SectionRefusal(DcTestDungeonRegistry::Row const& row, uint32 section);
     bool IsMonitoring() const { return _stage.load() == Stage::Monitoring; }
     bool IsLab() const { return _lab != nullptr; }
     bool InLabStage() const { return _stage.load() == Stage::Lab; }
@@ -282,7 +300,10 @@ private:
     void TickTeleporting();
     void TickStarting();
     void TickMonitoring(uint32 dt);
-    // SCENARIO runs: put every roster entry outside the row's focus into the
+    // Section runs: where the run starts, what it clears, its roster. False
+    // after a FailSetup.
+    bool ScopeToSection(Player* tank);
+    // SCENARIO and section runs: put every roster entry outside the focus into the
     // tank's DcKey::Skipped — the same set a hand-typed `dc skip` builds.
     // Idempotent and cheap, so it is re-asserted every monitor tick: DC wipes
     // Skipped on a run-instance change (DcTargeting::
@@ -294,6 +315,9 @@ private:
     // leader that vanishes at the end still leaves the last values it wrote.
     void CaptureExtras(Player* tank);
     void TrackDeaths(Player* tank);
+    // The party's killing blows and encounter actions, taken where they happen.
+    void WatchParty(Player* tank);
+    BossRef const* BossOfEncounter(Player* tank, uint32 bit, std::string& encounterName) const;
     void TrackEngagement(Player* tank);
     void TrackPulls(Player* tank);
     void ClosePull(bool wipedHere = false);
@@ -374,6 +398,8 @@ private:
     void ArmTrace(Player* tank, AiObjectContext* ctx);
     void FinishTrace();
     bool _traceRequested = false;
+    std::optional<bool> _knows;
+    bool _buffs = false;
     std::unique_ptr<DcLabRecorder> _trace;
 
     // --- run identity (set in Create) --------------------------------------
@@ -415,7 +441,7 @@ private:
     // Copied off the registry row at InitIdentity so the job never holds a
     // pointer into the catalogue.
     bool _isScenario = false;
-    std::vector<uint32> _focus;             // roster entries the run is scoped to
+    std::vector<uint32> _focus;             // roster entries the run is scoped to (a section run's too)
     DcTestDungeonRegistry::SuccessPredicate _success;
     uint32 _successGraceMs = 0;
     // The predicate's latch + grace clock (pure — DcTestRunVerdict.h).
@@ -430,6 +456,13 @@ private:
     std::string _runWing;
     uint32 _wingMask = 0;
 
+    // --- section (WPE12; all inert without `section=`) ------------------------
+    uint32 _section = 0;
+    uint32 _sectionFrom = 0;            // where the run starts; 1 = the entrance
+    std::string _sectionWing;           // the row's wing on a map of isolated wings
+    std::vector<uint32> _sectionBosses; // the bosses of section `_section`
+    bool _sectionBegun = false;         // DcSectionStart::Begin took the start
+
     // --- stage bookkeeping --------------------------------------------------
     uint32 _stageMs = 0;      // time in current stage (stage timeouts)
     uint32 _totalMs = 0;      // time since Create (timeline t offsets)
@@ -441,6 +474,7 @@ private:
     // party cannot be split across instance copies. See TickTeleporting.
     bool _teleportIssued = false;      // wave 1 (the leader) has been sent
     bool _followersTeleported = false; // wave 2 (everybody else) has been sent
+    uint32 _teleportSentMs = 0;        // stage time of the last send of wave 2 or of a member still outside
     uint32 _destInstanceId = 0;        // the copy the leader landed in; 0 until it does
     bool _dcOnIssued = false;
     // One-shot so ReassertMaster's diagnostic names the first repair per run
@@ -505,6 +539,8 @@ private:
     // the map is being seeded, never reported — the first sample must not file
     // a death for someone who was already down when monitoring opened.
     std::unordered_map<ObjectGuid, bool> _aliveLast;
+    bool _deathsWatched = false;
+    DcEncounterActs _encounterActs;
     // The engagement latched at the most recent death. The live latch clears the
     // moment the survivors drop combat, so a run that ends on a failed rez has
     // nothing left to blame; this keeps the killer alive for the post-mortem.

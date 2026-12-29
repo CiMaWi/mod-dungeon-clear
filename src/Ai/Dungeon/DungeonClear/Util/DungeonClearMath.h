@@ -357,6 +357,10 @@ namespace DungeonClearMath
                                    float maxRange, std::uint32_t refusedSinceMs,
                                    std::uint32_t now, std::uint32_t graceMs);
 
+    // Whether the walk-in's ranged opener reaches (pure). `distance` is centre to centre; the engine measures a
+    // spell's range between the combat reaches (Unit::IsWithinCombatRange), so both are added to the longest range.
+    bool OpenerInReach(float distance, float minRange, float maxRange, float casterReach, float targetReach);
+
     // Engage-trash sticky staleness (pure). The sticky pins a walk-in target so the
     // pick does not bounce between two equidistant corridor mobs, and it never
     // releases on distance. But the trigger fires on its OWN fresh pick: once the
@@ -1658,6 +1662,15 @@ namespace DungeonClearMath
     inline bool CampAnchorIsStale(float tankToCamp, float maxTankGap)
     {
         return maxTankGap > 0.0f && tankToCamp > maxTankGap;
+    }
+
+    // A raid member that fails the readiness bars, and whether the raid waits for it
+    // whatever the quorum says: a tank or a healer always, anyone else only while it
+    // walks in from out of reach. A damage dealer in reach but short of mana moves
+    // because the raid does; waiting for it stopped the raid at its every step.
+    inline bool RaidWaitsForMember(bool tankOrHealer, bool inReach, bool moving)
+    {
+        return tankOrHealer || (!inReach && moving);
     }
 
     // A stock chase toward `target` while a room-aggro boss still sleeps and its

@@ -4,6 +4,7 @@
  */
 
 #include "DungeonClearActions.h"
+#include "Ai/Dungeon/DungeonClear/Action/DcWipeActions.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 
 #include <algorithm>
@@ -378,12 +379,16 @@ bool DungeonClearEngageActionBase::EngageDirect(Unit* target)
     // opener on a caster-form tank. Shift on the way in; the form is instant and
     // costs the approach nothing. See DcTankForm.
     //
-    // Ranged-gated at the pull commit distance rather than fired the moment a
+    // Ranged-gated at the opener's reach rather than fired the moment a
     // target exists: past that the tank is still crossing open ground where the
     // between-pulls machinery (Smart Rest drinking) needs caster form, and
     // nothing can aggro it yet anyway. Inside it, the opener — the class pull
     // spell below, or the committed run-in — is the very next thing to happen.
-    if (distance <= DC_PULL_START_RANGE)
+    // Not nearer: a bear's openers need the form, and a raid's leader may never
+    // stand nearer to a boss who walks by than the opener reaches.
+    float const botReach = bot->GetCombatReach();
+    float const targetReach = target->GetCombatReach();
+    if (DungeonClearMath::OpenerInReach(distance, 0.0f, DC_CLASS_OPENER_YD, botReach, targetReach))
         DcTankForm::EnsureBearForm(botAI);
 
     if (distance > attackRange)
@@ -446,14 +451,16 @@ bool DungeonClearEngageActionBase::EngageDirect(Unit* target)
             {
                 if (auto pick = ResolvePullSpell(botAI, bot, target))
                 {
-                    if (distance >= pick->minRange && distance <= pick->maxRange &&
-                        bot->IsWithinLOSInMap(target))
+                    if (DungeonClearMath::OpenerInReach(distance, pick->minRange, pick->maxRange, botReach,
+                                                        targetReach) &&
+                        bot->IsWithinLOSInMap(target) && DcEngageGeometry::OpenerMayFire(bot, context, target))
                     {
                         bot->SetSelection(target->GetGUID());
                         if (botAI->CastSpell(pick->spellId, target))
                         {
                             context->GetValue<DcPullContext&>(DcKey::PullContext)
                                 ->Get().tagTarget = target->GetGUID();
+                            DcEngageGeometry::NoteTagAtStand(bot, context, target);
                             context->GetValue<Unit*>(DcKey::Stock::CurrentTarget)->Set(target);
                             DC_PULL_INFO("[DC:{}] engage: ranged tag spell {} at {:.1f}yd", bot->GetName(),
                                          pick->spellId, distance);
@@ -463,6 +470,12 @@ bool DungeonClearEngageActionBase::EngageDirect(Unit* target)
                     }
                 }
             }
+        }
+
+        if (DcEngageGeometry::RaidLetsBossCome(bot))
+        {
+            DcMovement::StopBot(bot, DcMovement::Stop::Soft);
+            return true;
         }
 
         // Walk into range. We deliberately skip the pull pipeline's reach-pull
@@ -608,7 +621,7 @@ std::optional<Position> DungeonClearEngageActionBase::RoomAggroSkirtPoint(Unit* 
         AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);
     if (!next.has_value())
         return std::nullopt;
-    if (!RoomAggroRegistry::Find(bot->GetMapId(), next->entry))
+    if (!RoomAggroRegistry::Find(bot, bot->GetMapId(), next->entry))
         return std::nullopt;
     if (AI_VALUE(GuidVector, DcKey::RoomTrashRemaining).empty())
         return std::nullopt;
@@ -880,6 +893,11 @@ bool DungeonClearEngageTrashAction::Execute(Event /*event*/)
         else if (fresh && fresh != sticky && fresh->IsInCombat() && !sticky->IsInCombat())
             target = fresh;
     }
+
+    // The trigger leaves the trash alone at the boss. A look that armed the muster may reach this action all the same,
+    // and the walk to what stands beside him would end the staging
+    if (target && !target->IsInCombat() && DcRaidMuster::HeldJustNow(context))
+        return false;
 
     // A target set aside (DcWalkHoldRules::Asides) is left to Advance until that
     // lapses; the trigger may well keep naming it.
@@ -1197,7 +1215,7 @@ bool DungeonClearEngageBossAction::Execute(Event event)
     // anchor and say why, rather than substituting the one behaviour that kills the
     // party. The pull re-arms on its own the next tick it can (the boss wanders
     // back, the abort latch clears at the Engage cleanup).
-    if (BossPullbackRegistry::Find(bot->GetMapId(), next->entry))
+    if (BossPullbackRegistry::Find(bot, bot->GetMapId(), next->entry))
     {
         DcMovement::StopBot(bot, DcMovement::Stop::Hold);
 
@@ -3009,6 +3027,7 @@ namespace
         PlayerbotAI* const ownerAI = owner ? GET_PLAYERBOT_AI(owner) : nullptr;
         return ownerAI ? ownerAI : fallback;
     }
+
 }
 
 bool DungeonClearDisableOnDeathAction::Execute(Event /*event*/)
@@ -3019,6 +3038,10 @@ bool DungeonClearDisableOnDeathAction::Execute(Event /*event*/)
     DcRezRecovery::Plan const plan = bot ? DcRezRecovery::Evaluate(bot)
                                          : DcRezRecovery::Plan{};
     std::string const& deadName = plan.deadName;
+
+    // A raid with a purpose runs back (PvE development WPE41): its wipe, rows and tries are DcWipe's
+    if (plan.verdict.outcome == DcRezDecision::Outcome::Regroup && DcWipe::RunsBack(bot))
+        return DcWipe::NoteRaidWipe(bot);
 
     // The DungeonRun wipe row (dungeons WD1b), on the run owner, whether the run
     // regroups or ends below; point index 0 until checkpoints exist.
@@ -3341,6 +3364,7 @@ void DcActionShared::BeginWayOut(PlayerbotAI* ownerAI, DcWalkOutRules::Leg leg, 
              "the door",
              ownerAI->GetBot()->GetName(),
              end == DcWalkOutRules::LegEnd::WipedOut      ? "wiped out"
+             : end == DcWalkOutRules::LegEnd::Stuck       ? "no boss left to try"
              : end == DcWalkOutRules::LegEnd::ShortHanded ? "short of members"
                                                           : "all cleared",
              leg.door, leg.routeYd, leg.budgetMs / IN_MILLISECONDS);
@@ -3353,6 +3377,8 @@ bool DungeonClearDisableOnClearedAction::Execute(Event /*event*/)
     // the run's own clearing, camps, rez and wipe rules; the run ends `done` at the door.
     PlayerbotAI* const ownerAI = RunOwnerAI(bot, botAI);
     DcWalkOutRules::Leg& wayOut = DcRun::Of(ownerAI).wayOut;
+    // A raid that gave a boss up did not clear the place (PvE development WPE40)
+    bool const stuck = DcWipeRules::AnyGivenUp(DcRun::Of(ownerAI).raidTries);
     DcWalkOutRules::Decides const decides =
         PlayerInParty(bot->GetGroup()) ? DcWalkOutRules::Decides::Person : DcWalkOutRules::Decides::Bots;
     DcWalkOutRules::Leg leg;
@@ -3360,7 +3386,7 @@ bool DungeonClearDisableOnClearedAction::Execute(Event /*event*/)
     switch (DcWalkOutRules::OnAllCleared(wayOut.stage, decides, door))
     {
         case DcWalkOutRules::AtAllCleared::StartWayOut:
-            BeginWayOut(ownerAI, leg, DcWalkOutRules::LegEnd::Done);
+            BeginWayOut(ownerAI, leg, stuck ? DcWalkOutRules::LegEnd::Stuck : DcWalkOutRules::LegEnd::Done);
             return true;
         case DcWalkOutRules::AtAllCleared::Wait:
             return false;
@@ -3382,6 +3408,8 @@ bool DungeonClearDisableOnClearedAction::Execute(Event /*event*/)
     else if (wayOut.end == DcWalkOutRules::LegEnd::ShortHanded)
         DisableDungeonClear(ownerAI, DcActionShared::kReasonShortHanded, DcRunRowRules::End::Failed,
                             DcRunRowRules::kCauseShortHanded);
+    else if (stuck)
+        DisableDungeonClear(ownerAI, "The raid gave up the bosses that are left.", DcRunRowRules::End::Stuck);
     else
         DisableDungeonClear(ownerAI, DcActionShared::kReasonAllCleared, DcRunRowRules::End::Done);
     // The run's end hands every member bot its way out (dungeons WD3a), after the

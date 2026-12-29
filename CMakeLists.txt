@@ -15,6 +15,9 @@
 
 AC_ADD_SCRIPT("${CMAKE_CURRENT_LIST_DIR}/src")
 
+# New files added: TestRun/DcDeathWatch.{h,cpp}, TestRun/DcEncounterActs.{h,cpp}
+#   (pve-development WPE13b: a test run's killing blows and encounter actions.)
+
 # New files added: Util/DcLeftBehind.{h,cpp}
 #   (dungeons WD20-ii: the leader's wait on a member left behind resumes its follow and walks back to it.)
 

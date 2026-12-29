@@ -83,7 +83,10 @@ namespace
             break;
         }
         if (nextBoss)
+        {
             b.toNextBossYd = unit->GetExactDist(nextBoss);
+            b.besideNext = DcEngageGeometry::FightsBeside(unit->ToCreature(), nextBoss);
+        }
         b.attackable = AttackersValue::IsPossibleTarget(unit, bot) &&
                        !DcNeverTargetRegistry::IsNeverTarget(bot->GetMapId(), unit->GetEntry(),
                                                              unit->GetPositionX(), unit->GetPositionY());
@@ -106,9 +109,8 @@ namespace
         facts.nextEntry = next->entry;
         // Never walked to, so neither he nor what stands with him is named (the advance rung leaves him out the same
         // way); any other creature on the way to his camp is a pull as elsewhere
-        facts.nextPulledBack = BossPullbackRegistry::Find(bot->GetMapId(), next->entry) != nullptr;
+        facts.nextPulledBack = BossPullbackRegistry::Find(bot, bot->GetMapId(), next->entry) != nullptr;
         facts.choiceTaken = run.selectedBossEntry != 0 || EventRuns(context, bot->GetMapId());
-        facts.togetherYd = sWorld->getFloatConfig(CONFIG_CREATURE_FAMILY_ASSISTANCE_RADIUS);
         for (ObjectGuid const& guid : by)
         {
             Unit* const unit = ObjectAccessor::GetUnit(*bot, guid);

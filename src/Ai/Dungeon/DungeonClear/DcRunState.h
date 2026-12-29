@@ -265,22 +265,46 @@ struct DcRunState
     uint32 standDownSignalMs = 0;      // getMSTime() an encounter signal last read true
     uint32 standDownEvalMs   = 0;      // memo stamp of the last leader evaluation
 
+    // The walking raid boss the leader tagged from the stand, who is let come to the raid
+    // (DcEngageGeometry::RaidLetsBossCome); empty: none.
+    ObjectGuid comingBoss;
+    uint32 comingBossSinceMs = 0;  // getMSTime() of the tag
+
     // === raid pre-boss muster (leader-owned) ======================================
     // Phase machine state for DcRaidMusterDecision (Plan C): the full-stop that
     // stages, tops off and rebuffs the raid before every boss pull. Keyed to the
-    // boss entry so a kill / skip / boss change re-arms a fresh muster; cleared
-    // wholesale by Reset(). musterArmedMs stamps the whole-muster budget (the
-    // hard ceiling that releases the pull from any phase), while
-    // musterPhaseSinceMs stamps the per-phase ones. musterRestOverride remembers
+    // boss entry so a kill / skip / boss change re-arms a fresh muster, as does a
+    // wipe (DcRaidMuster::Rearm); cleared
+    // wholesale by Reset(). musterArmedMs stamps the time the members have to
+    // arrive, musterPhaseSinceMs that of the rest and of the rebuff. musterRestOverride remembers
     // that the muster itself pushed the RestHealthPct/RestManaPct per-run
     // overrides to full (so bots actually eat/drink to the bars) and must retract
-    // them on release without clobbering an override the player set by hand.
+    // them when the rebuff begins, without clobbering an override the player set by hand.
     uint8  musterPhase = 0;           // DcRaidMusterDecision::Phase
     uint32 musterPhaseSinceMs = 0;    // getMSTime() the phase was entered
     uint32 musterBossEntry = 0;       // boss this muster belongs to (0 = none)
     uint32 musterArmedMs = 0;         // getMSTime() the muster armed for this boss
+    uint32 musterHeldMs = 0;          // getMSTime() it last held the pull
     uint32 musterRebuffIssuedMs = 0;  // getMSTime() the rebuff round was issued
     bool   musterRestOverride = false;
+    bool   musterRestShort = false;   // its rest ran out of time
+    // getMSTime() since when the raid waits for health and mana between two fights (0 = it does not):
+    // DcPartyState::IsBetweenPullsReady ends the wait after DC_RAID_REST_MAX_MS.
+    uint32 raidRestSinceMs = 0;
+    bool   musterFought = false;      // the leader entered a fight since the muster began
+
+    // A fresh muster for `boss` (0: for whichever comes next, as after a wipe). The rest override is DcRaidMuster's.
+    void ArmMuster(uint32 boss)
+    {
+        musterPhase = 0;
+        musterPhaseSinceMs = 0;
+        musterBossEntry = boss;
+        musterArmedMs = 0;
+        musterHeldMs = 0;
+        musterRebuffIssuedMs = 0;
+        musterFought = false;
+        musterRestShort = false;
+    }
 
     // === the run's no-progress clocks (leader-owned) ==============================
     // Two failsafes ask "has this run stopped moving?" and both read the same
@@ -359,6 +383,10 @@ struct DcRunState
     DcWipeRecovery wipe;
     DcWipeHold wipeHold;
     DcWipeRules::Count wipeCount;
+    // A raid's tries per boss (PvE development WPE40), and the lowest health percent of a boss in the current or last
+    // fight (DcRunStop::NoteFights). Both on the run's owner; the tries move with the run.
+    std::vector<DcWipeRules::BossTries> raidTries;
+    uint32 bossLeftPct = DcWipeRules::kUntouchedPct;
     // `away` (dungeons WD19): the run's owner away on its own way back (a death short of a wipe), on this member's own
     // state: stamped by the owner's body on the members on its map before it releases (or by a member risen alone
     // with no owner inside), cleared by the owner when it rises inside; a member alive inside past its bound leaves.

@@ -5,6 +5,8 @@
 
 #include "BossPullbackRegistry.h"
 
+#include "Ai/Dungeon/DungeonClear/Data/DcBossKnowledgeBot.h"
+
 #include <vector>
 
 namespace
@@ -106,6 +108,13 @@ BossPullback const* BossPullbackRegistry::Find(uint32 mapId, uint32 bossEntry)
         if (r.mapId == mapId && r.bossEntry == bossEntry)
             return &r;
     return nullptr;
+}
+
+BossPullback const* BossPullbackRegistry::Find(Player* bot, uint32 mapId, uint32 bossEntry)
+{
+    bool const applies =
+        DcBossKnowledge::Applies(bot, DcBossKnowledge::Registry::BossPullback, mapId, bossEntry);
+    return applies ? Find(mapId, bossEntry) : nullptr;
 }
 
 bool BossPullbackRegistry::HasRows(uint32 mapId)

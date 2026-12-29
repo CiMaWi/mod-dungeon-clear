@@ -27,6 +27,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <optional>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -752,18 +753,23 @@ public:
             return true;
 
         static constexpr char const* kUsage =
-            "Usage: .dc test start <dungeon> [heroic] [size=N|10|25] [level=N] [seed=N] "
-            "[ilvl=N|none] [quality=normal|uncommon|rare|epic|legendary] [trace=1]\n"
-            "   or: .dc test start <dungeon> party=Tank,Heal,Dps1,Dps2,... [heroic] [trace=1]";
+            "Usage: .dc test start <dungeon> [heroic] [section=K] [size=N|10|25] [level=N] [seed=N] "
+            "[ilvl=N|none] [quality=normal|uncommon|rare|epic|legendary] [knows=all|none] [buffs=0|1] "
+            "[trace=1]\n"
+            "   or: .dc test start <dungeon> party=Tank,Heal,Dps1,Dps2,... [heroic] [knows=all|none] [buffs=0|1] "
+            "[trace=1]";
 
         std::string token;
         std::string party;
         uint32 level = 0;
         uint32 seed = 0;  // 0 = roll a random comp; seed=N replays a specific one
         uint32 size = 0;  // 0 = classic 5-man; size=N (or bare 10/25) fields a raid comp
+        uint32 section = 0;  // 0 = the whole map; section=K (`.dc sections <map>`) runs that section alone
         DcTestGearTiers::Spec gear;
         bool heroic = false;
         bool trace = false;  // Pull Lab trace + oracles (lab_traces/<runId>.jsonl)
+        std::optional<bool> knows;  // what the bots know of the encounters; none: the book decides
+        bool buffs = false;  // simulated flask and food effects
         std::istringstream in{std::string(args)};
         std::string word;
         while (in >> word)
@@ -796,8 +802,21 @@ public:
                 party = word.substr(6);
             else if (word.rfind("size=", 0) == 0)
                 size = static_cast<uint32>(std::strtoul(word.c_str() + 5, nullptr, 10));
+            else if (word.rfind("section=", 0) == 0)
+            {
+                section = DcSectionStartRules::ParseSection(word.substr(8));
+                if (!section)
+                {
+                    handler->SendSysMessage("section must be a whole number of 1 or more (.dc sections <map>).");
+                    return true;
+                }
+            }
             else if (word == "heroic")
                 heroic = true;
+            else if (word == "knows=all" || word == "knows=none")
+                knows = word == "knows=all";
+            else if (word == "buffs=0" || word == "buffs=1")
+                buffs = word == "buffs=1";
             else if (word.rfind("trace=", 0) == 0)
                 trace = word.substr(6) == "1" || word.substr(6) == "on";
             else if (token.empty())
@@ -826,10 +845,10 @@ public:
             // Reject rather than silently ignore: somebody passing level= with a
             // roster believes it will be applied, and applying it would mean
             // relevelling their character.
-            if (level || seed || size || !gear.IsDefault())
+            if (level || seed || size || section || !gear.IsDefault())
             {
                 handler->SendSysMessage(
-                    "level=, seed=, size= and ilvl=/quality= do not apply to party= runs: the level "
+                    "level=, seed=, size=, section= and ilvl=/quality= do not apply to party= runs: the level "
                     "comes from the characters (they are never relevelled or re-geared) and the "
                     "roster is the comp (its length is the size).");
                 return true;
@@ -844,10 +863,14 @@ public:
                 return true;
             }
             DcTestRunManager::Instance().Start(issuer, token, level, seed, heroic, gear, &msg,
-                                               "", nullptr, &runId, size);
+                                               "", nullptr, &runId, size, section);
         }
         if (trace && !runId.empty() && DcTestRunManager::Instance().EnableTrace(runId))
             msg += " [trace armed: oracles scored at teardown]";
+        if (knows && !runId.empty() && DcTestRunManager::Instance().SetKnows(runId, *knows))
+            msg += *knows ? " [knows=all]" : " [knows=none]";
+        if (buffs && !runId.empty() && DcTestRunManager::Instance().SetBuffs(runId))
+            msg += " [buffs=1]";
         handler->SendSysMessage(msg);
         return true;
     }

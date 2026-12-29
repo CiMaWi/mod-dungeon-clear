@@ -1046,6 +1046,9 @@ void DcLeaderSignal::NoteLeaderEnterCombat(Player* player)
     uint32 const now = getMSTime();
     run.leaderCombatSinceMs = now != 0 ? now : 1u;
     run.leaderFirstHitMs = 0;
+    // Read at the next muster check, which no fight of the boss's own reaches.
+    run.musterFought = true;
+    run.raidRestSinceMs = 0;
 }
 
 bool DcLeaderSignal::ShouldHoldDpsDamage(Player* bot)

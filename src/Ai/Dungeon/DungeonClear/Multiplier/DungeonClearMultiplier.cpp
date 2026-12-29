@@ -15,6 +15,7 @@
 #include "Group.h"
 #include "GroupPurposeMgr.h"
 #include "InstanceScript.h"
+#include "MovementActions.h"
 #include "Player.h"
 #include "Playerbots.h"
 #include "Position.h"
@@ -27,6 +28,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcEscapeLeap.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFlightLeg.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFollowerLifecycle.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcEngageGeometry.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLyceumCloseUpDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcOculusPlan.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcExitWalk.h"
@@ -314,6 +316,19 @@ static bool ChaseWakesSleepingRoomBoss(Player* bot, AiObjectContext* context, Ac
         chaseEnd, DcEngageGeometry::RoomAggroSphereRadius(tank, boss), boss->IsInCombat());
 }
 
+// Every move at an enemy: the chases, the leaps, the pet's order and the walk to a fight out of sight; and the step
+// away from a neighbour, which may lead forward as well.
+static bool RunsAtTheEnemy(AiObjectContext* context, Action* action, std::string const& name)
+{
+    if (auto* reach = dynamic_cast<ReachTargetAction*>(action))
+    {
+        Unit* const target = context->GetValue<Unit*>(reach->GetTargetName())->Get();
+        return target && !target->IsPlayer();
+    }
+    return dynamic_cast<CastReachTargetSpellAction*>(action) || dynamic_cast<CombatFormationMoveAction*>(action) ||
+           name == "pet attack target" || name == "dungeon clear assist camp combat";
+}
+
 static bool ConflictsWithHealerHold(Player* bot, std::string const& name)
 {
     return DcCampHolds::Blocks(name,
@@ -334,6 +349,15 @@ float DungeonClearMultiplier::GetValue(Action* action)
     std::string const& name = action->getName();
 
     if (ConflictsWithHealerHold(bot, name))
+        return 0.0f;
+
+    // A buff meal holds its eater for 11 s, and a boss who walks past the raid's stand is in reach for about 3: the
+    // leader of a mustered raid starts none, or he misses the round
+    if (name == "use buff items" && DcEngageGeometry::WatchesBossWalk(bot, context))
+        return 0.0f;
+
+    // The non-combat twin of the hold in the combat multiplier below
+    if (name == "dungeon clear assist camp" && DcEngageGeometry::RaidLetsBossCome(bot))
         return 0.0f;
 
     if (float const clamp = RazorgorePossessionClamp(bot, name); clamp != 1.0f)
@@ -617,6 +641,10 @@ float DungeonClearCombatMultiplier::GetValue(Action* action)
     if (ChaseWakesSleepingRoomBoss(bot, context, action) && !DcBossStandDown::IsActive(bot))
         return 0.0f;
 
+    // The raid stands where it mustered until the boss it tagged has come, see RaidLetsBossCome
+    if (bot->GetMap()->IsRaid() && RunsAtTheEnemy(context, action, name) && DcEngageGeometry::RaidLetsBossCome(bot))
+        return 0.0f;
+
     bool const isDcAction = name.compare(0, 13, "dungeon clear") == 0;
     if (!isDcAction && name != "drop target")
         return 1.0f;
@@ -729,6 +757,32 @@ bool DcOwnFight::Refuses(PlayerbotAI* botAI)
     if (Group const* const group = facts.walkingOut || facts.ownerAway || facts.runLive ? nullptr : bot->GetGroup())
         facts.personsParty = GroupPurposeMgr::Instance().RunFactsOf(group->GetGUID().GetCounter()).withPerson;
     return DcOwnFightRules::Refuses(facts);
+}
+
+void DcOwnFight::LeaveOutIdleMarks(PlayerbotAI* botAI, GuidSet& exclusions)
+{
+    Player* const bot = botAI ? botAI->GetBot() : nullptr;
+    Group const* const group = bot ? bot->GetGroup() : nullptr;
+    if (!group)
+        return;
+    GuidSet idle;
+    for (uint8 icon = 0; icon < TARGETICONCOUNT; ++icon)
+    {
+        ObjectGuid const guid = group->GetTargetIcon(icon);
+        Unit const* const unit = guid ? botAI->GetUnit(guid) : nullptr;
+        Creature const* const creature = unit ? unit->ToCreature() : nullptr;
+        if (!creature)
+            continue;
+        DcOwnFightRules::Mark mark;
+        mark.fights = creature->IsInCombat();
+        mark.summoned = creature->IsSummon();
+        mark.passive = creature->HasReactState(REACT_PASSIVE);
+        mark.botFights = bot->IsInCombat();
+        if (DcOwnFightRules::LeavesMarkOut(mark))
+            idle.insert(guid);
+    }
+    if (!idle.empty() && Refuses(botAI))
+        exclusions.merge(idle);
 }
 
 // Hands mod-playerbots' quest attack door the rule at startup (mod_dungeon_clear_loader.cpp).

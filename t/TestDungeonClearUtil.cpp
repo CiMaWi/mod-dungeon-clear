@@ -716,6 +716,7 @@ TEST(DcEncounterChestsTest, BossRewardChestsAreListed)
     EXPECT_TRUE(DcEncounterChests::IsEncounterChest(169243));  // Chest of The Seven
     EXPECT_TRUE(DcEncounterChests::IsEncounterChest(190663));  // Dark Runed Chest (CoS)
     EXPECT_TRUE(DcEncounterChests::IsEncounterChest(193603));  // Cache of Eregos (H)
+    EXPECT_TRUE(DcEncounterChests::IsEncounterChest(179703));  // Cache of the Firelord
 }
 
 TEST(DcEncounterChestsTest, TrashAndHookOwnedChestsAreNot)

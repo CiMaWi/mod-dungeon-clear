@@ -48,6 +48,33 @@ constexpr float DC_PI = 3.14159265358979323846f;
 // hand-off, so they must agree.
 constexpr float DC_ENGAGE_RANGE = 22.0f;
 
+// How near a raid's next boss the at-boss gate is logged on every change (DungeonClearAtBossTrigger).
+constexpr float DC_RAID_BOSS_TRACE_YD = 60.0f;
+
+// How long after a straight run would reach a boss's hand-off the leader looks (DungeonClearAtBossTrigger).
+constexpr std::uint32_t DC_HAND_OFF_LOOK_MS = 100;
+
+// A raid's boss that walks a path (DcEngageGeometry::MusterPlace). The raid musters this much nearer to his walk than
+// to a boss who stands, still out of his aggro. The leader tags him from this much further (HasWalkedUp): he turns
+// where he is nearest, and is there for a few seconds. The waiting leader looks this often.
+constexpr float DC_RAID_WALK_NEARER_YD = 3.0f;
+constexpr float DC_RAID_WALK_TAG_MORE_YD = 2.0f;
+constexpr std::uint32_t DC_RAID_WALK_LOOK_MS = 500;
+
+// The longest the raid stands and lets the boss it tagged come to it (DcEngageGeometry::RaidLetsBossCome): about
+// twice his run to the stand.
+constexpr std::uint32_t DC_RAID_BOSS_COMES_MS = 10000;
+
+// A raid that musters at a standing boss is at him this much further than it began to: the leader who leaves a trap
+// beside the stand (6.5 yd at most) still waits, and does not go for what stands with the boss
+// (DcEngageGeometry::IsAtBossEngage).
+constexpr float DC_RAID_STAND_KEEP_YD = 8.0f;
+
+// On the last yards to that stand, trash whose aggro ends this far before the stand waits until the boss is dead
+// (DcEngageGeometry::WaitsForMuster).
+constexpr float DC_RAID_STAND_LAST_YD = 20.0f;
+constexpr float DC_RAID_STAND_CLEAR_YD = 3.0f;
+
 // How many consecutive engage-trash ticks may hand a far, long-route pack to Advance
 // WITHOUT the gap closing before this action takes the tick back and walks in itself.
 // The hand-off is only sound while Advance is travelling toward the pack; for one
@@ -172,6 +199,10 @@ constexpr float DC_CORRIDOR_WIDTH = 18.0f;
 // run-in's overshoot dead band and every pull after the first whiffs. The pull
 // trigger and the pull action must agree on when a pull starts.
 constexpr float DC_PULL_START_RANGE = 26.0f;
+
+// The range of the tanks' class openers. The walk-in has the tank in its form from this far on, plus both combat
+// reaches (DungeonClearMath::OpenerInReach).
+constexpr float DC_CLASS_OPENER_YD = 30.0f;
 
 // How long the route-driving rungs (idle/advance and at-boss) stand down for a
 // pull maneuver that has left phase Idle.
@@ -505,6 +536,14 @@ constexpr uint32 DC_STUCK_TICK_LIMIT = 5;
 // debounce tick — five seconds of committed travel bought with a three-tick grace, and
 // unbounded travel if the ready/not-ready flicker repeats. See the note there.
 constexpr uint32 DC_PARTY_YIELD_DEBOUNCE_TICKS = 3;
+
+// The longest one rest of a raid between two fights. A raid that is still short after it does not get better where it
+// stands (raiders who burn while the healers heal them), so its leader goes on, with whoever is in reach. A raid that
+// starts drained rests 60 to 115 s.
+constexpr uint32 DC_RAID_REST_MAX_MS = 120 * 1000;
+
+// How far off a raid follower stays while it goes round a zone it must leave (DcHazard::PlanFollow).
+constexpr float DC_HAZARD_ROUND_MARGIN_YD = 1.5f;
 
 // Consecutive Resnap recoveries allowed before the stuck ladder stops trusting
 // the cached route and forces a rebuild. Resnap only proves the bot's position

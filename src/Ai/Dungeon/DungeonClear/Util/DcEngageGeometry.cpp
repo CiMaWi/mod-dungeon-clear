@@ -7,6 +7,8 @@
 
 #include "DcDoorIndex.h"
 #include "DcHazard.h"
+#include "DcLeaderSignal.h"
+#include "DcRun.h"
 #include "DungeonClearUtil.h"   // DcTargeting::GetLiveBoss (until DcTargeting moves)
 #include "DungeonClearMath.h"
 #include "DungeonClearTuning.h"
@@ -17,6 +19,7 @@
 #include "Ai/Dungeon/DungeonClear/DcApproachState.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRaidMusterDecision.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -62,12 +65,13 @@
 #include "Chat.h"
 #include "ServerFacade.h"
 #include "Timer.h"
+#include "WaypointMgr.h"
 #include "World.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
 #include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRaidMusterDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
 #include "Ai/Dungeon/DungeonClear/Util/NavmeshSnap.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Value/DungeonClearLiveBossValue.h"
 
 float DcEngageGeometry::AggroReachYards(float aggroRange, float mobReach,
@@ -148,7 +152,10 @@ float DcEngageGeometry::BossEngageRange(Player* bot, AiObjectContext* ctx,
     float range = AggroReach(bot, live, 0.0f);
     if (range < floorYd)
         range = floorYd;
-    if (range > capYd)
+    // A raid musters where this hands over (DcRaidMuster) and stands there for up
+    // to a minute: no cap on raid maps, a boss that notices from further than the
+    // cap would engage during the staging.
+    if (range > capYd && !bot->GetMap()->IsRaid())
         range = capYd;
 
     // Room-wide-aggro boss (RoomAggroRegistry): engaging it force-pulls the WHOLE
@@ -165,7 +172,7 @@ float DcEngageGeometry::BossEngageRange(Player* bot, AiObjectContext* ctx,
     // by the at-boss trigger until the room is clear (RoomAggroRegistry + trash
     // remaining), so this changes only WHERE the tank stands to clear, not when it
     // pulls.
-    if (RoomAggroRegistry::Find(bot->GetMapId(), boss.entry))
+    if (RoomAggroRegistry::Find(bot, bot->GetMapId(), boss.entry))
     {
         // The single-source sphere (same value the room-trash exclusion and the
         // skirt avoid-ring use). The standoff sits a fixed buffer OUTSIDE it; the
@@ -190,7 +197,7 @@ float DcEngageGeometry::RoomAggroSphereRadius(Player* bot, Creature* boss)
     // that WIDENS this avoid sphere when the raw aggro range under-states how far the
     // fight must stay away — a wide CallForHelp, summoned roamers that must not be
     // fought on top of the boss (Sepethrea). Never SHRINKS below the computed sphere.
-    float const skirt = RoomAggroRegistry::SkirtOverride(boss->GetMapId(), boss->GetEntry());
+    float const skirt = RoomAggroRegistry::SkirtOverride(bot, boss->GetMapId(), boss->GetEntry());
     return skirt > computed ? skirt : computed;
 }
 float DcEngageGeometry::PullCommitRange(Player* bot, Unit* target, float staticRange)
@@ -957,6 +964,52 @@ bool DcEngageGeometry::NeedsRoomAggroSkirt(float botX, float botY,
 }
 namespace
 {
+    bool WalksInRaid(Player const* bot, Creature const* live)
+    {
+        return bot && live && bot->GetMap()->IsRaid() && live->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE &&
+               live->GetWaypointPath();
+    }
+
+    // A boss pulled back to a camp and one whose room is cleared first have their own plans for what stands around them
+    bool PlansItsRoom(Player* bot, DungeonBossInfo const& boss)
+    {
+        return BossPullbackRegistry::Find(bot, bot->GetMapId(), boss.entry) ||
+               RoomAggroRegistry::Find(bot, bot->GetMapId(), boss.entry);
+    }
+
+    // How far a companion of the raid's standing boss is looked for around him.
+    constexpr float kCompanionLookYd = 60.0f;
+    // The way to the next look for one who is near a companion, but not on its level yet.
+    constexpr float kCompanionNearYd = 2.0f;
+
+    // Yards until `bot` stands where the nearest creature that fights beside the raid's boss notices it: its fight is
+    // the boss's, so the hand-off comes before it too. Nothing where none does, or the boss walks (his escort walks
+    // with him, and the muster stands off his whole walk). anyLevel: those above or below too
+    std::optional<float> YardsToCompanion(Player* bot, AiObjectContext* ctx, DungeonBossInfo const& boss,
+                                          Creature const* live, bool anyLevel)
+    {
+        if (!live || !bot->GetMap()->IsRaid() || !bot->IsWithinDist(live, kCompanionLookYd) || WalksInRaid(bot, live) ||
+            PlansItsRoom(bot, boss))
+            return std::nullopt;
+        GuidVector const& farTargets = ctx->GetValue<GuidVector>(DcKey::FarTargets)->Get();
+        GuidVector const& candidates =
+            farTargets.empty() ? ctx->GetValue<GuidVector>(DcKey::Stock::PossibleTargets)->Get() : farTargets;
+        std::optional<float> nearest;
+        for (ObjectGuid const& guid : candidates)
+        {
+            Creature* const creature = ObjectAccessor::GetCreature(*bot, guid);
+            if (!creature || creature == live || !creature->IsAlive() || !bot->IsHostileTo(creature) ||
+                (!anyLevel && std::fabs(creature->GetPositionZ() - bot->GetPositionZ()) > DC_Z_LEVEL_TOLERANCE) ||
+                !DcEngageGeometry::FightsBeside(creature, live))
+                continue;
+            float const yards =
+                bot->GetDistance(creature->GetPositionX(), creature->GetPositionY(), creature->GetPositionZ()) -
+                DcEngageGeometry::AggroReach(bot, creature, 0.0f);
+            nearest = std::min(yards, nearest.value_or(yards));
+        }
+        return nearest;
+    }
+
     // Shared body for the boss-proximity predicates (IsAtBossEngage at the engage
     // standoff; WithinRoomClearWindow at the wider room envelope): within `range`
     // of the boss AND on a navigable SAME level — not a floor up/down. `live` may
@@ -1011,7 +1064,7 @@ bool DcEngageGeometry::IsAtBossEngage(Player* bot, AiObjectContext* ctx,
     // engage action then runs the tag-and-drag that brings the boss to the party.
     // Deliberately skips the live-boss floor probe too — the boss is on the water
     // sheet, a different level by construction.
-    if (BossPullbackRegistry::Find(bot->GetMapId(), boss.entry))
+    if (BossPullbackRegistry::Find(bot, bot->GetMapId(), boss.entry))
     {
         float const engageRange = BossEngageRange(bot, ctx, boss, staticRange);
         return bot->GetDistance(boss.x, boss.y, boss.z) < engageRange;
@@ -1022,8 +1075,184 @@ bool DcEngageGeometry::IsAtBossEngage(Player* bot, AiObjectContext* ctx,
     float const by = live ? live->GetPositionY() : boss.y;
     float const bz = live ? live->GetPositionZ() : boss.z;
 
-    float const engageRange = BossEngageRange(bot, ctx, boss, staticRange);
-    return WithinBossRangeOnFloor(bot, live, bx, by, bz, engageRange);
+    DcRunState const& run = DcRun::Of(ctx);
+    // Not at a walking boss: short of the stand his walk never brings him into the leader's reach (HasWalkedUp)
+    bool const musters =
+        live && !WalksInRaid(bot, live) &&
+        DcRaidMusterDecision::Stands(run.musterPhase, run.musterFought, run.musterBossEntry, boss.entry);
+    float const engageRange = BossEngageRange(bot, ctx, boss, staticRange) + (musters ? DC_RAID_STAND_KEEP_YD : 0.0f);
+    if (WithinBossRangeOnFloor(bot, live, bx, by, bz, engageRange))
+        return true;
+    if (std::optional<float> const yards = YardsToCompanion(bot, ctx, boss, live, false);
+        yards && *yards < (musters ? DC_RAID_STAND_KEEP_YD : 0.0f))
+        return true;
+
+    // The muster stands off a walking boss's whole walk: measured to where he is now, the tank stops as he comes near,
+    // goes on to the trash beside his walk as he leaves, and he joins its fight
+    if (!WalksInRaid(bot, live))
+        return false;
+    Position const place = MusterPlace(bot, boss, live);
+    return WithinBossRangeOnFloor(bot, live, place.GetPositionX(), place.GetPositionY(), place.GetPositionZ(),
+                                  engageRange - DC_RAID_WALK_NEARER_YD);
+}
+
+Position DcEngageGeometry::MusterPlace(Player* bot, DungeonBossInfo const& boss, Creature const* live)
+{
+    if (!live)
+        return Position(boss.x, boss.y, boss.z);
+
+    Position place = live->GetPosition();
+    if (!WalksInRaid(bot, live))
+        return place;
+
+    if (WaypointPath const* const walk = sWaypointMgr->GetPath(live->GetWaypointPath()))
+    {
+        float nearest = bot->GetExactDistSq(&place);
+        for (WaypointNode const& entry : walk->Nodes)
+        {
+            Position const node(entry.X, entry.Y, entry.Z);
+            float const distance = bot->GetExactDistSq(&node);
+            if (distance < nearest)
+            {
+                nearest = distance;
+                place = node;
+            }
+        }
+    }
+    return place;
+}
+
+bool DcEngageGeometry::HasWalkedUp(Player* bot, AiObjectContext* ctx, DungeonBossInfo const& boss, float staticRange,
+                                   Creature const* live)
+{
+    return !WalksInRaid(bot, live) ||
+           bot->GetDistance(live->GetPositionX(), live->GetPositionY(), live->GetPositionZ()) <=
+               BossEngageRange(bot, ctx, boss, staticRange) - DC_RAID_WALK_NEARER_YD + DC_RAID_WALK_TAG_MORE_YD;
+}
+
+bool DcEngageGeometry::WatchesBossWalk(Player* bot, AiObjectContext* ctx)
+{
+    DcRunState const& run = DcRun::Of(ctx);
+    return run.musterPhase == static_cast<uint8>(DcRaidMusterDecision::Phase::Ready) &&
+           WalksInRaid(bot, DcTargeting::GetLiveBoss(bot, ctx, run.musterBossEntry));
+}
+
+bool DcEngageGeometry::OpenerMayFire(Player* bot, AiObjectContext* ctx, Unit const* target)
+{
+    if (!target || target->IsInCombat())
+        return true;
+    std::optional<DungeonBossInfo> const next =
+        ctx->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Get();
+    if (!next || next->kind != DungeonAnchorKind::Boss || DcTargeting::GetLiveBoss(bot, ctx, next->entry) != target)
+        return true;
+    if (!bot->GetMap()->IsRaid())
+        return IsAtBossEngage(bot, ctx, *next, DC_ENGAGE_RANGE);
+
+    DcRunState const& run = DcRun::Of(ctx);
+    return DcRaidMusterDecision::Released(run.musterPhase, run.musterFought, run.musterBossEntry, next->entry);
+}
+
+void DcEngageGeometry::NoteTagAtStand(Player* leader, AiObjectContext* ctx, Unit const* target)
+{
+    Creature const* const live = target ? target->ToCreature() : nullptr;
+    if (!WalksInRaid(leader, live))
+        return;
+
+    std::optional<DungeonBossInfo> const next =
+        ctx->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Get();
+    if (!next || DcTargeting::GetLiveBoss(leader, ctx, next->entry) != live)
+        return;
+
+    DcRunState& run = DcRun::Of(ctx);
+    run.comingBoss = live->GetGUID();
+    run.comingBossSinceMs = getMSTime();
+}
+
+bool DcEngageGeometry::RaidLetsBossCome(Player* bot)
+{
+    Map const* const map = bot ? bot->FindMap() : nullptr;
+    if (!map || !map->IsRaid())
+        return false;
+
+    Player* const leader = DcLeaderSignal::FindRunOwner(bot);
+    PlayerbotAI* const leaderAI = leader && leader->FindMap() == map ? GET_PLAYERBOT_AI(leader) : nullptr;
+    if (!leaderAI)
+        return false;
+
+    DcRunState& run = DcRun::Of(leaderAI);
+    if (run.comingBoss.IsEmpty())
+        return false;
+
+    Creature* const boss = ObjectAccessor::GetCreature(*leader, run.comingBoss);
+    if (boss && boss->IsAlive() && leader->IsAlive() && !leader->IsWithinMeleeRange(boss) &&
+        getMSTimeDiff(run.comingBossSinceMs, getMSTime()) < DC_RAID_BOSS_COMES_MS)
+        return true;
+
+    LOG_INFO("playerbots.dungeonclear", "[DC:{}] the raid let {} come: {} ms after the tag, {:.1f}yd off",
+             leader->GetName(), boss ? boss->GetName() : "the boss",
+             getMSTimeDiff(run.comingBossSinceMs, getMSTime()), boss ? leader->GetExactDist(boss) : 0.0f);
+    run.comingBoss.Clear();
+    return false;
+}
+
+bool DcEngageGeometry::FightsBeside(Creature const* creature, Creature const* boss)
+{
+    if (!creature || !boss)
+        return false;
+    CreatureGroup const* const formation = boss->GetFormation();
+    TempSummon const* const summon = creature->ToTempSummon();
+    return (formation && creature->GetFormation() == formation) ||
+           (summon && summon->GetSummonerGUID() == boss->GetGUID()) ||
+           creature->GetExactDist(boss) <= sWorld->getFloatConfig(CONFIG_CREATURE_FAMILY_ASSISTANCE_RADIUS);
+}
+
+bool DcEngageGeometry::WaitsForMuster(Player* bot, AiObjectContext* ctx, DungeonBossInfo const& boss,
+                                      float staticRange, Unit const* trash)
+{
+    Creature const* const pack = trash ? trash->ToCreature() : nullptr;
+    Creature const* const live = pack ? DcTargeting::GetLiveBoss(bot, ctx, boss.entry) : nullptr;
+    if (!live || !bot->GetMap()->IsRaid() || pack->IsInCombat())
+        return false;
+    if (FightsBeside(pack, live) && !PlansItsRoom(bot, boss))
+        return true;
+    if (!WalksInRaid(bot, live))
+        return false;
+    float const yards = YardsToHandOff(bot, ctx, boss, staticRange);
+    if (yards <= 0.0f || yards > DC_RAID_STAND_LAST_YD)
+        return yards <= 0.0f;
+
+    Position const place = MusterPlace(bot, boss, live);
+    Position stand = bot->GetPosition();
+    if (float const whole = bot->GetExactDist(&place); whole > yards)
+        stand.Relocate(stand.GetPositionX() + (place.GetPositionX() - stand.GetPositionX()) * yards / whole,
+                       stand.GetPositionY() + (place.GetPositionY() - stand.GetPositionY()) * yards / whole,
+                       stand.GetPositionZ() + (place.GetPositionZ() - stand.GetPositionZ()) * yards / whole);
+    return pack->GetExactDist(&stand) > pack->GetAggroRange(bot) + DC_RAID_STAND_CLEAR_YD;
+}
+
+float DcEngageGeometry::YardsToHandOff(Player* bot, AiObjectContext* ctx, DungeonBossInfo const& boss,
+                                       float staticRange)
+{
+    // A pull-back boss is walked to at his anchor, not where he is
+    Creature const* const live =
+        bot && ctx && !BossPullbackRegistry::Find(bot, bot->GetMapId(), boss.entry)
+            ? DcTargeting::GetLiveBoss(bot, ctx, boss.entry)
+            : nullptr;
+    if (!live)
+        return 0.0f;
+
+    float const range = BossEngageRange(bot, ctx, boss, staticRange);
+    float yards = bot->GetDistance(live->GetPositionX(), live->GetPositionY(), live->GetPositionZ()) - range;
+    if (WalksInRaid(bot, live))
+    {
+        Position const place = MusterPlace(bot, boss, live);
+        yards = std::min(yards, bot->GetDistance(place.GetPositionX(), place.GetPositionY(), place.GetPositionZ()) -
+                                    range + DC_RAID_WALK_NEARER_YD);
+    }
+    // Below on the ramp up to him the leader may be near one before he is on its level: he looks again at once then
+    if (std::optional<float> const companion = YardsToCompanion(bot, ctx, boss, live, true); companion && yards > 0.0f)
+        yards = std::min(yards, std::max(*companion, kCompanionNearYd));
+    return std::max(yards, 0.0f);
 }
 
 bool DcEngageGeometry::WithinRoomClearWindow(Player* bot, AiObjectContext* ctx,
@@ -1032,7 +1261,7 @@ bool DcEngageGeometry::WithinRoomClearWindow(Player* bot, AiObjectContext* ctx,
     if (!bot || !ctx)
         return false;
 
-    RoomAggroBoss const* room = RoomAggroRegistry::Find(bot->GetMapId(), boss.entry);
+    RoomAggroBoss const* room = RoomAggroRegistry::Find(bot, bot->GetMapId(), boss.entry);
     if (!room)
         return false;   // not a room-aggro boss — no room-clear window
 
@@ -1064,7 +1293,7 @@ bool DcEngageGeometry::TankReachedRoomByPath(Player* bot, AiObjectContext* ctx,
     if (!bot || !ctx)
         return false;
 
-    RoomAggroBoss const* room = RoomAggroRegistry::Find(bot->GetMapId(), boss.entry);
+    RoomAggroBoss const* room = RoomAggroRegistry::Find(bot, bot->GetMapId(), boss.entry);
     if (!room)
         return false;   // not a room-aggro boss — no room-clear envelope
 

@@ -5,6 +5,7 @@
 
 #include "gtest/gtest.h"
 #include "DungeonClearMath.h"
+#include "Ai/Dungeon/DungeonClear/Util/DungeonClearTuning.h"
 #include "DcProgressWatchdog.h"
 
 #include <limits>
@@ -578,6 +579,35 @@ TEST(DungeonClearBossStandoffTagTest, SurvivesMsTimeWrap)
 {
     EXPECT_TRUE(ShouldTagBossFromStandoff(true, false, true, 30.5f, 40.0f, 0xFFFFFF00u, 0x00000C00u, 3000u));
     EXPECT_FALSE(ShouldTagBossFromStandoff(true, false, true, 30.5f, 40.0f, 0xFFFFFF00u, 0x00000064u, 3000u));
+}
+
+// ---------------------------------------------------------------------------
+// OpenerInReach — the walk-in's opener is measured as the engine measures it.
+// ---------------------------------------------------------------------------
+using DungeonClearMath::OpenerInReach;
+
+// tr-20261229-012709-1: a raid's boss walked by at 28 to 31.5yd and was not tagged in six rounds.
+TEST(DungeonClearOpenerReachTest, CountsBothCombatReaches)
+{
+    EXPECT_TRUE(OpenerInReach(31.5f, 8.0f, 30.0f, 1.5f, 4.5f));
+    EXPECT_TRUE(OpenerInReach(35.9f, 8.0f, 30.0f, 1.5f, 4.5f));
+    EXPECT_FALSE(OpenerInReach(36.1f, 8.0f, 30.0f, 1.5f, 4.5f));
+}
+
+TEST(DungeonClearOpenerReachTest, KeepsTheMinimumRange)
+{
+    EXPECT_FALSE(OpenerInReach(7.9f, 8.0f, 30.0f, 1.5f, 4.5f));
+    EXPECT_TRUE(OpenerInReach(8.0f, 8.0f, 30.0f, 1.5f, 4.5f));
+}
+
+// The leader leaves the raid's stand for a walking boss at this distance (DcEngageGeometry::HasWalkedUp, the level 60
+// case): from there the opener has to reach.
+TEST(DungeonClearOpenerReachTest, ReachesFromWhereARaidsGateOpens)
+{
+    float const handOff = 31.0f;
+    float const botReach = 1.5f;
+    float const gate = handOff - DC_RAID_WALK_NEARER_YD + DC_RAID_WALK_TAG_MORE_YD + botReach;
+    EXPECT_TRUE(OpenerInReach(gate, 8.0f, DC_CLASS_OPENER_YD, botReach, 4.5f));
 }
 
 // ---------------------------------------------------------------------------
@@ -3658,6 +3688,20 @@ TEST(DungeonClearSpreadGateTest, ACampTheTankLeftBehindIsStale)
     EXPECT_FALSE(DungeonClearMath::CampAnchorIsStale(maxTankGap, maxTankGap));
     // No backstop, nothing to call stale.
     EXPECT_FALSE(DungeonClearMath::CampAnchorIsStale(500.0f, 0.0f));
+}
+
+// tr-20261224-181327-1: a damage dealer at 52 % mana walked beside the raid, so the tank
+// stopped at every step it took and went on when the dealer stood.
+TEST(DungeonClearSpreadGateTest, ARaidDoesNotStopForADealerWalkingWithIt)
+{
+    EXPECT_FALSE(DungeonClearMath::RaidWaitsForMember(false, true, true));
+    EXPECT_FALSE(DungeonClearMath::RaidWaitsForMember(false, true, false));
+    // Out of reach: waited for while it walks in, left to the quorum when it stands.
+    EXPECT_TRUE(DungeonClearMath::RaidWaitsForMember(false, false, true));
+    EXPECT_FALSE(DungeonClearMath::RaidWaitsForMember(false, false, false));
+    // No pull starts without a tank or a healer.
+    EXPECT_TRUE(DungeonClearMath::RaidWaitsForMember(true, true, false));
+    EXPECT_TRUE(DungeonClearMath::RaidWaitsForMember(true, false, false));
 }
 
 // tr-20261018-230400-9: the fight carried the tank 22yd from a sleeping Emperor

@@ -41,6 +41,7 @@
 #include "SpellMgr.h"
 #include "Ai/Dungeon/DungeonClear/DcApproachState.h"
 #include "Ai/Dungeon/DungeonClear/Data/DcEventDoorRegistry.h"
+#include "Ai/Dungeon/DungeonClear/Data/DcHazardRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
 #include "Ai/Dungeon/DungeonClear/Data/HealLeashRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
@@ -75,6 +76,7 @@
 #include "DcActionShared.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Util/DcPlayerbotsConfig.h"
+#include "Util/DcWalkGoalCompat.h"
 
 using namespace DcActionShared;
 
@@ -452,6 +454,9 @@ bool DungeonClearFollowTankAction::FollowRun(Player* tank)
         return moved || (horse && horse->isMoving());
     }
 
+    if (bool yields = false; FollowRoundHazard(tank, yields))
+        return !yields;
+
     // In DYNAMIC pull mode, trail the tank at a lag distance while it scouts toward
     // the next pack and decides Leeroy vs Advanced (leader out of combat, phase
     // Idle). The tight follow bubble otherwise dragged the party onto the tank's
@@ -658,8 +663,9 @@ bool DungeonClearFollowTankAction::FollowRun(Player* tank)
         }
     }
 
-    // The fan's distance (FollowFan)
-    float const dist = std::min<float>(DC_PB_CONFIG(FollowDistance, followDistance), FOLLOW_FAN_YARDS);
+    // The fan's own distance, a raid's too: a leash inside the ring would glide each member off its place there and
+    // the fan would send it back
+    float const dist = FanDistance();
 
     // Trail-follow. Stock Follow() / MoveFollow re-paths to the follow slot through
     // the core PathGenerator, so followers would each derive a parallel path of
@@ -757,13 +763,68 @@ bool DungeonClearFollowTankAction::FollowRun(Player* tank)
     return FollowFan(tank);
 }
 
-bool DungeonClearFollowTankAction::FollowFan(Player* leader)
+bool DungeonClearFollowTankAction::FollowRoundHazard(Player* tank, bool& yields)
+{
+    Map const* const map = bot->GetMap();
+    if (!map || !map->IsRaid() || !DcHazardRegistry::HasAnyHazard(map->GetId()) || tank->GetMap() != map)
+        return false;
+
+    DcHazard::FollowPlan const plan = DcHazard::PlanFollow(
+        DcHazard::Sample(bot), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), tank->GetPositionX(),
+        tank->GetPositionY(), tank->GetPositionZ(), FanDistance() + CONTACT_DISTANCE);
+    if (plan.step != DcHazard::Follow::Around)
+        _roundHazard = 0;
+    if (plan.step == DcHazard::Follow::Free)
+        return false;
+
+    context->GetValue<ObjectGuid>(DcKey::FollowedTank)->RefGet() = tank->GetGUID();
+    DcFollowerLifecycle::MarkFollowing(bot->GetGUID());
+    if (plan.step == DcHazard::Follow::Stand)
+    {
+        // An installed follow would lead him to his place on the ring, in the zone or not
+        DcMovement::StopBot(bot, DcMovement::Stop::Hold);
+        yields = true;
+        return true;
+    }
+
+    // The glide along the leader's trail leads through the zone, and the walk below would not break it off
+    if (TrailSplineRunning(bot))
+        DcMovement::StopBot(bot, DcMovement::Stop::Hold);
+    Position to(plan.goalX, plan.goalY, tank->GetPositionZ());
+    if (plan.step == DcHazard::Follow::Around)
+    {
+        std::optional<Position> const round =
+            DcEngageGeometry::AggroSafeApproachPoint(bot, plan.x, plan.y, plan.z, plan.clear, plan.goalX, plan.goalY,
+                                                     &_roundHazard, DcEngageGeometry::OrbitProfile::Bystander);
+        if (!round)
+            return false;
+        to = *round;
+    }
+    return DcMoveTo(map->GetId(), to.GetPositionX(), to.GetPositionY(), to.GetPositionZ(), false, false,
+                    /*normal_only=*/false) ||
+           bot->isMoving();
+}
+
+float DungeonClearFollowTankAction::FanDistance() const
 {
     // Tighter cluster than default. Keeps followers in healer LOS and out
     // of mob aggro-radius arcs during the advance. Default followDistance
     // (~10yd) had them strung out by the time the tank engaged.
     float const dist = std::min<float>(DC_PB_CONFIG(FollowDistance, followDistance), FOLLOW_FAN_YARDS);
+    if (!bot->GetMap() || !bot->GetMap()->IsRaid())
+        return dist;
 
+    // RAID: grows with the same-map population, so forty bots do not stand on one spot.
+    uint32 sameMap = 0;
+    if (Group* group = bot->GetGroup())
+        for (GroupReference* gref = group->GetFirstMember(); gref; gref = gref->next())
+            if (gref->GetSource() && gref->GetSource()->GetMapId() == bot->GetMapId())
+                ++sameMap;
+    return DcFormation::RingRadius(sameMap, dist) + DcFormation::RaidRowOffset(bot->GetSubGroup());
+}
+
+bool DungeonClearFollowTankAction::FollowFan(Player* leader)
+{
     // Remember who we're chasing so the teardown branch above can cancel this
     // continuous MoveFollow once the DC tank goes away.
     context->GetValue<ObjectGuid>(DcKey::FollowedTank)->RefGet() = leader->GetGUID();
@@ -780,24 +841,23 @@ bool DungeonClearFollowTankAction::FollowFan(Player* leader)
     // golden-angle fan as ComputeCampSlot, so the cluster spreads evenly and
     // each bot's slot never moves between ticks.
     //
-    // RAID: the subgroup picks one of eight ring segments and the seed fans
-    // within it, and the follow distance grows with the same-map population —
-    // 40 bots on one golden spiral at 5-man distance is a conga line whose
-    // tail laps the corridor (DcFormation::RaidFollowAngle).
+    // RAID: two half rows behind the leader (DcFormation::RaidFollowAngle,
+    // FanDistance) — 40 bots on one golden spiral at 5-man distance is a conga
+    // line whose tail laps the corridor.
+    bool const raid = bot->GetMap() && bot->GetMap()->IsRaid();
+    // A raid member stands far outside Follow()'s own "beside" distance, so ordering the follow anew would take every
+    // tick and stop its casts: nothing left to eat, drink or buff with. Standing inside the fan, the installed follow
+    // needs no order.
+    if (raid && !bot->isMoving() &&
+        bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == FOLLOW_MOTION_TYPE &&
+        bot->GetDistance(leader) <= FanDistance() + CONTACT_DISTANCE)
+        return false;
+
     uint32 const seed = static_cast<uint32>(bot->GetGUID().GetCounter());
     float angle = Position::NormalizeOrientation(static_cast<float>(seed) * 2.39996323f);
-    float followDist = dist;
-    if (bot->GetMap() && bot->GetMap()->IsRaid())
-    {
+    if (raid)
         angle = DcFormation::RaidFollowAngle(bot->GetSubGroup(), seed);
-        uint32 sameMap = 0;
-        if (Group* group = bot->GetGroup())
-            for (GroupReference* gref = group->GetFirstMember(); gref; gref = gref->next())
-                if (gref->GetSource() && gref->GetSource()->GetMapId() == bot->GetMapId())
-                    ++sameMap;
-        followDist = std::max(followDist, DcFormation::RingRadius(sameMap, followDist));
-    }
-    return Follow(leader, followDist, angle);
+    return Follow(leader, FanDistance(), angle);
 }
 
 bool DungeonClearFilterLootAction::Execute(Event /*event*/)
@@ -897,6 +957,24 @@ bool DungeonClearCampHoldActionBase::Execute(Event /*event*/)
                 DC_PULL_TRACE("[DC:{}] hold-at-camp loot-yield timed out after {}ms -> giving up corpse",
                               bot->GetName(), DcLootClockRules::Age(lootClock, nowMs));
         }
+    }
+
+    DcPullContext& ownPull = context->GetValue<DcPullContext&>(DcKey::PullContext)->Get();
+
+    // A NEW CAMP IS A NEW RECALL. The advanced pull moves the camp as the tank
+    // closes, and every campHold* distance was measured against the old one. A walk
+    // the movement layer leads (the follow order's, round a creature) refuses the
+    // recall and goes on into the next pack: given up here, once per camp, since the
+    // recall's own walk may be led too.
+    if (std::hypot(camp.GetPositionX() - ownPull.campHoldKeyX,
+                   camp.GetPositionY() - ownPull.campHoldKeyY) > DC_PULL_SLOT_RADIUS)
+    {
+        ownPull.campHoldKeyX = camp.GetPositionX();
+        ownPull.campHoldKeyY = camp.GetPositionY();
+        ownPull.campHoldBest = 0.0f;
+        ownPull.campHoldClosest = 0.0f;
+        ownPull.campHoldRunaway = false;
+        DcWalkGoal::Drop(botAI);
     }
 
     // Cancel any persistent MoveFollow that follow-tank installed before the
@@ -1108,9 +1186,8 @@ bool DungeonClearCampHoldActionBase::Execute(Event /*event*/)
     // with moved=false on every tick, and a rogue drifted 0 -> 11.9yd while its own
     // action logged "parked" each step. Same ratchet the tank's drag-back uses:
     // give up ground against the best-so-far and the leg is hard-cancelled so the
-    // next MoveTo genuinely re-issues.
-    DcPullContext& ownPull = context->GetValue<DcPullContext&>(DcKey::PullContext)->Get();
-
+    // next MoveTo genuinely re-issues. (Read by the blocks further down.)
+    //
     // A FOLLOWER STANDING IN FIRE IS ALLOWED TO BE OUT OF BOUNDS. Same call the tank's
     // camp leash makes and for the same reason (see DcInGroundEffect): the recall and
     // the step-out are both right, they want different places, and the recall is the
@@ -1125,18 +1202,6 @@ bool DungeonClearCampHoldActionBase::Execute(Event /*event*/)
                       "into it", bot->GetName(), toCamp);
         ownPull.campHoldBest = 0.0f;
         return false;
-    }
-
-    // A NEW CAMP IS A NEW RECALL. The advanced pull moves the camp as the tank
-    // closes, and every campHold* distance was measured against the old one.
-    if (std::hypot(camp.GetPositionX() - ownPull.campHoldKeyX,
-                   camp.GetPositionY() - ownPull.campHoldKeyY) > DC_PULL_SLOT_RADIUS)
-    {
-        ownPull.campHoldKeyX = camp.GetPositionX();
-        ownPull.campHoldKeyY = camp.GetPositionY();
-        ownPull.campHoldBest = 0.0f;
-        ownPull.campHoldClosest = 0.0f;
-        ownPull.campHoldRunaway = false;
     }
 
     // A RECALL THAT RUNS AWAY IS STOOD DOWN, NOT RE-ISSUED. See CampRecallRanAway:

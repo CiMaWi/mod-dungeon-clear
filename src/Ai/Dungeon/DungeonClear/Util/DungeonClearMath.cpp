@@ -231,6 +231,12 @@ bool DungeonClearMath::ShouldTagBossFromStandoff(bool walkRefused, bool botMovin
     return now - refusedSinceMs >= graceMs;
 }
 
+bool DungeonClearMath::OpenerInReach(float distance, float minRange, float maxRange, float casterReach,
+                                     float targetReach)
+{
+    return distance >= minRange && distance < maxRange + casterReach + targetReach;
+}
+
 bool DungeonClearMath::ShouldDropTrashSticky(bool haveFresh, bool freshIsSticky,
                                              bool stickyInCombat, bool stickyInBand,
                                              float stickyDist, float freshDist, float margin)

@@ -23,12 +23,15 @@
 #include "Log.h"
 #include "Map.h"
 #include "ObjectAccessor.h"
+#include "ObjectMgr.h"
 #include "Player.h"
 #include "StringFormat.h"
 #include "Util/DcPlayerbotsConfig.h"
 #include "WorldSessionMgr.h"
 #include "World.h"
 
+#include "Ai/World/Rpg/TestConstraints.h"
+#include "Ai/World/Rpg/TestOrders.h"
 #include "AiFactory.h"
 #include "Playerbots.h"
 #include "PlayerbotAI.h"
@@ -52,7 +55,9 @@
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcSectionStart.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
+#include "TestRun/DcDeathWatch.h"
 #include "TestRun/DcDiagSnapshot.h"
 #include "TestRun/DcTestComp.h"
 #include "Lab/DcLabOracles.h"
@@ -73,6 +78,8 @@ namespace
     // Covers BOTH teleport waves (leader, then the rest — see TickTeleporting),
     // and the stage clock does not restart between them.
     constexpr uint32 TELEPORT_TIMEOUT_MS = 45 * 1000;
+    // A member the core refused at the door is sent again this often within that bound.
+    constexpr uint32 TELEPORT_RESEND_MS = 5 * 1000;
     constexpr uint32 START_TIMEOUT_MS = 20 * 1000;
 
     constexpr uint32 MONITOR_STEP_MS = 1000;
@@ -88,6 +95,19 @@ namespace
         return static_cast<uint64>(std::time(nullptr)) * 1000;
     }
 
+    // The wing a row's sections are counted in: its own on a map of isolated
+    // wings, "" elsewhere.
+    std::string SectionWing(DcTestDungeonRegistry::Row const& row)
+    {
+        DungeonWingLayout const* const layout = DungeonWingRegistry::Get(row.mapId);
+        if (!layout || !layout->isolated)
+            return "";
+        for (char const* key : {row.token, row.wing})
+            if (key && DungeonWingRegistry::FindWing(*layout, key))
+                return key;
+        return "";
+    }
+
     std::string MakeRunId()
     {
         static uint32 counter = 0;
@@ -99,6 +119,29 @@ namespace
         return std::string(buf) + "-" + std::to_string(++counter);
     }
 
+    // Brings a dead member back, wherever it stands; the caller's stage names the moment in the log.
+    void ReviveMember(Player* bot, std::string const& runId, char const* when)
+    {
+        // Dead OR a released ghost: DeathState covers the un-released corpse,
+        // PLAYER_FLAGS_GHOST (from the ghost aura, spell 8326) covers the member
+        // that already ran back.
+        if (bot->IsAlive() && !bot->HasPlayerFlag(PLAYER_FLAGS_GHOST))
+            return;
+
+        // Spirit of Redemption is a death the aura is only postponing —
+        // LogoutPlayer kills the character outright when it sees this aura,
+        // so it has to come off before the resurrect, not after.
+        bot->RemoveAurasDueToSpell(27827);
+        // No resurrection sickness. The character did not choose this death,
+        // and a regression harness must not hand somebody's raider ten
+        // minutes of it as the price of being volunteered.
+        bot->ResurrectPlayer(1.0f, /*applySickness*/ false);
+        // Turn the corpse to bones, or the character keeps a resurrectable
+        // corpse inside an instance that is about to be unbound and reset.
+        // Resurrect + SpawnCorpseBones is exactly what `.revive` does.
+        bot->SpawnCorpseBones();
+        LOG_INFO("playerbots.dungeonclear", "TESTRUN {} resurrected {} {}", runId, bot->GetName(), when);
+    }
 }
 
 DcTestRunJob::~DcTestRunJob() = default;
@@ -260,6 +303,7 @@ void DcTestRunJob::InitIdentity(Player* gm, DcTestDungeonRegistry::Row const& ro
             _wingMask = wing->encounterMask;
         }
 
+    _sectionWing = SectionWing(row);
     _isScenario = DcTestDungeonRegistry::IsScenario(row);
     _focus = row.focusEntries;
     _success = row.success;
@@ -289,6 +333,21 @@ void DcTestRunJob::InitIdentity(Player* gm, DcTestDungeonRegistry::Row const& ro
     _record.stallGraceS = _limits.stallGraceMs / 1000;
     _record.noProgressS = _limits.noProgressMs / 1000;
     _record.overallS = _limits.overallTimeoutMs / 1000;
+}
+
+std::string DcTestRunJob::SectionRefusal(DcTestDungeonRegistry::Row const& row, uint32 section)
+{
+    if (DcTestDungeonRegistry::IsScenario(row))
+        return "'" + std::string(row.token) + "' is a scenario: section= needs a dungeon or raid";
+    std::string refusal;
+    DcSectionRules::Model const model =
+        DcSectionStart::BotlessModel(row.mapId, SectionWing(row), true, {row.x, row.y, row.z}, refusal);
+    if (!refusal.empty())
+        return refusal;
+    if (section > model.sections.size())
+        return "section " + std::to_string(section) + " is not in 1.." + std::to_string(model.sections.size()) +
+               " of '" + row.token + "' (dc sections " + std::to_string(row.mapId) + ")";
+    return "";
 }
 
 std::unique_ptr<DcTestRunJob> DcTestRunJob::Create(Player* gm, DcTestDungeonRegistry::Row const& row,
@@ -654,6 +713,8 @@ std::string DcTestRunJob::StatusLine() const
         out += ", gear " +
                (_gear.ilvl ? "ilvl<=" + std::to_string(_gear.ilvl) : std::string("unlimited")) +
                " " + DcTestGearTiers::QualityName(_gear.quality);
+    if (_section)
+        out += ", section " + std::to_string(_section);
     if (stage == Stage::Lab && _lab)
         out += ", lab " + _lab->Status();
     if (stage == Stage::Monitoring)
@@ -1056,6 +1117,25 @@ void DcTestRunJob::TickGrouping()
                 if (bot->GetGroup())
                     bot->RemoveFromGroup();
 
+        // A test's `knows=` and `buffs=`: posted here, ticks before the teleport, so each bot holds the constraint
+        // when it enters the map, where both are read.
+        if (_knows || _buffs)
+            for (Slot const& slot : _slots)
+                if (Player* bot = ObjectAccessor::FindPlayer(slot.guid))
+                    if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot))
+                    {
+                        TravelOrder order;
+                        if (_knows)
+                        {
+                            order.on = *_knows ? TestConstraints::KNOWSALL : TestConstraints::KNOWSNONE;
+                            order.off = *_knows ? TestConstraints::KNOWSNONE : TestConstraints::KNOWSALL;
+                        }
+                        if (_buffs)
+                            order.on |= TestConstraints::SIMBUFFS;
+                        order.postedMs = getMSTime();
+                        TravelOrders::Post(botAI, std::move(order));
+                    }
+
         // Direct group formation (the LFGMgr pattern) — no invite/accept
         // packet round-trips, and Create() makes the tank the leader.
         Group* group = new Group();
@@ -1357,6 +1437,7 @@ void DcTestRunJob::TickTeleporting()
                 FailSetup("tank vanished before teleport");
             return;
         }
+        ReviveMember(leader, _record.runId, "before its teleport");
         leader->TeleportTo(_mapId, _x, _y, _z, _o);
         _teleportIssued = true;
     }
@@ -1377,8 +1458,14 @@ void DcTestRunJob::TickTeleporting()
         _destInstanceId = tank->GetInstanceId();
         for (std::size_t i = 1; i < _slots.size(); ++i)
             if (Player* bot = ObjectAccessor::FindPlayer(_slots[i].guid))
+            {
+                // A pool bot logs in where it last stood, relevelled for the run: whatever lives there may have killed
+                // it by now, and the core lets no dead player into an instance.
+                ReviveMember(bot, _record.runId, "before its teleport");
                 bot->TeleportTo(_mapId, _x, _y, _z, _o);
+            }
         _followersTeleported = true;
+        _teleportSentMs = _stageMs;
     }
 
     // Arrival is the INSTANCE id, not the map id. Two members of one party can
@@ -1389,6 +1476,9 @@ void DcTestRunJob::TickTeleporting()
     // progressed into a setup failure that names the members and their copies.
     std::string stranded;
     bool allThere = true;
+    bool const resend = _stageMs >= _teleportSentMs + TELEPORT_RESEND_MS;
+    if (resend)
+        _teleportSentMs = _stageMs;
     for (Slot const& slot : _slots)
     {
         Player* bot = ObjectAccessor::FindPlayer(slot.guid);
@@ -1404,6 +1494,11 @@ void DcTestRunJob::TickTeleporting()
                 stranded += ", ";
             stranded += Acore::StringFormat("{} (map {} instance {})", bot->GetName(),
                                             bot->GetMapId(), bot->GetInstanceId());
+            if (resend && bot->GetMapId() != _mapId)
+            {
+                ReviveMember(bot, _record.runId, "before its teleport");
+                bot->TeleportTo(_mapId, _x, _y, _z, _o);
+            }
         }
     }
 
@@ -1444,6 +1539,11 @@ void DcTestRunJob::TickStarting()
 
     AiObjectContext* ctx = tankAI->GetAiObjectContext();
 
+    // The section start's settle and drives have clocks of their own
+    // (DcSectionStart::Tick), which end every one of them.
+    if (_sectionBegun && DcSectionStart::IsPending(_tankGuid))
+        return;
+
     // Run wing first (idempotent; re-asserted each tick until `dc on` takes): it
     // decides which boss list the roster read below — and the whole run — sees.
     // Explicit beats the fallback a bot may already have computed at the portal.
@@ -1454,8 +1554,9 @@ void DcTestRunJob::TickStarting()
 
     // A reused instance with dead bosses would flash an instant (false)
     // all-clear — refuse it rather than record a fake success. A wing-scoped run
-    // only cares about its own wing's bits.
-    if (InstanceScript* inst = DcTargeting::GetInstanceScript(tank))
+    // only cares about its own wing's bits. A section start sets the earlier
+    // sections' bits itself.
+    if (InstanceScript* inst = _sectionBegun ? nullptr : DcTargeting::GetInstanceScript(tank))
         if (uint32 const done = inst->GetCompletedEncounterMask() & (_wingMask ? _wingMask : ~0u))
         {
             FailSetup("stale instance: encounters already completed (mask " +
@@ -1544,6 +1645,9 @@ void DcTestRunJob::TickStarting()
             _record.bossesTotal = focused;
         }
 
+        if (_section && !ScopeToSection(tank))
+            return;
+
         // The event-telemetry block on the leader survives DcRunState::Reset()
         // (see DcRunState) — so it has to be cleared HERE, before `dc on`, or a
         // previous run's extras and progress count would leak into this one.
@@ -1567,11 +1671,45 @@ void DcTestRunJob::TickStarting()
         _dcOnIssued = true;
     }
 
-    // Retry `dc on` each tick until the enabled flag sticks (roster/context
-    // timing) or the stage times out.
-    tankAI->DoSpecificAction("dc on", Event("dc", "", FindGm()), true);
+    // A later section: its start does the earlier sections, moves the party
+    // there and starts the run itself; `dc on` here would start it too early.
+    if (_sectionFrom > 1)
+    {
+        if (!_sectionBegun)
+        {
+            std::string const reply =
+                DcSectionStart::Begin(tank, _sectionFrom, _sectionWing, DcSectionRules::Pos{_x, _y, _z});
+            if (reply.rfind("refused", 0) == 0)
+            {
+                FailSetup("start at section " + std::to_string(_sectionFrom) + " " + reply);
+                return;
+            }
+            _sectionBegun = true;
+            return;
+        }
+        if (!DcRun::Of(ctx).enabled)
+        {
+            FailSetup("the start at section " + std::to_string(_sectionFrom) +
+                      " was dropped (its reason is the DCSECTIONSTART warning in DungeonClear.log)");
+            return;
+        }
+    }
+    else
+        // Retry `dc on` each tick until the enabled flag sticks (roster/context
+        // timing) or the stage times out.
+        tankAI->DoSpecificAction("dc on", Event("dc", "", FindGm()), true);
     if (DcRun::Of(ctx).enabled)
     {
+        if (_section)
+        {
+            // As for a scenario below; a later section's start took the
+            // transition itself, before it marked what lies behind the party.
+            if (_sectionFrom <= 1)
+                DcTargeting::ResetCompletionLatchesForNewInstance(tank, ctx);
+            ApplyScenarioSkips(tank, ctx);
+            // The door and boss states the run starts with, one log line.
+            DcSectionStart::State(tank, _record.runId);
+        }
         if (_isScenario)
         {
             // Take the run-instance transition NOW, before filling Skipped. It
@@ -1611,9 +1749,58 @@ void DcTestRunJob::TickStarting()
         FailSetup("dc on did not take (look for 'DC command refused' in the DC log)");
 }
 
+bool DcTestRunJob::ScopeToSection(Player* tank)
+{
+    DcSectionRules::Pos const entrance{_x, _y, _z};
+    std::string refusal;
+    DcSectionRules::Model const model =
+        DcSectionStart::BotlessModel(_mapId, _sectionWing, true, entrance, refusal);
+    if (!refusal.empty() || _section > model.sections.size())
+    {
+        FailSetup("no section " + std::to_string(_section) + (refusal.empty() ? "" : ": " + refusal));
+        return false;
+    }
+    _sectionFrom = DcSectionStartRules::StartFor(_section, [&](uint32 section)
+    {
+        std::string const why = DcSectionStart::CannotStart(tank, section, _sectionWing, entrance);
+        if (!why.empty())
+            LOG_INFO("playerbots.dungeonclear", "TESTRUN {} section {} cannot be started directly: {}",
+                     _record.runId, section, why);
+        return why;
+    });
+    _record.sectionFrom = _sectionFrom;
+    _focus = DcSectionStartRules::EntriesOf(model, _sectionFrom, _section);
+    _sectionBosses.clear();
+    for (DcSectionRules::Point const& boss : model.sections[_section - 1].bosses)
+        _sectionBosses.push_back(boss.entry);
+
+    // What the run counts is what it clears. A section whose boss the live
+    // roster lacks would skip everything and flash an instant all-cleared.
+    _record.bossRoster.clear();
+    _record.bossesTotal = 0;
+    bool sectionBoss = false;
+    for (BossRef const& ref : _roster)
+        if (std::find(_focus.begin(), _focus.end(), ref.entry) != _focus.end())
+        {
+            ++_record.bossesTotal;
+            if (ref.isBoss)
+                _record.bossRoster.push_back(ref.name);
+            sectionBoss = sectionBoss || std::find(_sectionBosses.begin(), _sectionBosses.end(), ref.entry) !=
+                                             _sectionBosses.end();
+        }
+    if (!sectionBoss)
+    {
+        FailSetup("section " + std::to_string(_section) + "'s boss is not on this map's roster");
+        return false;
+    }
+    LOG_INFO("playerbots.dungeonclear", "TESTRUN {} section {}/{}, from section {}: {} of {} roster entries",
+             _record.runId, _section, model.sections.size(), _sectionFrom, _record.bossesTotal, _roster.size());
+    return true;
+}
+
 void DcTestRunJob::ApplyScenarioSkips(Player* tank, AiObjectContext* ctx)
 {
-    if (!_isScenario || !tank || !ctx)
+    if (_focus.empty() || !tank || !ctx)
         return;
     std::unordered_set<uint32>& skipped =
         ctx->GetValue<std::unordered_set<uint32>&>(DcKey::Skipped)->Get();
@@ -1632,6 +1819,42 @@ void DcTestRunJob::CaptureExtras(Player* tank)
     _record.extras.reserve(live.size());
     for (DcTestExtra const& e : live)
         _record.extras.push_back({e.key, e.value, e.numeric});
+}
+
+void DcTestRunJob::WatchParty(Player* tank)
+{
+    if (!_deathsWatched)
+    {
+        _deathsWatched = true;
+        DcDeathWatch::Watch(BotGuids());
+    }
+    for (Slot const& slot : _slots)
+        if (Player* const member = ObjectAccessor::FindPlayer(slot.guid);
+            member && member->GetMapId() == tank->GetMapId())
+            _encounterActs.Attach(member);
+}
+
+// The roster's boss for a kill bit whose boss carries none of its own: one that
+// never dies as a creature (a script's credit). The client names the encounter
+// after it, and its credit may name it by entry.
+DcTestRunJob::BossRef const* DcTestRunJob::BossOfEncounter(Player* tank, uint32 bit, std::string& encounterName) const
+{
+    Map const* const map = tank->GetMap();
+    DungeonEncounterList const* const encounters =
+        sObjectMgr->GetDungeonEncounterList(map->GetId(), map->GetDifficulty());
+    if (!encounters)
+        return nullptr;
+    for (DungeonEncounter const* encounter : *encounters)
+    {
+        if (!encounter || !encounter->dbcEntry || encounter->dbcEntry->encounterIndex != bit)
+            continue;
+        encounterName = encounter->dbcEntry->encounterName[0] ? encounter->dbcEntry->encounterName[0] : "";
+        for (BossRef const& ref : _roster)
+            if (ref.isBoss && (ref.name == encounterName || (encounter->creditType == ENCOUNTER_CREDIT_KILL_CREATURE &&
+                                                              ref.entry == encounter->creditEntry)))
+                return &ref;
+    }
+    return nullptr;
 }
 
 // File a death for every member who went from standing to a corpse since the
@@ -1669,6 +1892,15 @@ void DcTestRunJob::TrackDeaths(Player* tank)
         death.opponent = _engaged.name;
         death.opponentEntry = _engaged.entry;
         death.onBoss = _engaged.isBoss;
+        if (DcDeathWatch::Death seen; DcDeathWatch::Take(member->GetGUID(), seen))
+        {
+            death.killer = seen.killer;
+            death.killerEntry = seen.killerEntry;
+            death.killerSpell = seen.spellId;
+            death.killerSpellName = seen.spell;
+            death.blow = seen.blow;
+            death.victimAction = seen.victimAction;
+        }
         _record.deaths.push_back(death);
         // Deliberately overwritten even when the latch is empty: this means
         // "what the LAST death was to", not "the last death that had a killer".
@@ -1729,6 +1961,9 @@ void DcTestRunJob::TrackEngagement(Player* tank)
         if (!creature)
             return;
         std::string const* named = rosterName(creature->GetEntry());
+        if (named)
+            DcTestRunRecord::NoteBossHealth(_record.bossFights, creature->GetEntry(), *named, _totalMs / 1000,
+                                            static_cast<uint32>(creature->GetHealthPct()));
         if (sample.bossName.empty() &&
             (named || creature->IsDungeonBoss() || creature->isWorldBoss()))
         {
@@ -1764,6 +1999,11 @@ void DcTestRunJob::TrackEngagement(Player* tank)
         for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
             if (Player* member = ref->GetSource(); member && member != tank)
                 scan(member);
+
+    if (!_record.firstBossFightS && sample.bossEntry && rosterName(sample.bossEntry) &&
+        (!_section || std::find(_sectionBosses.begin(), _sectionBosses.end(), sample.bossEntry) !=
+                          _sectionBosses.end()))
+        _record.firstBossFightS = std::max<uint32>(_totalMs / 1000, 1);
 
     _engaged = DcTestRun::UpdateEngagement(_engaged, sample);
 }
@@ -1956,12 +2196,22 @@ void DcTestRunJob::TickMonitoring(uint32 dt)
         AiObjectContext* ctx = tankAI->GetAiObjectContext();
         DcRunState const& rs = DcRun::Of(ctx);
 
+        // A section ends when the run finds it cleared (its loot dealt with), not
+        // after the walk out of the instance that follows a whole map: that walk
+        // is minutes long and no part of the section. The next step reads the end.
+        if (_section && rs.enabled && rs.wayOut.stage != DcWalkOutRules::Stage::NotStarted &&
+            rs.wayOut.end == DcWalkOutRules::LegEnd::Done)
+        {
+            DcActionShared::DisableDungeonClear(tankAI, DcActionShared::kReasonAllCleared, DcRunRowRules::End::Done);
+            return;
+        }
+
         // Scenario scope + success. The skip fill is re-asserted every tick (see
         // ApplyScenarioSkips); the predicate is read straight off the instance
         // and latched by the pure grace clock, whose verdict the kernel folds in.
+        ApplyScenarioSkips(tank, ctx);
         if (_isScenario)
         {
-            ApplyScenarioSkips(tank, ctx);
             // No predicate = all-cleared is the only success, as on any row.
             if (_success.IsSet())
             {
@@ -2031,6 +2281,19 @@ void DcTestRunJob::TickMonitoring(uint32 dt)
                         if (ref.isBoss)
                             break;
                     }
+                bool const bossOwnsBit = std::any_of(_roster.begin(), _roster.end(), [bit](BossRef const& ref)
+                                                     { return ref.isBoss && ref.encounterIndex == bit; });
+                if (!bossOwnsBit)
+                {
+                    std::string encounterName;
+                    if (BossRef const* const boss = BossOfEncounter(tank, bit, encounterName))
+                    {
+                        kill.entry = boss->entry;
+                        kill.name = boss->name;
+                    }
+                    else if (kill.name.empty())
+                        kill.name = encounterName;
+                }
                 if (kill.name.empty())
                     kill.name = "encounter #" + std::to_string(bit);
                 _record.bossTimeline.push_back(kill);
@@ -2095,6 +2358,7 @@ void DcTestRunJob::TickMonitoring(uint32 dt)
         // Sampled every monitor step while somebody is still standing, so the
         // wipe verdict below can name what took the party down. Deaths are read
         // first, against the previous tick's latch — see TrackDeaths.
+        WatchParty(tank);
         TrackDeaths(tank);
         TrackEngagement(tank);
         TrackPulls(tank);
@@ -2392,26 +2656,7 @@ void DcTestRunJob::ReviveAndSendHome()
 
         bot->CombatStop(true);
 
-        // Dead OR a released ghost: DeathState covers the un-released corpse,
-        // PLAYER_FLAGS_GHOST (from the ghost aura, spell 8326) covers the member
-        // that already ran back.
-        if (!bot->IsAlive() || bot->HasPlayerFlag(PLAYER_FLAGS_GHOST))
-        {
-            // Spirit of Redemption is a death the aura is only postponing —
-            // LogoutPlayer kills the character outright when it sees this aura,
-            // so it has to come off before the resurrect, not after.
-            bot->RemoveAurasDueToSpell(27827);
-            // No resurrection sickness. The character did not choose this death,
-            // and a regression harness must not hand somebody's raider ten
-            // minutes of it as the price of being volunteered.
-            bot->ResurrectPlayer(1.0f, /*applySickness*/ false);
-            // Turn the corpse to bones, or the character keeps a resurrectable
-            // corpse inside an instance that is about to be unbound and reset.
-            // Resurrect + SpawnCorpseBones is exactly what `.revive` does.
-            bot->SpawnCorpseBones();
-            LOG_INFO("playerbots.dungeonclear", "TESTRUN {} resurrected {} at teardown",
-                     _record.runId, bot->GetName());
-        }
+        ReviveMember(bot, _record.runId, "at teardown");
 
         // A transfer already in flight owns the destination; issuing a second one
         // would be refused anyway (TeleportTo returns false while a semaphore is
@@ -2461,6 +2706,9 @@ void DcTestRunJob::LogoutBots(Player* gm)
         if (!slot.guid)
             continue;
 
+        // A run aborted while it spawns has logins in flight, which no holder knows yet
+        PlayerbotHolder::AbandonPendingLogin(slot.guid);
+
         if (mgr && mgr->GetPlayerBot(slot.guid))
             mgr->LogoutPlayerBot(slot.guid);
         else if (sRandomPlayerbotMgr.GetPlayerBot(slot.guid))
@@ -2489,6 +2737,8 @@ void DcTestRunJob::Teardown()
                  "TESTRUN {} areatrigger relay: {} packet(s) over {} volume(s)", _record.runId,
                  _areaTriggers.Relayed(), armed);
     _areaTriggers.Disarm();
+    DcDeathWatch::Forget(BotGuids());
+    _record.encounterActions = _encounterActs.Rows();
 
     // Before anything below disables the run or moves the party: the trace's
     // last frame should show the party where the run actually ended.

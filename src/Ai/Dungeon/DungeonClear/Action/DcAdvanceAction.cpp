@@ -27,12 +27,14 @@
 #include "GameObject.h"
 #include "Group.h"
 #include "Log.h"
+#include "LootObjectStack.h"
 #include "Map.h"
 #include "MotionMaster.h"
 #include "MoveSplineInitArgs.h"
 #include "ObjectAccessor.h"
 #include "PathGenerator.h"
 #include "Player.h"
+#include "PlayerbotAI.h"
 #include "PlayerbotAIConfig.h"
 #include "Position.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWayPull.h"
@@ -596,13 +598,14 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::TryLootYield(AdvanceS
         // GiveUpCurrentLoot blacklists our committed loot; StripSkippedLoot
         // next tick removes it so the flags clear. The clock stays expired (no
         // new log or row) until the flags drop.
+        ObjectGuid const target = AI_VALUE(LootObject, DcKey::Stock::LootTarget).guid;
         DcLootPolicy::GiveUpCurrentLoot(botAI, DC_LOOT_GIVEUP_TTL_MS);
         if (clock == DcLootClockRules::Result::TimedOut)
         {
             uint32 const waited = DcLootClockRules::Age(lootClock, now);
             LOG_INFO("playerbots.dungeonclear",
-                     "[DC:{}] loot-yield timed out after {}ms -> giving up on corpse, advancing", bot->GetName(),
-                     waited);
+                     "[DC:{}] loot-yield timed out after {}ms -> giving up on {}, advancing", bot->GetName(),
+                     waited, target ? target.ToString() : std::string("a member's loot"));
             // The row: a hold that reached its timeout (the run's owner writes; DcLeftBehind's pattern).
             Map* const map = bot->GetMap();
             if (map)
@@ -1741,11 +1744,18 @@ DungeonClearAdvanceAction::Step DungeonClearAdvanceAction::DoOffLineRejoin(Advan
     // (the live diag read `moving=0 gen=IDLE(0)` for ten minutes). stuckCount is
     // the one counter that measures refusals, which is exactly the failure, so
     // this rung has to feed it the same way DoMoveToFallback does.
+    // Where it stands, in what, and the action that ran last: another rule moving
+    // the tank off the route shows nowhere else.
+    LiquidData const& liquid = bot->GetLiquidData();
+    Action* const ran = botAI->LastRan();
     LOG_INFO("playerbots.dungeonclear",
              "[DC:{}] off-line rejoin made no progress for {} ticks at {:.1f}yd "
-             "(strike {}/{})",
+             "(strike {}/{}) at ({:.1f},{:.1f},{:.1f}), hop ({:.1f},{:.1f},{:.1f}), liquid flags {} "
+             "status {} level {:.1f}, last action '{}'",
              bot->GetName(), appr.rejoinRefusals, st.routeDeviation,
-             appr.stuckCount + 1, DC_STUCK_LIMIT);
+             appr.stuckCount + 1, DC_STUCK_LIMIT, bot->GetPositionX(), bot->GetPositionY(),
+             bot->GetPositionZ(), hop.point.x, hop.point.y, hop.point.z, liquid.Flags,
+             static_cast<uint32>(liquid.Status), liquid.Level, ran ? ran->getName() : "none");
     appr.rejoinRefusals = 0;
     if (++appr.stuckCount < DC_STUCK_LIMIT)
         return Step::ReturnFalse;
@@ -1958,7 +1968,7 @@ bool DungeonClearAdvanceAction::Execute(Event /*event*/)
     // / DoPursue, which bee-lines at the creature's current position) can never
     // arm. Fetching the boss is the engage action's job, not the route's.
     bool const pullback =
-        BossPullbackRegistry::Find(bot->GetMapId(), next->entry) != nullptr;
+        BossPullbackRegistry::Find(bot, bot->GetMapId(), next->entry) != nullptr;
     Creature* const liveBoss =
         pullback ? nullptr : DcTargeting::GetLiveBoss(bot, context, next->entry);
     // The walk to this boss is the leader's own: the movement layer names it, so its keep-out does not hold the

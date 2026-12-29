@@ -76,10 +76,11 @@ public:
     // Spec inherits the Playerbots.AutoGear* conf values.
     // size 0 = the classic 5-man comp; 2-40 fields a sized (raid) comp — see
     // DcTestComp::RoleQuota / DcTestRunJob::Create.
+    // section 0 = the whole map; K runs section K alone (DcTestRunJob::SetSection).
     bool Start(Player* gm, std::string const& dungeonToken, uint32 levelOverride, uint32 seed,
                bool heroic, DcTestGearTiers::Spec const& gear, std::string* msg,
                std::string const& planId = "", StartErr* errOut = nullptr,
-               std::string* runIdOut = nullptr, uint32 size = 0);
+               std::string* runIdOut = nullptr, uint32 size = 0, uint32 section = 0);
 
     // Validate + launch a HAND-PICKED party (`.dc test start <d> party=a,b,c,d,e`).
     // `partySpec` is the raw comma-separated name list; roles are positional
@@ -140,6 +141,8 @@ public:
     // `.dc test start ... trace=1`: arm the Pull Lab trace on a run just
     // started (by its runId). False when no live run has that id.
     bool EnableTrace(std::string const& runId);
+    bool SetKnows(std::string const& runId, bool all);
+    bool SetBuffs(std::string const& runId);
 
     std::string StatusText() const;
     bool IsActive() const { return !_runs.empty(); }

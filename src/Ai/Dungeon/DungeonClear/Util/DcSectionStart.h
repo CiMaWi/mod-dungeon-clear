@@ -6,11 +6,13 @@
 #ifndef _PLAYERBOT_DCSECTIONSTART_H
 #define _PLAYERBOT_DCSECTIONSTART_H
 
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "Common.h"
 #include "DcSectionStartRules.h"
+#include "ObjectGuid.h"
 
 class Player;
 
@@ -51,7 +53,18 @@ namespace DcSectionStart
     std::vector<DcSectionStartRules::Event> Events(uint32 mapId, DcSectionRules::Model const& model);
 
     // Begins the fixture for `bot`'s party; the console reply after `<bot>: `, `refused: <why>` when nothing was done.
-    std::string Begin(Player* bot, uint32 section, std::string const& wing);
+    // `arrival`: the map's entrance when the caller knows it (a test run's own); else the catalogue's, else the map's
+    // entrance trigger.
+    std::string Begin(Player* bot, uint32 section, std::string const& wing,
+                      std::optional<DcSectionRules::Pos> const& arrival = std::nullopt);
+
+    // Why section `section` of `bot`'s instance cannot be started directly, whoever asks; empty when it can. Changes
+    // nothing.
+    std::string CannotStart(Player* bot, uint32 section, std::string const& wing,
+                            std::optional<DcSectionRules::Pos> const& arrival = std::nullopt);
+
+    // A start begun with `bot` has neither started its run nor been dropped yet.
+    bool IsPending(ObjectGuid bot);
 
     // `dc state <bot> <tag>` (test only, WD32): one line `DCSTATE <tag> <bot> map= mask= save= boss= data= go= npc=`
     // of the bot's instance (completed mask, the script's save string, every boss state, the instance data the map's

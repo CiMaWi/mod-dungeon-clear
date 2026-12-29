@@ -9,6 +9,7 @@
 class AiObjectContext;
 class Player;
 class PlayerbotAI;
+struct DcRunState;
 struct DungeonBossInfo;
 
 // Glue for Plan C's pre-boss RAID muster: the snapshots (staged / topped /
@@ -17,7 +18,7 @@ struct DungeonBossInfo;
 //
 // It lives out here rather than inside DungeonClearEngageBossAction because the
 // engage action is the WRONG and ONLY place it used to be called from. Every
-// budget the muster owns — rest, rebuff, whole-muster ceiling — is compared
+// budget the muster owns — arrival, rest, rebuff — is compared
 // against getMSTime() on the tick it is evaluated, so a muster that is only
 // evaluated when the at-boss trigger lets the engage action run has no budget at
 // all: the trigger's last gate is DcPartyState::IsBetweenPullsReady, and the
@@ -37,6 +38,13 @@ namespace DcRaidMuster
     // and owns its side effects; safe to call more than once per tick.
     bool Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* context,
                DungeonBossInfo const& next);
+
+    // Whether it held the pull in this look of the leader's AI
+    bool HeldJustNow(AiObjectContext* context);
+
+    // The raid wiped or its run starts over from where it stands: the next boss, the same one too, gets a muster of
+    // its own. `owner`: the run's owner, `run`: its state.
+    void Rearm(Player* owner, DcRunState& run);
 }
 
 #endif  // _PLAYERBOT_DCRAIDMUSTER_H

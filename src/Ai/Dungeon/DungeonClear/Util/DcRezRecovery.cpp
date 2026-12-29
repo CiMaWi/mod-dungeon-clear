@@ -13,6 +13,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcCombatFlag.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcGrantRow.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRaidMuster.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStatusPublisher.h"
@@ -435,11 +436,14 @@ namespace
         in.timeoutMs = DcSettings::GetUInt(bot, "PostCombatRezTimeoutSecs") * 1000;
         // Raid wipe semantics: fraction verdict + entrance regroup (the run
         // continues; DungeonClearDisableOnDeathAction routes Regroup to
-        // RegroupAtEntrance instead of the disable funnel).
+        // RegroupAtEntrance, or to the run back of a raid with a purpose
+        // (DcWipe::NoteRaidWipe), instead of the disable funnel).
         if (bot->GetMap() && bot->GetMap()->IsRaid())
         {
             in.wipeFractionPct = DcSettings::GetUInt(bot, "RaidWipeFractionPct");
             in.regroupOnWipe = true;
+            // Each raiser that stands again raises with the others (recovery-wipes.md RW-19)
+            in.raisersFirst = true;
         }
         // Five-man maps that regroup on a FULL wipe like a raid does. The Oculus: an
         // Eregos wipe is the most likely failure in the dungeon, it happens in the
@@ -833,6 +837,7 @@ namespace DcRezRecovery
         run.progress.stampMs = 0;  // stranded clock re-arms on the next evaluation
         run.stand = {};            // the clocks of a standing party start anew
         run.way = {};
+        DcRaidMuster::Rearm(ownerAI->GetBot(), run);  // left as it was, the next try would pull unmustered
     }
 
     bool RegroupAtEntrance(Player* bot)

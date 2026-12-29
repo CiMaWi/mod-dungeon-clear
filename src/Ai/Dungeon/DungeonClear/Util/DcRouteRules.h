@@ -85,6 +85,28 @@ inline Route Judge(Search const& search, float leastYd)
     return search.part && search.partEndYd + leastYd <= search.startYd ? Route::Part : Route::None;
 }
 
+// Where a party joins an authored lane that is only the end of its route (AnchorFlag::SEARCH_TO): the lane's nearest
+// anchor within `joinYd` on the map and `heightBand` of height, or `count` when it stands off the lane and searches the
+// way to the first anchor. pointAt(i) gives an anchor with x, y and z.
+template <class PointAt>
+std::size_t JoinLane(float x, float y, float z, std::size_t count, PointAt const& pointAt, float joinYd,
+                     float heightBand)
+{
+    std::size_t nearest = count;
+    float best = joinYd * joinYd;
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        auto const& p = pointAt(i);
+        float const d = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y);
+        if (d <= best && std::abs(p.z - z) <= heightBand)
+        {
+            best = d;
+            nearest = i;
+        }
+    }
+    return nearest;
+}
+
 inline char const* Word(Route route)
 {
     switch (route)

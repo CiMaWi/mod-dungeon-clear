@@ -1,6 +1,14 @@
 {
     "tests": [
         {
+            "file": "dc-boss-knowledge-selftest.cpp",
+            "includes": [
+                "src",
+                "../mod-playerbots/src/Bot"
+            ],
+            "success": "dc-boss-knowledge: \\d+ passed, 0 failed"
+        },
+        {
             "file": "dc-clock-wrap-selftest.cpp",
             "includes": [
                 "src",
@@ -219,6 +227,13 @@
                 "src"
             ],
             "success": "dc-no-fight-rules: \\d+ passed, 0 failed"
+        },
+        {
+            "file": "dc-test-run-record-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-test-run-record: \\d+ passed, 0 failed"
         },
         {
             "file": "dc-assist-pick-rules-selftest.cpp",

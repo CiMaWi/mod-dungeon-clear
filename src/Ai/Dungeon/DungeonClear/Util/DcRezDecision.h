@@ -136,8 +136,8 @@ namespace DcRezDecision
         bool          rezBlocked = false;
         std::uint32_t blockedSinceMs = 0;    // getMSTime() the block was first seen
         std::uint32_t blockedHoldMaxMs = 0;  // hold this long for it to lift; 0 = don't
-        // The bodies of a wiped party lie for one that raised itself (dungeons-4 WJ20b): the bodies that can raise
-        // come first, since each of them helps with the rest
+        // The bodies that can raise come first, since each of them helps with the rest: in a raid, and where the
+        // bodies of a wiped party lie for one that raised itself (dungeons-4 WJ20b)
         bool raisersFirst = false;
     };
 
@@ -491,8 +491,8 @@ namespace DcRezDecision
         return r;
     }
 
-    // Whether the verdict ends the run or regroups the raid (the disable-on-death rung). runsBack: a 5-man party whose
-    // bodies release on their own ways back (dungeons WD19), so the want of a raiser ends nothing. withPerson: a
+    // Whether the verdict ends the run or regroups the raid (the disable-on-death rung). runsBack: a party or raid
+    // whose bodies release on their own ways back (dungeons WD19), so the want of a raiser ends nothing. withPerson: a
     // dungeon purpose with a person, whose run no death ends (groups-3 GC17, GC.9); a raid's regroup ends none
     inline bool DeathActs(Result const& verdict, bool runsBack, bool withPerson)
     {

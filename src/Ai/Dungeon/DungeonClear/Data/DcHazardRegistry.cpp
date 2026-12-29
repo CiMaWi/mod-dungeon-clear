@@ -718,7 +718,7 @@ namespace
     // Guard (17461 normal, SmartAI on-death SetData 2) or Porung (20923 heroic,
     // boss_porung::JustDied) cancels the scout's whole scheduler — waves and
     // arrows together. See ShatteredHallsEvents.cpp, which sequences exactly that.
-    constexpr std::array<DcTrapHazard, 2> kTrapHazards = {{
+    constexpr std::array<DcTrapHazard, 3> kTrapHazards = {{
         //                   radius  zBand  vacate  hold  slack
         // Blaze — the 60s fire patch a flame arrow leaves on the gauntlet floor.
         { 540, 181915, 5.0f, 6.0f, 3.5f, 2.0f, 6.0f },
@@ -729,6 +729,11 @@ namespace
         // that has fired is gone for 120s, so there is nothing left to step off,
         // and a retreat across the Rookery would only hatch more.
         { 229, 175124, 3.0f, 4.0f, 0.0f, 2.0f, 6.0f },
+        // Hot Coal (Molten Core) — one static trap that stays: 5yd trigger circle,
+        // spell 20533 does ~750 damage in 10yd and re-arms every second. A raid
+        // that rests on it never fills, so it is vacated: the raw 10yd splash
+        // plus half a yard. The keep-out stays inside the 16.5yd retreat aim.
+        { 409, 178164, 11.0f, 6.0f, 10.5f, 2.0f, 6.0f },
     }};
 }
 

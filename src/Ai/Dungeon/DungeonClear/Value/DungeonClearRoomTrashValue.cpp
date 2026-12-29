@@ -69,7 +69,7 @@ GuidVector DungeonClearRoomTrashValue::Calculate()
     }
 
     RoomAggroBoss const* room =
-        RoomAggroRegistry::Find(bot->GetMapId(), next->entry);
+        RoomAggroRegistry::Find(bot, bot->GetMapId(), next->entry);
     if (!room)
     {
         trackedBoss = 0;

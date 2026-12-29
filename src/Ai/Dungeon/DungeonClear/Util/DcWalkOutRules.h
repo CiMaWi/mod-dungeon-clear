@@ -133,6 +133,7 @@ namespace DcWalkOutRules
     {
         Done,
         WipedOut,
+        Stuck,  // no boss left that the raid had not given up (DcWipeRules, *A raid's tries*)
         ShortHanded,  // a member is not coming back and too few are left (DcWipeRules::Answer::Leave)
     };
 

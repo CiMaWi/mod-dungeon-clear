@@ -139,9 +139,13 @@ TEST(DcTestRunRecordTest, DeathsSerializeWhoDiedAndToWhat)
 
     std::string const line = ToJsonl(r);
     EXPECT_NE(line.find("\"deaths\":[{\"t\":410,\"name\":\"Bero\",\"opponent\":\"Anzu\","
-                        "\"opponentEntry\":23035,\"onBoss\":true},"
+                        "\"opponentEntry\":23035,\"onBoss\":true,"
+                        "\"killer\":\"\",\"killerEntry\":0,\"killerSpell\":0,\"killerSpellName\":\"\","
+                        "\"blow\":\"\",\"victimAction\":\"\"},"
                         "{\"t\":413,\"name\":\"Olanne\",\"opponent\":\"Anzu\","
-                        "\"opponentEntry\":23035,\"onBoss\":true}]"),
+                        "\"opponentEntry\":23035,\"onBoss\":true,"
+                        "\"killer\":\"\",\"killerEntry\":0,\"killerSpell\":0,\"killerSpellName\":\"\","
+                        "\"blow\":\"\",\"victimAction\":\"\"}]"),
               std::string::npos);
     EXPECT_EQ(Count(line, "\"name\":\"Olanne\""), 1u);
 }
@@ -199,14 +203,16 @@ TEST(DcTestRunRecordTest, BossRosterSerializesInProgressionOrder)
               std::string::npos);
 }
 
-TEST(DcTestRunRecordTest, SchemaIsFourteen)
+TEST(DcTestRunRecordTest, SchemaIsSixteen)
 {
     // 12: added combatHolders[].trigger, and with it a change of meaning in the
     // sibling `legitimate` field — a trigger creature now sinks the verdict.
     // 13: added the scenario block (scenario/scenarioOf/focus/successBy/
     // tailPending/extras).
     // 14: added loot.
-    EXPECT_NE(ToJsonl(SampleRecord()).find("\"schema\":14"), std::string::npos);
+    // 15: added section, sectionFrom and firstBossFightS.
+    // 16: added the killing blow, bossFights and encounterActions.
+    EXPECT_NE(ToJsonl(SampleRecord()).find("\"schema\":16"), std::string::npos);
     EXPECT_NE(ToJsonl(SampleRecord()).find("\"size\":"), std::string::npos);
 }
 
@@ -217,7 +223,8 @@ TEST(DcTestRunRecordTest, PlainRunHasAnEmptyScenarioBlock)
     std::string const line = ToJsonl(SampleRecord());
     EXPECT_NE(line.find("\"scenario\":\"\",\"scenarioOf\":\"\",\"focus\":[],"
                         "\"successPredicate\":\"\",\"successBy\":\"\","
-                        "\"tailPending\":false,\"extras\":{}"),
+                        "\"tailPending\":false,\"section\":0,\"sectionFrom\":0,\"firstBossFightS\":0,"
+                        "\"extras\":{}"),
               std::string::npos)
         << line;
 }
@@ -242,6 +249,7 @@ TEST(DcTestRunRecordTest, ScenarioBlockAndExtrasSerialize)
     EXPECT_NE(line.find("\"scenario\":\"kara-chess\",\"scenarioOf\":\"kara\","
                         "\"focus\":[22520],\"successPredicate\":\"instanceData(8)==3\","
                         "\"successBy\":\"grace\",\"tailPending\":true,"
+                        "\"section\":0,\"sectionFrom\":0,\"firstBossFightS\":0,"
                         "\"extras\":{\"attempts\":2,\"material\":\"12v9\","
                         "\"looted\":\"yes \\\"maybe\\\"\",\"bogus\":\"12abc\"}"),
               std::string::npos)
@@ -364,6 +372,36 @@ TEST(DcTestRunRecordTest, FreeTextReasonsAreEscapedInPlace)
 }
 
 // ---- status-timeline cap ---------------------------------------------------------
+
+// Schema 16: the killing blow, the boss's least health and the encounter actions, zeros included.
+TEST(DcTestRunRecordTest, SerializesKillingBlowBossHealthAndEncounterActions)
+{
+    Record r = SampleRecord();
+    DcTestRunRecord::DeathEntry d;
+    d.t = 90;
+    d.name = "Botname";
+    d.killer = "Rhahk'Zor";
+    d.killerEntry = 644;
+    d.killerSpell = 6304;
+    d.killerSpellName = "Rhahk'Zor Slam";
+    d.blow = "spell";
+    d.victimAction = "attack";
+    r.deaths.push_back(d);
+    DcTestRunRecord::NoteBossHealth(r.bossFights, 644, "Rhahk'Zor", 60, 80);
+    DcTestRunRecord::NoteBossHealth(r.bossFights, 644, "Rhahk'Zor", 70, 12);
+    DcTestRunRecord::NoteBossHealth(r.bossFights, 644, "Rhahk'Zor", 80, 100);  // reset: the least stays
+    r.encounterActions.push_back({"moltencore", "in lava", "leave lava", 3, 1, 2});
+    r.encounterActions.push_back({"moltencore", "bomb", "run", 0, 0, 0});
+    std::string const line = ToJsonl(r);
+    EXPECT_NE(line.find("\"schema\":16"), std::string::npos);
+    EXPECT_NE(line.find("\"killer\":\"Rhahk'Zor\",\"killerEntry\":644,\"killerSpell\":6304,"
+                        "\"killerSpellName\":\"Rhahk'Zor Slam\",\"blow\":\"spell\",\"victimAction\":\"attack\"}"),
+              std::string::npos);
+    EXPECT_NE(line.find("\"bossFights\":[{\"entry\":644,\"name\":\"Rhahk'Zor\",\"t\":60,\"lowestPct\":12}]"),
+              std::string::npos);
+    EXPECT_NE(line.find("\"action\":\"leave lava\",\"ran\":3,\"failed\":1,\"bots\":2},{"), std::string::npos);
+    EXPECT_NE(line.find("\"action\":\"run\",\"ran\":0,\"failed\":0,\"bots\":0}],\"loot\":["), std::string::npos);
+}
 
 TEST(DcTestRunRecordTest, ShortStatusTimelineIsKeptWhole)
 {

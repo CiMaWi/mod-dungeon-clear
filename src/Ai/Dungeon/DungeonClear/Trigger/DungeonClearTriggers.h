@@ -26,6 +26,11 @@ class DungeonClearAtBossTrigger : public Trigger
 public:
     DungeonClearAtBossTrigger(PlayerbotAI* botAI) : Trigger(botAI, "dungeon clear at boss", 1) {}
     bool IsActive() override;
+
+private:
+    char const* HeldBy();  // the first gate that keeps the pull back, null: none
+
+    char const* lastHeldBy = nullptr;  // IsActive's log line
 };
 
 // Fires when the next anchor is a travel OBJECTIVE (DungeonAnchorKind::Objective,

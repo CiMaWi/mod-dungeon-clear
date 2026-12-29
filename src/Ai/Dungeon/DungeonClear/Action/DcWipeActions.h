@@ -26,7 +26,10 @@ class PlayerbotAI;
 // holds the run paused until all are back and DungeonClear.WipeRetrySeconds passed, then writes `retry` and goes on
 // to the place. A body that can raise itself and then the others saves the run back (dungeons-4 WJ20b). A second wipe
 // at the same place ends the run `wiped_out`; the members still run back, rise and leave as after a finished run
-// (WD3a). A raid's wipe stays the entrance regroup's (DcRezRecovery). In a dungeon party with a
+// (WD3a). A raid with a purpose runs back the same way (PvE development WPE41): it is down once nobody fights and
+// nine tenths of it lie (DcWipeRules::RaidDown), its few survivors wait inside, its tries are counted per boss, and at
+// the bound it goes on with nine tenths. A raid without one (a test run) and the Oculus keep the entrance regroup
+// (DcRezRecovery). In a dungeon party with a
 // person (groups-3 GC17) the bots run back the same way, the hold counts only them and ends on the person's answer,
 // and no wipe ends the run. A ghost of a party of bots whose run is over, or that has no party any more, takes the
 // spirit healer instead of walking in (dungeons-4 WJ1a).
@@ -54,17 +57,22 @@ namespace DcWipe
     // when the others lay only for it, so do they.
     void RiserReleases(Player* bot);
 
+    // A raid with a purpose is down (the recovery's verdict Regroup), seen by any member on its owner's map, a body or
+    // a survivor: the wipe as NoteBody decides it. False: not such a raid, its owner is elsewhere, or it is decided
+    // already.
+    bool NoteRaidWipe(Player* bot);
+
     // The bot's death is this rule's (a 5-man dungeon, not the Oculus, DcWipeRules::BotsRunBack: a party of bots or a
-    // person's dungeon party): a release there runs back and rejoins, so the death funnel does not end the run for
-    // want of a raiser (dungeons WD19). O(party).
+    // person's dungeon party; a raid with a purpose): a release there runs back and rejoins, so the death funnel does
+    // not end the run for want of a raiser (dungeons WD19). O(party).
     bool RunsBack(Player* bot);
 
     // The bot's group has a dungeon purpose with a person (groups-3 GC17). One read of the published view.
     bool WithPerson(Player* bot);
 
     // Asks for the bot what its party does about members away, into its DcRunState (awayAnswer, ownerLeft). A living
-    // bot in a 5-man dungeon, on its own tick; one locked lookup, at most every kAwayAskMs. True: the recovery action
-    // has something to do for it (leave, or stand still for a wait that begins).
+    // bot in a 5-man dungeon or a raid with a purpose, on its own tick; one locked lookup, at most every kAwayAskMs.
+    // True: the recovery action has something to do for it (leave, or stand still for a wait that begins).
     bool AskAway(PlayerbotAI* botAI);
 
     // The leader's wait for a member on its way back holds this action (dungeons-4 WJ1b): one that goes to a fight,

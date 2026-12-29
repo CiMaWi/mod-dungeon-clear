@@ -36,7 +36,7 @@ class PlayerbotAI;
 //    pull trigger is ready-gated, and the boss engage's own comment records
 //    that the trigger "already proved ... the between-pulls readiness (incl.
 //    the Smart Rest top-off)". The engage call is additionally range-gated to
-//    DC_PULL_START_RANGE, so a tank still crossing open ground is left in
+//    the opener's reach (DC_CLASS_OPENER_YD), so a tank still crossing open ground is left in
 //    caster form. (Post-combat the tank is in bear form anyway — stock put it
 //    there — so the bear-can't-drink case is pre-existing, and Smart Rest's
 //    maxRestMs failsafe already bounds it.)
