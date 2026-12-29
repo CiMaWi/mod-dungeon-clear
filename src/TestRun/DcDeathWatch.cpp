@@ -7,7 +7,6 @@
 
 #include <atomic>
 #include <mutex>
-#include <optional>
 #include <unordered_map>
 
 #include "Creature.h"
@@ -15,6 +14,7 @@
 #include "PlayerbotAI.h"
 #include "Playerbots.h"
 #include "SpellInfo.h"
+#include "Timer.h"
 #include "UnitScript.h"
 
 namespace
@@ -27,11 +27,11 @@ namespace
         DamageEffectType pendingType = NODAMAGE;
         std::string pendingName;
         DcDeathWatch::Death last;   // the last hit
-        std::optional<DcDeathWatch::Death> death;
     };
 
     std::mutex mutex;
     std::unordered_map<ObjectGuid, Watched> watched;
+    DcDeathWatch::DeathList deaths;
     // Every hit in the world passes the hooks; without a test run they end at this read.
     std::atomic<bool> watching{false};
 
@@ -120,7 +120,13 @@ namespace
             Watched* const row = Find(victim);
             if (!row)
                 return;
-            DcDeathWatch::Death death = row->last;
+
+            DcDeathWatch::Death death = std::move(row->last);
+            row->last = {};
+            death.member = victim->GetGUID().GetRawValue();
+            death.name = victim->GetName();
+            death.mapId = victim->GetMapId();
+            death.atMs = getMSTime();
             if (death.blow.empty())
                 death.blow = "other";
             if (killer && killer != victim)
@@ -130,8 +136,7 @@ namespace
                     death.killerEntry = creature->GetEntry();
             }
             death.victimAction = std::move(action);
-            row->death = std::move(death);
-            row->last = {};
+            deaths.Add(std::move(death));
         }
 
     private:
@@ -162,19 +167,22 @@ void DcDeathWatch::Forget(std::vector<ObjectGuid> const& members)
 {
     std::lock_guard<std::mutex> lock(mutex);
     for (ObjectGuid const guid : members)
+    {
         watched.erase(guid);
+        deaths.Drop(guid.GetRawValue());
+    }
     watching = !watched.empty();
 }
 
-bool DcDeathWatch::Take(ObjectGuid member, Death& out)
+std::vector<DcDeathWatch::Death> DcDeathWatch::Take(std::vector<ObjectGuid> const& members, uint32 mapId)
 {
+    std::vector<uint64> raw;
+    raw.reserve(members.size());
+    for (ObjectGuid const guid : members)
+        raw.push_back(guid.GetRawValue());
+
     std::lock_guard<std::mutex> lock(mutex);
-    auto const it = watched.find(member);
-    if (it == watched.end() || !it->second.death)
-        return false;
-    out = std::move(*it->second.death);
-    it->second.death.reset();
-    return true;
+    return deaths.Take(raw, mapId);
 }
 
 void DcDeathWatch::AddScript()

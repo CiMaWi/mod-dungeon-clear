@@ -11,7 +11,6 @@
 #include <mutex>
 #include <optional>
 #include <string>
-#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -314,8 +313,8 @@ private:
     // the record. Called every monitor tick and once more at Finish, so a
     // leader that vanishes at the end still leaves the last values it wrote.
     void CaptureExtras(Player* tank);
-    void TrackDeaths(Player* tank);
-    // The party's killing blows and encounter actions, taken where they happen.
+    void TrackDeaths();
+    // The party's deaths and encounter actions, taken where they happen.
     void WatchParty(Player* tank);
     BossRef const* BossOfEncounter(Player* tank, uint32 bit, std::string& encounterName) const;
     void TrackEngagement(Player* tank);
@@ -533,12 +532,6 @@ private:
     // (including "a wipe never clears the latch") is DcTestRun::UpdateEngagement.
     DcTestRun::Engagement _engaged;
 
-    // Alive/dead as of the previous monitor sample, per member, so TrackDeaths
-    // fires on the alive->dead EDGE (and again after a rez, which is the point:
-    // "died three times to the same pack" is the diagnosis). A guid absent from
-    // the map is being seeded, never reported — the first sample must not file
-    // a death for someone who was already down when monitoring opened.
-    std::unordered_map<ObjectGuid, bool> _aliveLast;
     bool _deathsWatched = false;
     DcEncounterActs _encounterActs;
     // The engagement latched at the most recent death. The live latch clears the
