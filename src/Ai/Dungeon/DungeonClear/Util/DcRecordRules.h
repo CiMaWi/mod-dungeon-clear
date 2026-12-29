@@ -129,6 +129,13 @@ namespace DcRecordRules
         away.driver = bot;
     }
 
+    // A tank inside stands by for the run of a driver outside. True: the run is passed on to it
+    inline bool StandsBy(AwayHalf& away, uint32_t tank)
+    {
+        away.standsBy = tank;
+        return away.passedOn;
+    }
+
     // The bot takes the run over that its driver passed on: the run stays as it stands, and nobody waits for the old
     // driver as the run's any more. False: another one took it, or it ended
     inline bool TakesOver(AwayHalf& away, uint32_t bot)

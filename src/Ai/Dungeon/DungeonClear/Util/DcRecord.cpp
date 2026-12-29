@@ -346,9 +346,7 @@ bool DcRecord::IsPassedOn(Player* bot, bool leads)
     std::lock_guard<std::mutex> const guard(g_mutex);
     if (!GroupKey(bot) || here->away->record.group != GroupKey(bot))
         return false;
-    if (leads)
-        here->away->standsBy = bot->GetGUID().GetCounter();
-    return here->away->passedOn;
+    return leads ? DcRecordRules::StandsBy(*here->away, bot->GetGUID().GetCounter()) : here->away->passedOn;
 }
 
 bool DcRecord::TakeOver(PlayerbotAI* botAI, DcStopRules::Progress& places)

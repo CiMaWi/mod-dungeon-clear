@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <unordered_map>
 #include <unordered_set>
 
 #include "Creature.h"
@@ -30,6 +31,7 @@
 #include "Ai/Dungeon/DungeonClear/Data/DungeonEventRegistry.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcExitWalk.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPartyRunRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRecord.h"
@@ -400,6 +402,7 @@ void DcRunStop::NoteFights()
 
         // The party on the run's map: in combat, and the creature it fights (a boss first)
         bool inCombat = false;
+        Player* inside = nullptr;
         uint32 victimEntry = 0;
         bool victimBoss = false;
         uint32 bossLeftPct = DcWipeRules::kUntouchedPct;
@@ -407,7 +410,10 @@ void DcRunStop::NoteFights()
         for (GroupReference* ref = group ? group->GetFirstMember() : nullptr; ref; ref = ref->next())
         {
             Player* const member = ref->GetSource();
-            if (!member || !member->IsInWorld() || member->GetMapId() != runMap || !member->IsInCombat())
+            if (!member || !member->IsInWorld() || member->GetMapId() != runMap)
+                continue;
+            inside = member;
+            if (!member->IsInCombat())
                 continue;
             inCombat = true;
             Creature* const victim = member->GetVictim() ? member->GetVictim()->ToCreature() : nullptr;
@@ -421,6 +427,11 @@ void DcRunStop::NoteFights()
         }
         if (!group && owner->IsInCombat())
             inCombat = true;
+        // With the driver outside, a tank that fights stands by here: its recovery's action, which else says so, runs
+        // out of combat only (CN.111)
+        if (inCombat && inside && owner->GetMapId() != runMap)
+            if (Player* const tank = DcLeaderSignal::FindLeaderTank(inside); tank && tank != owner && tank->IsAlive())
+                DcRecord::IsPassedOn(tank, true);
 
         DcRunRowRules::FightRow row;
         bool const wasFighting = run.fight.sinceMs != 0;
@@ -439,6 +450,90 @@ void DcRunStop::NoteFights()
     }
 }
 
+namespace
+{
+    // The group manager's run start (GroupPurposeMgr::StartRuns), once a second on the world thread. A dungeon or raid
+    // purpose whose members all stand in one instance of it starts its run from the purpose (kPurposeStartSource) with
+    // the wing of its catalogue target; the purpose's step is the cue and the latch (ALL_IN_STEP, then RUN_STEP). A
+    // party with a person (groups-3 GC14) starts at that person's word or own step (DungeonCompanyRules::MayStart),
+    // and its running run rests while the person holds it or goes first (GC15). Once the run is done or given up,
+    // what is left of it ends, and when the party leaves the bots inside get their way out (GC18;
+    // DungeonCompanyRules::AtEnd says when).
+    std::unordered_set<uint32> g_holds;  // askers whose run a person's hold rests
+    std::unordered_map<uint32, std::unordered_set<uint32>> g_leaving;  // by asker: the members with a way out
+
+    bool IsRunBot(Player const* player)
+    {
+        Player* const member = const_cast<Player*>(player);
+        return GET_PLAYERBOT_AI(member) && !DcPlayerbotCompat::IsSelfBot(member);
+    }
+
+    // What is kept for a purpose that ended goes; a run left held would stay paused
+    void Sweep(GroupPurposeMgr::View const* view)
+    {
+        for (auto it = g_holds.begin(); it != g_holds.end();)
+        {
+            bool const lives = view && std::any_of(view->byGroup.begin(), view->byGroup.end(),
+                                                   [asker = *it](auto const& entry)
+                                                   {
+                                                       return entry.second.asker == asker &&
+                                                              GroupPurposeRules::EntersInstance(entry.second.kind);
+                                                   });
+            if (lives)
+            {
+                ++it;
+                continue;
+            }
+            DcRunStop::SetHeld(*it, false, false);
+            it = g_holds.erase(it);
+        }
+        std::erase_if(g_leaving, [view](auto const& party) { return !view || !view->byAsker.count(party.first); });
+    }
+
+    // A Ready dungeon or raid party. True: its start is due
+    bool Control(uint32 groupId, GroupPurposeMgr::ViewEntry const& purpose)
+    {
+        DungeonCompanyRules::Facts const& run = purpose.run;
+        if (purpose.withPerson && (run.done || run.ends))
+        {
+            g_holds.erase(purpose.asker);
+            DcRunStop::EndForPerson(purpose.asker, run.done);
+            if (run.ends)
+                DcRunStop::WalkOut(purpose.asker, GroupPurposeMgr::DungeonMapOf(purpose), g_leaving[purpose.asker]);
+            return false;
+        }
+        DcPartyRunRules::Party party;
+        party.allIn = purpose.step == GroupPurposeRules::ALL_IN_STEP;
+        party.started = purpose.step == GroupPurposeRules::RUN_STEP;
+        party.withPerson = purpose.withPerson;
+        party.mayStart = run.mayStart;
+        party.held = run.held;
+        // A person that goes first and logged out still does: its party waits
+        if (purpose.withPerson && run.first)
+        {
+            Player const* const first =
+                ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(run.first));
+            party.personFirst = !first || !IsRunBot(first);
+        }
+        DcPartyRunRules::Step const step = DcPartyRunRules::StepOf(party);
+        if (step == DcPartyRunRules::Step::Hold)
+            g_holds.insert(purpose.asker);
+        else if (party.started)
+            g_holds.erase(purpose.asker);
+        if (party.started && DcRunStop::SetHeld(purpose.asker, step == DcPartyRunRules::Step::Hold,
+                                                purpose.withPerson && !party.personFirst))
+            GroupPurposeMgr::Instance().SayNeedsYou(groupId);
+        return step == DcPartyRunRules::Step::Start;
+    }
+
+    DungeonRunMgr::StartAnswer Start(Player* member, std::string const& wing)
+    {
+        DcActionShared::PartyStart const result =
+            DcActionShared::StartPartyRun(member, wing, DcActionShared::kPurposeStartSource);
+        return {result.started, result.word, result.text};
+    }
+}
+
 void DcRunStop::Register()
 {
     DungeonRunMgr::DriverHooks hooks;
@@ -450,5 +545,8 @@ void DcRunStop::Register()
     hooks.release = &Release;
     hooks.stop = &Stop;
     hooks.version = DcStopRules::VERSION;
+    hooks.sweep = &Sweep;
+    hooks.control = &Control;
+    hooks.start = &Start;
     DungeonRunMgr::Instance().RegisterDriver(hooks);
 }

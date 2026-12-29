@@ -240,10 +240,12 @@ struct Wiring
             DcRecordRules::Vanishes(away);
     }
     // DcRunStop::NoteFights, on the world thread
-    void NoteFight(uint32_t now, bool inCombat)
+    void NoteFight(uint32_t now, bool inCombat, uint32_t tankFighting = 0u)
     {
         if (!run.enabled || !away.driver)
             return;
+        if (tankFighting && !inside[away.driver - 100u])
+            DcRecordRules::StandsBy(away, tankFighting);
         DcRunRowRules::FightRow row;
         DcRunRowRules::ObserveFight(run.fight, now, inCombat, inCombat ? 5u : 0u, false, row);
         if (kind != Kind::NoAnew && !inside[away.driver - 100u])
@@ -297,6 +299,7 @@ struct Party
     int unheld = 0;           // a body lies in a hold that nobody can end
     bool noBound = false;     // leaves out the hold's bound
     bool twoTanks = false;    // SECOND is a tank too: it takes the run over from an owner that gave up
+    bool tankFights = false;  // TANK is in combat: only the world thread's look speaks for it
     static constexpr std::size_t SECOND = 2;
     int takenOver = 0;
     int endedFor = 0;    // the run ended inside: it was passed on and no tank lived any more
@@ -610,12 +613,15 @@ struct Party
     // DcWipe::AskAway and the recovery's action, of a member inside while the run has no driver there. True: it acted
     bool AsksForRun(std::size_t i)
     {
+        // In a fight its recovery does not run
+        if (tankFights && i == TANK && !OwnerHere())
+            return true;
         if (!twoTanks || !Run().enabled || OwnerHere())
             return false;
         bool const tankLives = m[TANK].pos == Pos::Alive || m[SECOND].pos == Pos::Alive;
         bool const leads = i == TANK || (i == SECOND && m[TANK].pos != Pos::Alive);
         if (leads)
-            wiring.away.standsBy = Id(i);
+            DcRecordRules::StandsBy(wiring.away, Id(i));
         if (!wiring.away.passedOn || (tankLives && !leads))
             return false;
         if (!leads)
@@ -834,7 +840,8 @@ struct Party
             ownerOut = ownerOut || (RunHere() && !same);
         }
         // A fight while two or more stand, one that began before the owner left or after
-        wiring.NoteFight(now, AliveInside() >= 2 && AliveInside() < 5);
+        wiring.NoteFight(now, AliveInside() >= 2 && AliveInside() < 5,
+                         tankFights && !OwnerHere() && m[TANK].pos == Pos::Alive ? Id(TANK) : 0u);
         for (std::size_t i : order)
             Tick(i);
         Look();
@@ -1262,6 +1269,17 @@ void TakenOver()
     back.push_back({0, Ev::None});
     Party const enough = play(true, back);
     Check(enough.Going() && enough.Answer() == DcWipeRules::Answer::GoOn, "taken over: with four inside it goes on");
+
+    // TANK fights from before the owner leaves until after it gives up: the run waits for it all the same
+    Party fought(0u);
+    fought.twoTanks = true;
+    fought.tankFights = true;
+    for (Move const& move : gone)
+        fought.Step(move.passMs, {{move.who, move.ev}}, {0, 1, 2, 3, 4});
+    Check(!fought.takenOver && fought.Going(), "a fighting tank: the run is passed on to it");
+    fought.tankFights = false;
+    fought.Step(1000u, {{0, Ev::None}}, {0, 1, 2, 3, 4});
+    Check(fought.takenOver == 1 && fought.Going() && fought.owner == Party::TANK, "it takes the run after its fight");
 
     // The clock of the owner's row runs out: nobody leaves before the owner said that it gives up
     DcRecordRules::AwayHalf away;
