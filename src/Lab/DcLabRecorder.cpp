@@ -600,7 +600,6 @@ void DcLabRecorder::SampleFrame()
             d.campZ = pull.camp.GetPositionZ();
             d.pullTarget = pull.pullTarget.GetRawValue();
             d.tagTarget = pull.tagTarget.GetRawValue();
-            d.abortTarget = pull.abortTarget.GetRawValue();
             d.partyReleased = pull.partyReleased;
             d.losPull = pull.losPull;
             d.scoutAggro = pull.scoutAggroMs != 0 && getMSTimeDiff(pull.scoutAggroMs, getMSTime()) < 3000;

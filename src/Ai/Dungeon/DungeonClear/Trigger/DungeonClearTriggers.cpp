@@ -810,7 +810,7 @@ bool DungeonClearBlockingTrashTrigger::IsActive()
     // this it would preempt the pull for any pack in the 20-35yd band the pull
     // is deliberately waiting to close). Two exceptions fall through to the
     // normal walk-in:
-    //   * a pack a prior pull gave up on (abort target) — so the run never
+    //   * a pack a prior pull gave up on (DcRunState::failedPulls) — so the run never
     //     livelocks on it, and
     //   * a BYSTANDER — a pack the pull never selected — found by our
     //     aggro-shaped scan while the pull phase is IDLE (nothing in flight to
@@ -821,7 +821,7 @@ bool DungeonClearBlockingTrashTrigger::IsActive()
     //     (non-Idle) we keep standing down as before; the maneuver must not be
     //     thrashed. Decision core: DungeonClearMath::ShouldStandDownForPull.
     if (AI_VALUE(bool, DcKey::PullModeCurrent) &&
-        trash->GetGUID() != AI_VALUE(DcPullContext&, DcKey::PullContext).abortTarget)
+        !DcPullMemoryRules::Has(DcRun::Of(context).failedPulls, trash->GetGUID().GetRawValue()))
     {
         DcPullContext const& pull = AI_VALUE(DcPullContext&, DcKey::PullContext);
         bool const packIsPullsOwn = trash->GetGUID() == pull.decisionTarget ||
@@ -1008,7 +1008,18 @@ bool DungeonClearLeaveInstanceTrigger::IsActive()
     return bot && DcWalkOutRules::LeaveTicks(DcRun::Own(context).exit != nullptr, bot->IsAlive());
 }
 
-bool DcStillTrigger::IsActive() { return DcStillClock::Over(bot, botAI); }
+bool DcStillTrigger::IsActive()
+{
+    // Here because this trigger is asked in combat too, where a failed pack's fight is seen (DcPullMemoryRules)
+    DcRunState& run = DcRun::Of(context);
+    if (!run.failedPulls.empty() && bot->IsInWorld() && bot->GetMap()->IsDungeon())
+        DcPullMemoryRules::Forget(run.failedPulls, [this](uint64 const guid)
+        {
+            Unit* const member = ObjectAccessor::GetUnit(*bot, ObjectGuid(guid));
+            return DcPullMemoryRules::Seen{member && member->IsAlive(), member && member->IsInCombat()};
+        });
+    return DcStillClock::Over(bot, botAI);
+}
 
 bool DcLeaveFightTrigger::IsActive()
 {
@@ -1674,9 +1685,9 @@ bool DungeonClearPullTrigger::IsActive()
     }
 
     // Don't loop on a pack a previous pull gave up on — let engage-trash walk in.
-    if (AI_VALUE(DcPullContext&, DcKey::PullContext).abortTarget == trash->GetGUID())
+    if (DcPullMemoryRules::Has(DcRun::Of(context).failedPulls, trash->GetGUID().GetRawValue()))
     {
-        DC_PULL_DEBUG("[DC:{}] pull trigger: target {} is the abort target -> defer "
+        DC_PULL_DEBUG("[DC:{}] pull trigger: target {} is in a failed pack -> defer "
                       "to normal engage", bot->GetName(), trash->GetGUID().ToString());
         return false;
     }

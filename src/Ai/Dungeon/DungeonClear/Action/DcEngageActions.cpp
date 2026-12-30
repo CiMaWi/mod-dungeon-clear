@@ -1221,15 +1221,15 @@ bool DungeonClearEngageBossAction::Execute(Event event)
     {
         DcMovement::StopBot(bot, DcMovement::Stop::Hold);
 
-        // Both Advancing abort paths latch abortTarget to hand the pack to "the
+        // Both Advancing abort paths remember the failed pull to hand the pack to "the
         // normal walk-in engage so the run never hangs" — which for a pull-back
         // boss is the one thing that must not happen, so the pull trigger stands
         // down on the latch and this rung would otherwise hold forever in silence.
         // Keep the never-hang contract, pay it in a STALL: say the pull failed and
         // point at `dc skip`, instead of either swimming out or wedging quietly.
-        // The latch clears at the pull's Engage cleanup, and ClearStall on any
+        // The memory goes once the boss fought or is dead, and ClearStall on any
         // later successful engage, so a recovered pull resumes normally.
-        if (AI_VALUE(DcPullContext&, DcKey::PullContext).abortTarget == boss->GetGUID())
+        if (DcPullMemoryRules::Has(DcRun::Of(context).failedPulls, boss->GetGUID().GetRawValue()))
         {
             StallDungeonClear(botAI,
                 "Can't pull " + next->name + " back to safe ground (the drag kept "

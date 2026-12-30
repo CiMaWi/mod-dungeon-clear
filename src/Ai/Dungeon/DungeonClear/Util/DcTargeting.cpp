@@ -751,12 +751,12 @@ Unit* DcTargeting::WayPullTarget(Player* bot, AiObjectContext* ctx)
     std::vector<DcWayPullRules::Held> const& held = DcRun::Of(ctx).wayPulls;
     if (held.empty())
         return nullptr;
-    ObjectGuid const aborted = ctx->GetValue<DcPullContext&>(DcKey::PullContext)->Get().abortTarget;
+    std::vector<DcPullMemoryRules::Pack> const& failed = DcRun::Of(ctx).failedPulls;
     std::vector<std::pair<float, Unit*>> byDistance;
     for (DcWayPullRules::Held const& h : held)
     {
         ObjectGuid const guid(h.guid);
-        if (!h.pull || guid == aborted || DcWayPull::IsSetAside(bot, ctx, guid))
+        if (!h.pull || DcPullMemoryRules::Has(failed, h.guid) || DcWayPull::IsSetAside(bot, ctx, guid))
             continue;
         Unit* const u = ObjectAccessor::GetUnit(*bot, guid);
         // Nobody can reach it (DcNoFight): kept, since it is an ordinary pull again once somebody can
@@ -990,9 +990,7 @@ bool DcTargeting::IsStickyPullTargetValid(Player* bot, AiObjectContext* ctx, Uni
     // A pack a prior pull gave up on is handed to the normal walk-in engage;
     // keeping it sticky would pin the scan on the very pack the pipeline is
     // trying to move past.
-    DcPullContext const& pull =
-        ctx->GetValue<DcPullContext&>(DcKey::PullContext)->Get();
-    if (!pull.abortTarget.IsEmpty() && u->GetGUID() == pull.abortTarget)
+    if (DcPullMemoryRules::Has(DcRun::Of(ctx).failedPulls, u->GetGUID().GetRawValue()))
         return false;
 
     // Same for a room-trash pack with no clean lane while a cleaner one is left:
@@ -1629,7 +1627,7 @@ Unit* DcTargeting::NearestHostileNearPoint(Player* bot, AiObjectContext* ctx,
                                            float radius, float zBand,
                                            std::vector<uint32> const* entryFilter,
                                            Position const* rankFrom,
-                                           ObjectGuid exclude,
+                                           std::vector<DcPullMemoryRules::Pack> const* exclude,
                                            Position const* awayFrom)
 {
     if (!bot || !ctx || radius <= 0.0f)
@@ -1650,7 +1648,7 @@ Unit* DcTargeting::NearestHostileNearPoint(Player* bot, AiObjectContext* ctx,
     float bestDist = std::numeric_limits<float>::max();
     for (ObjectGuid const guid : candidates)
     {
-        if (!exclude.IsEmpty() && guid == exclude)
+        if (exclude && DcPullMemoryRules::Has(*exclude, guid.GetRawValue()))
             continue;
         Unit* u = ObjectAccessor::GetUnit(*bot, guid);
         if (!u || !u->IsAlive())

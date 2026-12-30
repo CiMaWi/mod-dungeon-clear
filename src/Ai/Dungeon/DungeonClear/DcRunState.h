@@ -25,6 +25,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcOptionalBossRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPullMemoryRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSectionRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStandRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStillRules.h"
@@ -165,6 +166,9 @@ struct DcRunState
 
     // The creatures that blocked the driver's way, until they are gone (DcWayPull).
     std::vector<DcWayPullRules::Held> wayPulls;
+
+    // The packs a pull gave up on: walked up to and fought where they stand, until they fought or are dead
+    std::vector<DcPullMemoryRules::Pack> failedPulls;
 
     // Wait at Boss (DungeonClear.WaitAtBoss): GUID of the last boss the run
     // auto-paused at for the human's go-ahead, stamped AT PAUSE TIME by the

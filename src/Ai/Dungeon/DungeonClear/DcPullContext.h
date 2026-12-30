@@ -383,7 +383,6 @@ struct DcPullContext
                                                  // (ApplyFollowerPassive).
 
     // --- per-target latches -----------------------------------------------
-    ObjectGuid  abortTarget;                     // pack a pull gave up on; don't re-pull
     ObjectGuid  tagTarget;                        // "already tagged, hold for aggro" /
                                                   // pull-spell-opener dedupe (was
                                                   // "dungeon clear last pull target")
@@ -396,12 +395,12 @@ struct DcPullContext
                                                  // detect a fizzled drag: the target
                                                  // still alive and idle after the
                                                  // "camp fight" means it never came.
-    std::vector<ObjectGuid> packMembers;         // pullTarget's pack when planned, for the camp fight's log
+    std::vector<ObjectGuid> packMembers;         // pullTarget's pack when planned (the camp fight's log, a failed pull)
     ObjectGuid  fizzleTarget;                    // pack whose pulls keep fizzling
     uint32      fizzleCount = 0;                 // consecutive fizzles of fizzleTarget;
                                                  // at DC_PULL_FIZZLE_MAX the pack is
                                                  // handed to the walk-in engage via
-                                                 // abortTarget instead of re-pulled
+                                                 // DcRunState::failedPulls, not re-pulled
 
     // --- dynamic verdict (pull setting == 2) ------------------------------
     DcPullDecisionCode decision = DcPullDecisionCode::None;  // standing pull verdict
@@ -497,9 +496,7 @@ struct DcPullContext
     // next pull of the same still-alive pack must be free to tag it again.
     // Without the clear, a re-pull of an evaded pack sits in "already tagged,
     // hold for aggro" until the leg watchdog dumps it to the normal walk-in.
-    // abortTarget is deliberately NOT touched here: its lifecycle (set on tag
-    // timeout/wedge, cleared at the Engage->Idle cleanup) prevents pull livelock
-    // on a problem pack.
+    // A failed pull's memory is not this context's (DcRunState::failedPulls).
     void EnterEngage(uint32 nowMs)
     {
         DcLabTap::Phase(this, static_cast<uint32>(phase), static_cast<uint32>(DcPullPhase::Engage), nowMs);

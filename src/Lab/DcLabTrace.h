@@ -135,7 +135,6 @@ namespace DcLab
         float campX = 0, campY = 0, campZ = 0;
         std::uint64_t pullTarget = 0;
         std::uint64_t tagTarget = 0;
-        std::uint64_t abortTarget = 0;
         bool partyReleased = false;
         bool losPull = false;
         bool scoutAggro = false;     // scoutAggroMs within its hold window

@@ -176,7 +176,7 @@ namespace
     }
 
     // Clears the in-flight advanced-pull maneuver (phase / dwell timer / camp /
-    // abort target) WITHOUT touching the pull-mode toggle. Used wherever the run
+    // breadcrumbs) WITHOUT touching the pull-mode toggle. Used wherever the run
     // is interrupted (pause, skip, resume, go) so any maneuver mid-flight ends and
     // the party is released (the reaper sees a non-holding phase next tick), while
     // the player's pull-mode preference for the rest of the run is preserved.

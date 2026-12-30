@@ -19,6 +19,13 @@
             "success": "dc-clock-wrap: \\d+ passed, 0 failed"
         },
         {
+            "file": "dc-pull-memory-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-pull-memory-rules: \\d+ passed, 0 failed"
+        },
+        {
             "file": "dc-run-rows-selftest.cpp",
             "includes": [
                 "src"
