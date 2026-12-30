@@ -161,6 +161,22 @@ public:
     bool IsActive() override;
 };
 
+// The leader's run shows no sign of progress for a bound (dungeons DN20): both engines, above every gate and pause.
+class DcStillTrigger : public Trigger
+{
+public:
+    DcStillTrigger(PlayerbotAI* botAI) : Trigger(botAI, "dc still", 1) {}
+    bool IsActive() override;
+};
+
+// A member that is to leave is held in a fight in which nobody strikes it (DcExitRules::LetsGo). Both engines.
+class DcLeaveFightTrigger : public Trigger
+{
+public:
+    DcLeaveFightTrigger(PlayerbotAI* botAI) : Trigger(botAI, "dc leave fight", 1) {}
+    bool IsActive() override;
+};
+
 // Stranded-member recovery failsafe. Fires ONLY on the leader tank when the run
 // has shown no progress for DungeonClear.StrandedRecoveryNoProgressSecs while a
 // bot party member is stuck out of range (fell under the world / wedged in

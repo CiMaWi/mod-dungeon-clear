@@ -69,6 +69,12 @@ namespace DcStillClock
     // The leader's look at its party, from the first rung of both engines; a pause does not stop it
     void Look(Player* bot, AiObjectContext* context);
 
+    // The run's bound: DcStillRules::kBoundMs, a test party's short one
+    std::uint32_t BoundMs(PlayerbotAI* botAI);
+
+    // Has the leader's run stood for a bound? The one place that asks the clock (trigger `dc still`), in both engines
+    bool Over(Player* bot, PlayerbotAI* botAI);
+
     // A creature died: counts when a member of the run, or its pet or totem, killed it
     void Killed(Unit* victim, Unit* killer);
 

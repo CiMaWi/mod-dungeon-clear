@@ -9,6 +9,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcBossStandDown.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunProgress.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcExitWalk.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1005,6 +1006,23 @@ bool DungeonClearLeaveInstanceTrigger::IsActive()
 {
     // A dead member keeps its way out (the strip writes `leave released`) but does not tick (dungeons WD25-i)
     return bot && DcWalkOutRules::LeaveTicks(DcRun::Own(context).exit != nullptr, bot->IsAlive());
+}
+
+bool DcStillTrigger::IsActive() { return DcStillClock::Over(bot, botAI); }
+
+bool DcLeaveFightTrigger::IsActive()
+{
+    DcExitWalk* const exit = bot ? DcRun::Own(context).exit.get() : nullptr;
+    if (!exit || !bot->IsAlive() || !bot->IsInWorld() || bot->IsBeingTeleported() || bot->GetMapId() != exit->map ||
+        bot->GetInstanceId() != exit->instanceId)
+        return false;
+    // The combat engine without the flag holds it as well: a target it keeps
+    bool const inFight = bot->IsInCombat() || botAI->GetState() == BOT_STATE_COMBAT;
+    bool inReach = false;
+    if (inFight)
+        for (Unit* const attacker : bot->getAttackers())
+            inReach = inReach || attacker->IsWithinMeleeRange(bot) || attacker->HasUnitState(UNIT_STATE_CASTING);
+    return DcExitRules::LetsGo(exit->held, inFight, inReach, bot->GetHealth(), getMSTime());
 }
 
 bool DungeonClearAllClearedTrigger::IsActive()

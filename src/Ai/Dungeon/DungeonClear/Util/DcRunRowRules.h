@@ -47,6 +47,7 @@ namespace DcRunRowRules
     inline constexpr char kCauseStuckEvent[] = "stuck_event";
     inline constexpr char kCauseStuckDoor[] = "stuck_door";
     inline constexpr char kCauseStuckWay[] = "stuck_way";
+    inline constexpr char kCauseStill[] = "still";  // no sign of progress for a bound (DcStillRules)
     inline constexpr char kCauseEventFailed[] = "event_failed";
     inline constexpr char kCauseNoWayBack[] = "no_way_back";
     inline constexpr char kCauseShortHanded[] = "short_handed";
@@ -205,6 +206,7 @@ namespace DcRunRowRules
         Held,  // the wait for rest while a creature nobody can reach held the party ran out (DcNoFightRules)
         Door,  // a shut door stopped a party of bots past its clock (dungeons WJ22, DcStandRules)
         Way,   // no way to the next boss past its clock (dungeons WJ24, DcStandRules)
+        Still, // no sign of progress for a bound, whatever held it (dungeons DN20, DcStillRules)
     };
 
     // The stuck row's word.
@@ -214,6 +216,8 @@ namespace DcRunRowRules
             return "stuck door";
         if (stuck == Stuck::Way)
             return "stuck way";
+        if (stuck == Stuck::Still)
+            return "stuck still";
         return stuck == Stuck::Combat ? "stuck combat" : stuck == Stuck::Held ? "stuck held" : "stuck event";
     }
 
@@ -230,6 +234,13 @@ namespace DcRunRowRules
         }
         return row;
     }
+
+    // A run with a person stood for a bound: its leader said so in party chat (dungeons DN20); index the run's place,
+    // value the bounds since the last sign of progress.
+    inline constexpr char const* kToldStill = "told still";
+
+    // On a leaving member: it let go of a fight in which nobody struck it (DcExitRules::LetsGo); value its attackers.
+    inline constexpr char const* kLetGo = "let_go";
 
     // The section fixture's row (dungeons WD32, test only): a drive of an earlier scripted event failed at a step,
     // so the party does not start; index the event's id, value the step's index.

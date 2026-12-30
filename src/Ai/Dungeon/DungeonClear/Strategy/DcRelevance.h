@@ -37,6 +37,8 @@ namespace DcRel
     // ===== shared top band =====
     inline constexpr float Chat            = 100.0f; // chat keyword commands (dc on/off/…)
     inline constexpr float PartyDied       = 100.0f; // death bailout (non-combat only)
+    inline constexpr float Still           = 100.0f; // the run stood for a bound; both engines
+    inline constexpr float LeaveFight      = 100.0f; // member: lets go of a fight that holds it in; both engines
     inline constexpr float LootRollPending = 95.0f;  // resolve an open loot-roll window at once
     inline constexpr float DoorReopened    = 90.0f;  // auto-resume when a player opens the door
     inline constexpr float DoorStand       = 90.0f;  // the clock at a shut door is due

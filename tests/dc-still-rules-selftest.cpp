@@ -199,6 +199,20 @@ int main()
               "a person is told once per bound");
     }
     {
+        // What the tick asks agrees with the answer, at a bound of its own
+        State state;
+        check(!Over(state, 90000, kTestBoundMs), "an unarmed clock is not over");
+        Sign(state, 1000);
+        check(!Over(state, 1000 + kTestBoundMs - 1, kTestBoundMs), "short bound: not yet");
+        check(Over(state, 1000 + kTestBoundMs, kTestBoundMs) && !Over(state, 1000 + kTestBoundMs, kBoundMs),
+              "over at its own bound only");
+        check(Ask(state, {1000 + kTestBoundMs, true, false, kTestBoundMs}) == Verdict::Tell &&
+                  !Over(state, 1000 + 2 * kTestBoundMs - 1, kTestBoundMs) &&
+                  Over(state, 1000 + 2 * kTestBoundMs, kTestBoundMs),
+              "a person told is asked about again after the next bound");
+        check(Ask(state, {1000 + 2 * kTestBoundMs, false, false, kTestBoundMs}) == Verdict::End, "short bound: ended");
+    }
+    {
         State state;
         Outcome const out = Run(state, 30, nullptr, false, true);
         check(out.end == Verdict::Done && out.endMs == 20 * kMinute, "nothing left to do ends done");

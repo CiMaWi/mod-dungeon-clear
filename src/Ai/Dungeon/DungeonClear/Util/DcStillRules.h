@@ -22,6 +22,7 @@
 namespace DcStillRules
 {
 inline constexpr uint32_t kBoundMs = 20 * 60 * 1000;
+inline constexpr uint32_t kTestBoundMs = 60 * 1000;  // a test party's (constraint shortgiveup)
 inline constexpr uint32_t kLookMs = 1000;  // the party is looked at no more often than this
 inline constexpr float kCellYd = 20.f;
 inline constexpr float kGainYd = 1.f;  // nearer than ever counts from this much
@@ -176,14 +177,21 @@ struct Sight
     uint32_t nowMs = 0;
     bool person = false;
     bool nothingLeft = false;
+    uint32_t boundMs = kBoundMs;
 };
+
+// Is an answer other than Go due? What a tick may ask without looking at the party
+inline bool Over(State const& state, uint32_t nowMs, uint32_t boundMs)
+{
+    return state.stampMs && (nowMs - state.stampMs) / boundMs > state.told;
+}
 
 // End and Done stay due until the caller acts
 inline Verdict Ask(State& state, Sight const& sight)
 {
     if (!state.stampMs)
         Sign(state, sight.nowMs);
-    uint32_t const bounds = (sight.nowMs - state.stampMs) / kBoundMs;
+    uint32_t const bounds = (sight.nowMs - state.stampMs) / sight.boundMs;
     if (!bounds)
         return Verdict::Go;
     if (sight.nothingLeft)

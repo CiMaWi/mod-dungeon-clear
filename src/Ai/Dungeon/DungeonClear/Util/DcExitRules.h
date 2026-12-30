@@ -34,6 +34,35 @@ namespace DcExitRules
         return finderGroup && finderTries < kMaxFinderTries;
     }
 
+    // A member in a fight gets no turn to leave (dungeons DN20): the ways out need it out of combat. When nobody has
+    // struck it for this long the fight only holds it, and it lets go. A fight that comes back without a blow is let
+    // go at once.
+    inline constexpr uint32_t kHeldMs = 5000;
+
+    struct Held
+    {
+        uint32_t sinceMs = 0;  // since when nobody has struck it, 0: not in a fight
+        uint32_t health = 0;
+        bool letGo = false;  // it let a fight go, and nobody has struck it since
+    };
+
+    // One look of a leaving member. inReach: an attacker stands in reach of it or casts
+    inline bool LetsGo(Held& held, bool inFight, bool inReach, uint32_t health, uint32_t nowMs)
+    {
+        bool const struck = inFight && (inReach || (held.sinceMs && health < held.health));
+        held.health = health;
+        if (!inFight)
+        {
+            held.sinceMs = 0;
+            return false;
+        }
+        if (struck || !held.sinceMs)
+            held.sinceMs = nowMs ? nowMs : 1;
+        if (struck)
+            held.letGo = false;
+        return !struck && (held.letGo || nowMs - held.sinceMs >= kHeldMs);
+    }
+
     // A walk longer than this takes the stone when it is ready, as a player would rather hearth than walk back
     // through a whole cleared dungeon. 300 yd is about 45 s of running, several minutes on a winding route.
     inline constexpr float kLongWalkYd = 300.0f;

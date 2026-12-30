@@ -609,6 +609,23 @@ private:
     bool GiveUp(DcOwnState& rs, char const* why);
 };
 
+// The run stood for a bound (dungeons DN20, DN.1): a party of bots ends it `end failed still` and leaves, `done` when
+// only the way out was missing; a party with a person is told in party chat, once per bound, and goes on (DN.2).
+class DcStillAction : public Action
+{
+public:
+    DcStillAction(PlayerbotAI* botAI) : Action(botAI, "dc still") {}
+    bool Execute(Event event) override;
+};
+
+// A leaving member lets go of a fight that only holds it in, so its way out gets its turn.
+class DcLeaveFightAction : public Action
+{
+public:
+    DcLeaveFightAction(PlayerbotAI* botAI) : Action(botAI, "dc leave fight") {}
+    bool Execute(Event event) override;
+};
+
 // Phantom-combat escape hatch. Fired by DungeonClearBreakStuckCombatTrigger once a
 // DC member has been flagged in combat with nothing fightable (no attacker, no
 // victim, no reachable holder) for DungeonClear.StuckCombatTimeout seconds. Force-

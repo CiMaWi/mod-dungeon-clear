@@ -23,6 +23,7 @@
 #include "Player.h"
 #include "PlayerbotAI.h"
 #include "Playerbots.h"
+#include "TestConstraints.h"
 #include "Timer.h"
 
 namespace
@@ -143,6 +144,21 @@ namespace DcStillClock
             see(bot);
 
         DcStillRules::Look(run.still, facts, now);
+    }
+
+    std::uint32_t BoundMs(PlayerbotAI* botAI)
+    {
+        return TestConstraints::GiveUpShortened(botAI->testConstraints) ? DcStillRules::kTestBoundMs
+                                                                        : DcStillRules::kBoundMs;
+    }
+
+    bool Over(Player* bot, PlayerbotAI* botAI)
+    {
+        if (!bot || !botAI || !bot->IsInWorld() || !bot->IsAlive() || !bot->GetMap()->IsDungeon())
+            return false;
+        DcRunState const& run = DcRun::Of(botAI);
+        return run.enabled && DcStillRules::Over(run.still, getMSTime(), BoundMs(botAI)) &&
+               DcLeaderSignal::IsDungeonClearLeader(bot);
     }
 
     void Killed(Unit* victim, Unit* killer)
