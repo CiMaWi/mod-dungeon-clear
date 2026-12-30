@@ -27,6 +27,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcOptionalBossRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSectionRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStandRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcStrandedDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStuckCombatRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcThrottle.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWalkOutRules.h"
@@ -336,6 +337,8 @@ struct DcRunState
     // (DcStrandedDecision::Rearm), for the recovery's line.
     uint32 strandedSinceMs = 0;
     uint8 strandedRearm = 0;
+    // ...and each stray's own first tick (DcStrandedDecision::NoteOut), by the member's guid.
+    std::vector<DcStrandedDecision::OutSince> strandedOut;
     // The leader's wait on a member left behind (dungeons WD20, DcLeftBehindRules): one stretch per member, kept by
     // Util/DcLeftBehind.cpp, ended by the member inside the gate, another stray, or the recovery's bound.
     DcLeftBehindRules::Stretch leftBehind;

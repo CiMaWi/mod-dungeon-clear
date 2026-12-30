@@ -57,6 +57,7 @@ int Run(float dist, bool reachable, int ticks, int& closedAt, int& walkBacks)
     uint32_t steps = 0;
     closedAt = -1;
     walkBacks = 0;
+    std::vector<DcStrandedDecision::OutSince> strandedOut;
     for (int t = 0; t <= ticks; ++t)
     {
         uint32_t const now = 1000 + static_cast<uint32_t>(t) * 1000;
@@ -91,6 +92,8 @@ int Run(float dist, bool reachable, int ticks, int& closedAt, int& walkBacks)
         party[0].onMap = party[1].onMap = true;
         party[0].isTank = true;
         party[1].distToTank = dist;
+        party[1].id = 1;
+        DcStrandedDecision::NoteOut(in, party, strandedOut);
         if (DcStrandedDecision::Decide(in, party).recover)
             return t;
     }
