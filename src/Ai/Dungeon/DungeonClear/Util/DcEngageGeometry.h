@@ -403,12 +403,8 @@ public:
     // is deferred until the route lifts the tank onto the boss's own floor. The
     // at-boss trigger, the blocking-trash trigger, and the advance action MUST
     // all gate on this so they agree on "are we at the boss".
-    // Not at him either while the engage has given the walk back (DcBossWalkRules).
     static bool IsAtBossEngage(Player* bot, AiObjectContext* ctx,
                                DungeonBossInfo const& boss, float staticRange);
-
-    // Where a walk-in on `target` ends and the fight opens: melee reach, or a caster's spell range.
-    static float WalkInEnd(Player* bot, Unit const* target);
 
     // Where the boss counts as standing for that: where he is now, and for a raid's boss that walks a path the point of
     // his walk nearest to `bot`. The raid musters off that point (DcRaidMuster) and waits there until he walks up.

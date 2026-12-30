@@ -10,7 +10,6 @@
 #include "ObjectGuid.h"
 #include "Position.h"
 #include "Timer.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcBossWalkRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLootClockRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcProgressWatchdog.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWalkHoldRules.h"
@@ -124,9 +123,6 @@ struct DcApproachState
     ObjectGuid bossWalkRefusedTarget;
     uint32 bossWalkRefusedMs = 0;
     uint32 bossWalkRefusedLastMs = 0;
-    // The boss the engage could neither walk to nor strike: the long route has the walk (IsAtBossEngage reads it).
-    // Keyed by the boss, so no reset touches it
-    DcBossWalkRules::State bossWalk;
     uint32 stuckCount          = 0;  // MoveTo-returned-false backup (was "stuck count")
     uint32 rebuildAttempts     = 0;  // consecutive rebuilds w/o progress ("stride rebuild attempts")
     uint32 resnapAttempts      = 0;  // consecutive Resnap recoveries w/o progress (rung-1 give-up)

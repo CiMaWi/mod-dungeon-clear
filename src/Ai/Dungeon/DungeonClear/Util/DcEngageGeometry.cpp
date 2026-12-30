@@ -1049,13 +1049,6 @@ namespace
     }
 }
 
-float DcEngageGeometry::WalkInEnd(Player* bot, Unit const* target)
-{
-    PlayerbotAI* const botAI = GET_PLAYERBOT_AI(bot);
-    return !botAI || botAI->IsMelee(bot) ? bot->GetCombatReach() + target->GetCombatReach() + 1.0f
-                                         : botAI->GetRange("spell") - CONTACT_DISTANCE;
-}
-
 bool DcEngageGeometry::IsAtBossEngage(Player* bot, AiObjectContext* ctx,
                                       DungeonBossInfo const& boss, float staticRange)
 {
@@ -1078,19 +1071,6 @@ bool DcEngageGeometry::IsAtBossEngage(Player* bot, AiObjectContext* ctx,
     }
 
     Creature* live = DcTargeting::GetLiveBoss(bot, ctx, boss.entry);
-    // The engage can neither walk to him nor strike him: near him, but the walk is the long route's
-    DcApproachState& appr = ctx->GetValue<DcApproachState&>(DcKey::ApproachState)->Get();
-    if (live && DcBossWalkRules::IsGivenBack(appr.bossWalk, live->GetGUID().GetRawValue()))
-    {
-        float const dist = bot->GetExactDist(live);
-        DcBossWalkRules::Sight const sight{live->GetGUID().GetRawValue(),
-                                           dist <= DC_BOSS_STANDOFF_TAG_RANGE && bot->IsWithinLOSInMap(live),
-                                           dist <= WalkInEnd(bot, live)};
-        if (!DcBossWalkRules::Owns(appr.bossWalk, sight))
-            return false;
-        LOG_INFO("playerbots.dungeonclear", "[DC:{}] {} {:.1f}yd away ({}) -> the engage has the walk again",
-                 bot->GetName(), boss.name, dist, sight.strikes ? "in sight" : "beside him");
-    }
     float const bx = live ? live->GetPositionX() : boss.x;
     float const by = live ? live->GetPositionY() : boss.y;
     float const bz = live ? live->GetPositionZ() : boss.z;
