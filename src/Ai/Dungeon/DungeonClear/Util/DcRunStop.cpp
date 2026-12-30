@@ -255,11 +255,15 @@ void DcRunStop::EndForPerson(uint32 asker, bool done)
         return;
 
     PlayerbotAI* const ownerAI = GET_PLAYERBOT_AI(owner);
+    DcWipeRecovery const way = DcRun::Own(ownerAI).wipe;
     if (done)
         DcActionShared::DisableDungeonClear(ownerAI, DcActionShared::kReasonAllCleared, DcRunRowRules::End::Done);
     else
         DcActionShared::DisableDungeonClear(ownerAI, "You asked to leave \xe2\x80\x94 dungeon clear ended.",
                                             DcRunRowRules::End::Abandoned, DcRunRowRules::kCausePerson);
+    // A driver that runs back as a ghost goes on, as the members do: it rises inside and comes out with them
+    if (way.active)
+        DcRun::Own(ownerAI).wipe = way;
 }
 
 void DcRunStop::WalkOut(uint32 asker, uint32 map, std::unordered_set<uint32>& handed)
