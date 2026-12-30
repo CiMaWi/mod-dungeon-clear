@@ -336,7 +336,11 @@ namespace
 
             MotionMaster* mm = bot->GetMotionMaster();
             if (mm)
+            {
                 mm->MovePoint(0, nx, ny, nz, FORCED_MOVEMENT_NONE, 0.0f, 0.0f, /*generatePath*/ true, false);
+                DcMovement::NoteGlide(GET_PLAYERBOT_AI(bot), G3D::Vector3(nx, ny, nz),
+                                      MovementPriority::MOVEMENT_NORMAL);
+            }
             return true;
         }
         return false;
@@ -1989,7 +1993,7 @@ bool DungeonClearAdvanceAction::Execute(Event /*event*/)
     // way in before the engage pull takes over — collapsing the stutter-creep
     // the old fixed 22yd hand-off produced. Must match the trigger ladder's
     // BossEngageRange so action and triggers agree on "are we at the boss".
-    float const engageRange =
+    float engageRange =
         DcEngageGeometry::BossEngageRange(bot, context, *next, DC_ENGAGE_RANGE);
 
     // "At the boss" for the route->engage handoff: close enough AND on the
@@ -1999,6 +2003,11 @@ bool DungeonClearAdvanceAction::Execute(Event /*event*/)
     // match the trigger ladder, which gates on the same predicate.
     bool const atBoss =
         DcTickMemoAccess::AtBossEngage(bot, context, *next);
+
+    // The engage gave the walk back (DcBossWalkRules): no hand-off waits near him, so a route that ends short of him is
+    // the dead end it is anywhere else, and its stall runs the clock of a missing way (`stuck way`)
+    if (liveBoss && !atBoss && DcBossWalkRules::IsGivenBack(appr.bossWalk, liveBoss->GetGUID().GetRawValue()))
+        engageRange = 0.0f;
 
     // Back inside engage range: clear the dead-end escalation counter and the
     // direct-pursuit give-up latch so a boss that wanders back out can be

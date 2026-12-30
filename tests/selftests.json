@@ -9,6 +9,13 @@
             "success": "dc-boss-knowledge: \\d+ passed, 0 failed"
         },
         {
+            "file": "dc-boss-walk-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-boss-walk-rules: \\d+ passed, 0 failed"
+        },
+        {
             "file": "dc-clock-wrap-selftest.cpp",
             "includes": [
                 "src",

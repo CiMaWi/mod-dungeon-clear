@@ -369,9 +369,7 @@ bool DungeonClearEngageActionBase::EngageDirect(Unit* target)
     DcWalkGoal::Note(botAI, target->GetGUID());
 
     bool const melee = botAI->IsMelee(bot);
-    float const attackRange = melee
-        ? (bot->GetCombatReach() + target->GetCombatReach() + 1.0f)
-        : (botAI->GetRange("spell") - CONTACT_DISTANCE);
+    float const attackRange = DcEngageGeometry::WalkInEnd(bot, target);
     float const distance = bot->GetExactDist(target);
 
     // A druid tank engages as a BEAR. This walk-in is the OTHER way DC opens a
@@ -1299,11 +1297,27 @@ bool DungeonClearEngageBossAction::Execute(Event event)
         }
         appr.bossWalkRefusedLastMs = now;
         float const dist = bot->GetExactDist(boss);
+        bool const inLos = bot->IsWithinLOSInMap(boss);
         if (DcNoFight::Hidden(bot, boss) || !DungeonClearMath::ShouldTagBossFromStandoff(
-                /*walkRefused*/ true, bot->isMoving(), bot->IsWithinLOSInMap(boss), dist,
+                /*walkRefused*/ true, bot->isMoving(), inLos, dist,
                 DC_BOSS_STANDOFF_TAG_RANGE, appr.bossWalkRefusedMs, now,
                 DC_BOSS_STANDOFF_TAG_GRACE_MS))
+        {
+            // No strike either: the long route leads on to his own place (DcBossWalkRules). A bot that may not move at
+            // all says nothing about the way
+            if (DcBossWalkRules::GivesBack(IsMovingAllowed(), bot->isMoving(),
+                                           inLos && dist <= DC_BOSS_STANDOFF_TAG_RANGE, appr.bossWalkRefusedMs, now,
+                                           DC_BOSS_STANDOFF_TAG_GRACE_MS))
+            {
+                LOG_INFO("playerbots.dungeonclear",
+                         "[DC:{}] engage boss: no walk to {} ({:.1f}yd, refused {} ms, sight={}) -> the long route "
+                         "leads on",
+                         bot->GetName(), next->name, dist, now - appr.bossWalkRefusedMs, inLos ? 1 : 0);
+                appr.bossWalk.boss = boss->GetGUID().GetRawValue();
+                appr.bossWalkRefusedMs = 0;
+            }
             return false;
+        }
 
         LOG_INFO("playerbots.dungeonclear",
                  "[DC:{}] engage boss: no route to {} ({:.1f}yd, refused {} ms) -> tagging "
@@ -2329,6 +2343,9 @@ bool DungeonClearEngageActionBase::DriveUseItemOnGO(EventStep const& step)
                                           target->GetPositionZ(), FORCED_MOVEMENT_NONE,
                                           0.0f, 0.0f, /*generatePath*/ true,
                                           /*forceDestination*/ true);
+        DcMovement::NoteGlide(botAI,
+                              G3D::Vector3(target->GetPositionX(), target->GetPositionY(), target->GetPositionZ()),
+                              MovementPriority::MOVEMENT_NORMAL);
         return true;
     }
 
