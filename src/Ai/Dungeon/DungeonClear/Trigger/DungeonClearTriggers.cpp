@@ -564,10 +564,10 @@ bool DungeonClearAtBossTrigger::IsActive()
 {
     char const* const heldBy = HeldBy();
 
-    // One line per change near a raid's boss: a raid that reaches him without its muster names the gate that held.
+    // One line per change near a boss: a party that stands before him names the gate that holds it.
     // The words are literals, so the pointers compare
     Map const* const map = bot ? bot->GetMap() : nullptr;
-    if (heldBy == lastHeldBy || !map || !map->IsRaid() || !bot->IsAlive() || !IsEnabled(context, bot))
+    if (heldBy == lastHeldBy || !map || !map->IsDungeon() || !bot->IsAlive() || !IsEnabled(context, bot))
         return !heldBy;
     std::optional<DungeonBossInfo> const next =
         AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);
