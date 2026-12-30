@@ -32,6 +32,7 @@
 #include "Ai/Dungeon/DungeonClear/Data/DungeonWingRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPartyRunRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunStop.h"
@@ -104,6 +105,7 @@ namespace
                owner->GetSession()->GetSecurity() >= SEC_GAMEMASTER;
     }
 
+    // Without a bot told to "wait here" (groups-4 GD.14): nobody raises it, so it would refuse every start
     bool AnyPartyMemberDead(Player* bot)
     {
         if (!bot)
@@ -120,7 +122,7 @@ namespace
                 continue;
             if (member->GetMapId() != bot->GetMapId())
                 continue;
-            if (member->isDead())
+            if (member->isDead() && !DcPartyState::WaitsByOrder(bot, member))
                 return true;
         }
         return false;
@@ -141,7 +143,7 @@ namespace
                     continue;
                 if (member->GetMapId() != bot->GetMapId())
                     continue;
-                if (member->isDead())
+                if (member->isDead() && !DcPartyState::WaitsByOrder(bot, member))
                     return member->GetName();
             }
         }

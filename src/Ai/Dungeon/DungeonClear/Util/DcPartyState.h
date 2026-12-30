@@ -15,6 +15,11 @@ struct Position;
 class DcPartyState
 {
 public:
+    // Whether the member, a bot, was told to "wait here" (groups-4 GD.1): the run goes on without it, nothing
+    // teleports it, and it counts neither as missing nor as alive. False for a person, and for a member off the
+    // reader's map: that one's AI is another thread's.
+    static bool WaitsByOrder(Player const* reader, Player* member);
+
     // The HP/mana percentages the between-pulls rest gate (IsPartyReady) holds
     // for while Smart Rest is off (raids, or the setting). They are clamped to
     // Playerbots.AlmostFullHealth / Playerbots.HighMana (85 / 65). A bot's own meal

@@ -29,6 +29,7 @@
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSuppressionTransit.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
@@ -132,7 +133,7 @@ namespace
         {
             Player* member = ref->GetSource();
             if (!member || member == bot || !member->IsAlive() ||
-                member->GetMapId() != bot->GetMapId())
+                member->GetMapId() != bot->GetMapId() || DcPartyState::WaitsByOrder(bot, member))
                 continue;
 
             ++v.living;

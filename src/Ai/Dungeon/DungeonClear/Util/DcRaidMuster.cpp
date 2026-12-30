@@ -72,7 +72,8 @@ void IssueRebuffRound(Player* bot)
     for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
     {
         Player* member = ref->GetSource();
-        if (!member || !member->IsAlive() || member->GetMapId() != bot->GetMapId())
+        if (!member || !member->IsAlive() || member->GetMapId() != bot->GetMapId() ||
+            (member != bot && DcPartyState::WaitsByOrder(bot, member)))
             continue;
         PlayerbotAI* memberAI = GET_PLAYERBOT_AI(member);
         if (!memberAI)
@@ -162,7 +163,8 @@ bool DcRaidMuster::Holds(Player* bot, PlayerbotAI* botAI, AiObjectContext* conte
         for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
         {
             Player* member = ref->GetSource();
-            if (!member || !member->IsAlive() || member->GetMapId() != bot->GetMapId())
+            if (!member || !member->IsAlive() || member->GetMapId() != bot->GetMapId() ||
+                (member != bot && DcPartyState::WaitsByOrder(bot, member)))
                 continue;
             PlayerbotAI* memberAI = GET_PLAYERBOT_AI(member);
             bool const isBot = memberAI != nullptr;

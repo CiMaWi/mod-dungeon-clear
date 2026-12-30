@@ -38,6 +38,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcGrantRow.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
 
@@ -187,7 +188,8 @@ namespace
         for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
         {
             Player* m = ref->GetSource();
-            if (!m || m->GetMap() != leader->GetMap() || !m->IsAlive() || !GET_PLAYERBOT_AI(m) || !InHall(m))
+            if (!m || m->GetMap() != leader->GetMap() || !m->IsAlive() || !GET_PLAYERBOT_AI(m) || !InHall(m) ||
+                (m != leader && DcPartyState::WaitsByOrder(leader, m)))
                 continue;
             out.push_back(m);
         }
@@ -212,7 +214,8 @@ namespace
         for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
         {
             Player* m = ref->GetSource();
-            if (!m || m == owner || !m->IsAlive() || !GET_PLAYERBOT_AI(m) || !InHall(m))
+            if (!m || m == owner || !m->IsAlive() || !GET_PLAYERBOT_AI(m) || !InHall(m) ||
+                DcPartyState::WaitsByOrder(m, m))
                 continue;
             if (!host || m->GetGUID() < host->GetGUID())
                 host = m;

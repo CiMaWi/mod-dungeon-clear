@@ -1674,6 +1674,8 @@ bool DcPullPlanner::IsPartySetAtCamp(Player* leader, Position const& camp, float
         PlayerbotAI* memberAI = GET_PLAYERBOT_AI(member);
         if (!memberAI)
             continue;  // real player — never gate the pull on them
+        if (DcPartyState::WaitsByOrder(leader, member))
+            continue;
         // 3D distance, matching DcPartyState::IsPartyReady's spread gate against the
         // same camp anchor. A camp can land on a ramp/stairs via the breadcrumb
         // walk; a 2D measure here would disagree with the 3D between-pulls gate about

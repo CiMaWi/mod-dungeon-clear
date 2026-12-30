@@ -2152,7 +2152,7 @@ bool DungeonClearEngageActionBase::HoldForPackLeash(DungeonEvent const& ev)
         {
             Player* m = ref->GetSource();
             if (!m || m == bot || !m->IsInWorld() || !m->IsAlive() || m->GetMapId() != bot->GetMapId() ||
-                m->GetInstanceId() != bot->GetInstanceId())
+                m->GetInstanceId() != bot->GetInstanceId() || DcPartyState::WaitsByOrder(bot, m))
                 continue;
             ++living;
             float const d = bot->GetExactDist(m);

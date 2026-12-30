@@ -52,8 +52,12 @@ namespace DcWipeRules
     inline bool RunLive(Party party, bool live) { return party == Party::Person || live; }
 
     // Whether the regroup's hold waits for a member: beside a person only for the bots that go in. The person itself
-    // is waited for by its purpose (DungeonCompanyRules::WaitsFor), and one that stays outside never comes
-    inline bool HoldCounts(Party party, bool isBot, bool goes) { return party != Party::Person || (isBot && goes); }
+    // is waited for by its purpose (DungeonCompanyRules::WaitsFor), and one that stays outside, or was told to wait
+    // (groups-4 GD.1), never comes
+    inline bool HoldCounts(Party party, bool isBot, bool goes, bool waits = false)
+    {
+        return party != Party::Person || (isBot && goes && !waits);
+    }
 
     // Whether a member inside leaves because the run's driver is not coming. A person's party never does by itself
     inline bool LeavesWithoutDriver(Party party, bool lost) { return party != Party::Person && lost; }
@@ -229,12 +233,13 @@ namespace DcWipeRules
 
     // `runLive`: the party's run is live in this instance (its owner here and enabled, or on its way back:
     // DcRecordRules::LookForDriver). `memberAliveInside`: another member stands alive in this instance.
-    // `heldForRaiser`: the release hold still waits for a raiser.
-    inline Death OnBody(bool runLive, bool memberAliveInside, bool heldForRaiser)
+    // `heldForRaiser`: the release hold still waits for a raiser. `waits`: the body was told to "wait here". It is no
+    // part of the party (groups-4 GD.5): its death decides no wipe, and alive it is no memberAliveInside.
+    inline Death OnBody(bool runLive, bool memberAliveInside, bool heldForRaiser, bool waits = false)
     {
         if (!runLive)
             return Death::Stock;
-        if (!memberAliveInside)
+        if (!memberAliveInside && !waits)
             return Death::Wipe;
         return heldForRaiser ? Death::Held : Death::Alone;
     }

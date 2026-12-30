@@ -108,7 +108,8 @@ namespace
         Census c;
         auto visit = [&](Player* m)
         {
-            if (!m || !m->IsInWorld() || m->GetMapId() != owner->GetMapId())
+            if (!m || !m->IsInWorld() || m->GetMapId() != owner->GetMapId() ||
+                (m != owner && DcPartyState::WaitsByOrder(owner, m)))
                 return;
 
             if (!m->IsAlive())

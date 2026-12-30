@@ -7,7 +7,8 @@
 // dungeons WDL3): the no-progress clock as before (a fight in the party or a fresh stamp holds it), and the wait's own
 // clock, which every wait ends by: a member out of range past twice the window is recovered however often the
 // no-progress clock was re-armed meanwhile; the anchor's own fight and the end of the stray stop it; a member's fight
-// far off does not. Run by the hub's `node tools/selftests.js --repo <mod-dungeon-clear>` (tests/selftests.json).
+// far off does not. Either clock moves only a member that was itself out of range for the window
+// (groups-4 GD.12). Run by the hub's `node tools/selftests.js --repo <mod-dungeon-clear>` (tests/selftests.json).
 #include <cstdint>
 #include <iostream>
 #include <string>
@@ -46,15 +47,23 @@ Member Bot(float distToTank, bool tank = false)
 }
 
 // Tank, two members close, a healer 55 yd off (the Deadmines case).
-std::vector<Member> Party(float healerYards) { return {Bot(0.0f, true), Bot(5.0f), Bot(8.0f), Bot(healerYards)}; }
+std::vector<Member> Party(float healerYards)
+{
+    std::vector<Member> party = {Bot(0.0f, true), Bot(5.0f), Bot(8.0f), Bot(healerYards)};
+    for (std::size_t i = 0; i < party.size(); ++i)
+        party[i].id = 100 + i;
+    return party;
+}
 
 // The clocks as the glue keeps them over a run of ticks, one second apart; `rearm(tick)` re-arms the no-progress
 // clock on that tick (a fight somewhere, a kill), `anchorFights(tick)` is the tank's own fight. Returns the tick
-// (seconds) the recovery fires, -1 if it never does within `ticks`; `byBound` reports which clock fired.
-template <typename Rearm, typename AnchorFights>
-int Run(std::vector<Member> const& party, int ticks, Rearm rearm, AnchorFights anchorFights, bool& byBound,
-        uint32_t start = 1000)
+// (seconds) the recovery fires, -1 if it never does within `ticks`; `byBound` reports which clock fired, `taken` whom
+// it moves. `partyAt(tick)` is the party on that tick.
+template <typename PartyAt, typename Rearm, typename AnchorFights>
+int RunOf(PartyAt partyAt, int ticks, Rearm rearm, AnchorFights anchorFights, bool& byBound, std::vector<int>& taken,
+          uint32_t start = 1000)
 {
+    std::vector<DcStrandedDecision::OutSince> out;
     uint32_t progress = start;
     uint32_t since = 0;
     for (int t = 0; t <= ticks; ++t)
@@ -68,6 +77,8 @@ int Run(std::vector<Member> const& party, int ticks, Rearm rearm, AnchorFights a
         in.noProgressTimeoutMs = 60000;
         in.partyEngaged = rearm(t);
         in.anchorEngaged = anchorFights(t);
+        std::vector<Member> party = partyAt(t);
+        DcStrandedDecision::NoteOut(in, party, out);
         bool const anyStray = !DcStrandedDecision::Strays(in, party).empty();
         since = DcStrandedDecision::NextStrandedSince(since, anyStray, in.anchorEngaged, now);
         in.strandedSinceMs = since;
@@ -75,10 +86,19 @@ int Run(std::vector<Member> const& party, int ticks, Rearm rearm, AnchorFights a
         if (r.recover)
         {
             byBound = r.byBound;
+            taken = r.strandedIdx;
             return t;
         }
     }
     return -1;
+}
+
+template <typename Rearm, typename AnchorFights>
+int Run(std::vector<Member> const& party, int ticks, Rearm rearm, AnchorFights anchorFights, bool& byBound,
+        uint32_t start = 1000)
+{
+    std::vector<int> taken;
+    return RunOf([&party](int) { return party; }, ticks, rearm, anchorFights, byBound, taken, start);
 }
 }  // namespace
 
@@ -101,8 +121,8 @@ int main()
     // The tank's own fight stops the wait's clock: the healer standing back in a fight is no stray; the wait starts
     // again when the fight ends (fight 0-99 s, then 120 s from 100 s).
     auto const tankFights = [](int t) { return t < 100; };
-    Check(Run(Party(55.0f), 1200, tankFights, tankFights, byBound) == 159 && !byBound,
-          "the tank's fight: the old clock 60 s after its last tick");
+    Check(Run(Party(55.0f), 1200, tankFights, tankFights, byBound) == 160 && !byBound,
+          "the tank's fight: the old clock 60 s after it, as the member's own");
     Check(Run(
               Party(55.0f), 1200, [](int t) { return t < 100 || t % 30 == 0; }, tankFights, byBound) == 220 &&
               byBound,
@@ -110,6 +130,83 @@ int main()
 
     // No stray, no recovery, by either clock; a member inside the spread is no stray.
     Check(Run(Party(20.0f), 1200, every30, never, byBound) == -1, "within the spread: never");
+
+    // Groups-4 GD.12: only a member that was itself out of range for the window is moved.
+    {
+        using DcStrandedDecision::OutSince;
+        std::vector<int> taken;
+        // The healer out from tick `healerFrom`, the third member from `thirdFrom` (never: a tick past the run).
+        auto const outFrom = [](int healerFrom, int thirdFrom)
+        {
+            return [healerFrom, thirdFrom](int t)
+            {
+                std::vector<Member> party = Party(t >= healerFrom ? 55.0f : 8.0f);
+                party[2].distToTank = t >= thirdFrom ? 40.0f : 8.0f;
+                return party;
+            };
+        };
+        Check(RunOf(outFrom(100, 9999), 102, never, never, byBound, taken) == -1, "a stale run, out for 2 s: stays");
+        Check(RunOf(outFrom(100, 9999), 600, never, never, byBound, taken) == 160 && !byBound,
+              "a stale run: taken when its own minute is over");
+        Check(RunOf(outFrom(39, 98), 600, [](int t) { return t == 40; }, never, byBound, taken) == 100 &&
+                  taken == std::vector<int>{3},
+              "out for 61 s and for 2 s: one taken");
+        Check(RunOf([](int t) { return Party(t % 50 < 49 ? 55.0f : 8.0f); }, 1200, never, never, byBound, taken) == -1,
+              "dips in and out: never");
+        Check(Run(Party(55.0f), 17 * 60, every30, never, byBound) == 120 && byBound,
+              "the 17-minute wait still ends at the bound");
+        // The party's wait goes from one member to the next: the bound waits for the second one's own minute.
+        auto const relay = [](int t)
+        {
+            std::vector<Member> party = Party(t < 70 ? 55.0f : 8.0f);
+            party[2].distToTank = t >= 65 ? 40.0f : 8.0f;
+            return party;
+        };
+        Check(RunOf(relay, 600, every30, never, byBound, taken) == 125 && byBound && taken == std::vector<int>{2},
+              "one after the other: the bound takes only who was out for a minute");
+
+        // The move (the glue's Recover) asks IsTaken with OutFor: it names whom the verdict named.
+        std::vector<OutSince> out;
+        Inputs in;
+        in.lastProgressMs = 1000;
+        std::vector<Member> party;
+        for (int t : {39, 98, 100})
+        {
+            in.nowMs = 1000 + static_cast<uint32_t>(t) * 1000;
+            party = outFrom(39, 98)(t);
+            DcStrandedDecision::NoteOut(in, party, out);
+        }
+        std::vector<int> moved;
+        std::vector<uint64_t> movedIds;
+        for (std::size_t i = 0; i < party.size(); ++i)
+        {
+            Member row = party[i];
+            row.outMs = DcStrandedDecision::OutFor(out, row.id, in.nowMs);
+            if (!DcStrandedDecision::IsTaken(row, in.maxSpread, in.gateSpread, in.noProgressTimeoutMs))
+                continue;
+            moved.push_back(static_cast<int>(i));
+            movedIds.push_back(row.id);
+        }
+        Check(moved == std::vector<int>{3} && moved == DcStrandedDecision::Decide(in, party).strandedIdx,
+              "the move brings whom the verdict named");
+        // The one left keeps its time, and the wait goes on from it: its bound is its own two minutes.
+        Check(DcStrandedDecision::SinceAfterRescue(out, movedIds, in.nowMs) == 99000 && out.size() == 1 &&
+                  DcStrandedDecision::OutFor(out, 102, in.nowMs) == 2000 &&
+                  DcStrandedDecision::OutFor(out, 103, in.nowMs) == 0,
+              "after the rescue: the one left keeps its time, the one moved begins anew");
+        Check(DcStrandedDecision::SinceAfterRescue(out, {102}, in.nowMs) == 0 && out.empty(),
+              "after the rescue: nobody else out, no wait");
+
+        // The time ends with the stray and in the tank's fight; a first tick at 0 ms counts as none.
+        party = Party(55.0f);
+        in.nowMs = 0;
+        DcStrandedDecision::NoteOut(in, party, out);
+        Check(party[3].outMs == 0 && out.size() == 1, "armed on a zero stamp: no time yet");
+        in.nowMs = 61000;
+        in.anchorEngaged = true;
+        DcStrandedDecision::NoteOut(in, party, out);
+        Check(party[3].outMs == 0 && out.empty(), "the tank fights: no member's time runs");
+    }
 
     // A stray that comes back ends the wait: its clock starts afresh on the next stray.
     {
@@ -142,6 +239,34 @@ int main()
         party[3].isBot = true;
         party[3].isAlive = false;
         Check(Run(party, 600, every30, never, byBound) == -1, "a dead member: the rez recovery's");
+    }
+
+    // Groups-4 GD.1: one told to "wait here" is no stray by either clock, and the move, which asks each member again
+    // (the glue's Recover), leaves it where it is while it brings another. Freed, it is a stray like any other.
+    {
+        std::vector<Member> party = Party(55.0f);
+        party[3].waits = true;
+        Check(Run(party, 600, never, never, byBound) == -1, "waits: the frozen run's clock leaves it");
+        Check(Run(party, 600, every30, never, byBound) == -1, "waits: the wait's bound leaves it");
+        party[2].distToTank = 70.0f;
+        Check(Run(party, 600, never, never, byBound) == 60, "waits: another stray is still recovered");
+        Inputs in;
+        std::vector<int> moved;
+        for (std::size_t i = 0; i < party.size(); ++i)
+        {
+            Member row = party[i];
+            row.outMs = in.noProgressTimeoutMs;
+            if (DcStrandedDecision::IsTaken(row, in.maxSpread, in.gateSpread, in.noProgressTimeoutMs))
+                moved.push_back(static_cast<int>(i));
+        }
+        Check(moved == std::vector<int>{2}, "waits: the move brings the stray and not the one that waits");
+        party[2].distToTank = 8.0f;
+        party[2].distToGate = party[3].distToGate = 40.0f;
+        Check(DcStrandedDecision::IsStray(party[2], 60.0f, 20.0f) &&
+                  !DcStrandedDecision::IsStray(party[3], 25.0f, 20.0f),
+              "waits: nor is it one of the camp's strays");
+        party[3].waits = false;
+        Check(Run(party, 600, never, never, byBound) == 60, "waits: freed, it is recovered again");
     }
 
     // The bound across the clock's wrap.

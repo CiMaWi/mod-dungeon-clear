@@ -6,7 +6,9 @@
 #ifndef _PLAYERBOT_DCSTRANDEDDECISION_H
 #define _PLAYERBOT_DCSTRANDEDDECISION_H
 
+#include <algorithm>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 // Pure decision kernel for the stranded-member recovery failsafe. The dominant
@@ -20,7 +22,7 @@
 // each same-map member's distance to the tank: should the leader teleport the
 // stuck member(s) to itself right now, and which members?
 //
-// Two guards, in order:
+// Three guards, in order:
 //   1. The run must have shown NO sign of progress for noProgressTimeoutMs. The
 //      GLUE (DcStrandedRecovery) owns that clock on DcRunState::progressMs,
 //      re-stamping it on any sign of life (a boss/objective completed, the tank
@@ -37,6 +39,9 @@
 //      A camp-anchored gate adds its own test beside it — past the gate's spread
 //      of the CAMP (see IsStranded). A human is never relocated (player agency); dead members are the rez
 //      recovery's job.
+//   3. That member has itself been out of range for the whole window (NoteOut).
+//      The clocks above are the run's: a member that fell behind a second before
+//      one of them ran out is not stuck, it walks (groups-4 GD.12).
 //
 // Extracted engine-free so it is unit-testable in isolation, mirroring
 // DcRezDecision / DcSmartRestDecision. Header-only; nothing here touches a
@@ -90,6 +95,16 @@ namespace DcStrandedDecision
         float distToTank = 0.0f;   // tank->GetDistance(member)
         float distToGate = -1.0f;  // member->GetDistance(camp) when the gate is camp-anchored; < 0 = n/a
         bool  inWater = false;     // it swims
+        bool  waits = false;       // told to "wait here" (groups-4 GD.1): left where it is, however far the run goes
+        std::uint64_t id = 0;      // who it is, for NoteOut
+        std::uint32_t outMs = 0;   // how long it has been a stray without a break (NoteOut)
+    };
+
+    // Since when one member is a stray.
+    struct OutSince
+    {
+        std::uint64_t id = 0;
+        std::uint32_t sinceMs = 0;
     };
 
     struct Inputs
@@ -161,8 +176,7 @@ namespace DcStrandedDecision
         return nowMs ? nowMs : 1;
     }
 
-    // One member's stranded test, shared by Decide and the glue's Recover so the
-    // two can never disagree about who is stranded.
+    // One member's distances against the bounds (IsStray holds who is asked at all).
     //
     // Two origins, each with its OWN radius — never one origin's distance against
     // the other's radius (see RescueSpread). Past maxSpread of the tank is the
@@ -184,19 +198,73 @@ namespace DcStrandedDecision
         return gateSpread > 0.0f && distToGate >= 0.0f && distToGate > gateSpread;
     }
 
-    // The bot members stranded now (alive, on the map, not the anchor), whichever clock asks.
+    // A bot member stranded now (alive, on the map, not the anchor), for however long.
+    inline bool IsStray(Member const& m, float maxSpread, float gateSpread)
+    {
+        return !m.isTank && m.isBot && m.isAlive && m.onMap && !m.waits &&
+               IsStranded(m.distToTank, m.distToGate, maxSpread, gateSpread);
+    }
+
+    // The strays among the members, whichever clock asks.
     inline std::vector<int> Strays(Inputs const& in, std::vector<Member> const& members)
     {
         std::vector<int> idx;
         for (std::size_t i = 0; i < members.size(); ++i)
-        {
-            Member const& m = members[i];
-            if (m.isTank || !m.isBot || !m.isAlive || !m.onMap)
-                continue;
-            if (IsStranded(m.distToTank, m.distToGate, in.maxSpread, in.gateSpread))
+            if (IsStray(members[i], in.maxSpread, in.gateSpread))
                 idx.push_back(static_cast<int>(i));
-        }
         return idx;
+    }
+
+    // Each member's own time out of range, one tick on: `out` keeps the strays' first ticks, by the wait's own rule
+    // (NextStrandedSince), and every member's `outMs` is filled in from it.
+    inline void NoteOut(Inputs const& in, std::vector<Member>& members, std::vector<OutSince>& out)
+    {
+        std::vector<OutSince> next;
+        for (Member& m : members)
+        {
+            auto const known = std::find_if(out.begin(), out.end(), [&m](OutSince const& o) { return o.id == m.id; });
+            std::uint32_t const before = known != out.end() ? known->sinceMs : 0;
+            std::uint32_t const since =
+                NextStrandedSince(before, IsStray(m, in.maxSpread, in.gateSpread), in.anchorEngaged, in.nowMs);
+            m.outMs = before != 0 && since != 0 ? in.nowMs - since : 0;
+            if (since != 0)
+                next.push_back({m.id, since});
+        }
+        out = std::move(next);
+    }
+
+    inline std::uint32_t OutFor(std::vector<OutSince> const& out, std::uint64_t id, std::uint32_t nowMs)
+    {
+        for (OutSince const& o : out)
+            if (o.id == id)
+                return nowMs - o.sinceMs;
+        return 0;
+    }
+
+    // May this member be moved, whichever clock has run out: a stray for the whole window itself. Decide and the
+    // glue's Recover both ask this.
+    inline bool IsTaken(Member const& m, float maxSpread, float gateSpread, std::uint32_t windowMs)
+    {
+        return IsStray(m, maxSpread, gateSpread) && m.outMs >= windowMs;
+    }
+
+    // After a rescue: the members moved begin anew, and the wait goes on for the others from the first of them, so
+    // the bound holds for each. Returns the wait's clock, 0 when nobody else is out.
+    inline std::uint32_t SinceAfterRescue(std::vector<OutSince>& out, std::vector<std::uint64_t> const& movedIds,
+                                          std::uint32_t nowMs)
+    {
+        std::uint32_t since = 0;
+        std::vector<OutSince> left;
+        for (OutSince const& o : out)
+        {
+            if (std::find(movedIds.begin(), movedIds.end(), o.id) != movedIds.end())
+                continue;
+            left.push_back(o);
+            if (since == 0 || nowMs - o.sinceMs > nowMs - since)
+                since = o.sinceMs;
+        }
+        out = std::move(left);
+        return since;
     }
 
     // Does the party's way lead through water: the anchor swims, or a stray (`strays`, from Strays)? The no-progress
@@ -214,9 +282,9 @@ namespace DcStrandedDecision
         return false;
     }
 
-    // The verdict. Returns recover=false (no strays) whenever the feature is off or the timeout disabled, or
-    // neither clock has run out: the no-progress clock (armed, no fight in the party, past the window; see the
-    // header comment) and the wait's own (kWaitBoundFactor).
+    // The verdict. Returns recover=false (no strays) whenever the feature is off or the timeout disabled, neither
+    // clock has run out, or no stray has itself been out for the window (IsTaken). The clocks: the no-progress clock
+    // (armed, no fight in the party, past the window; see the header comment) and the wait's own (kWaitBoundFactor).
     inline Result Decide(Inputs const& in, std::vector<Member> const& members)
     {
         Result r;
@@ -232,7 +300,9 @@ namespace DcStrandedDecision
         if (!stale && !waitedOut)
             return r;
 
-        r.strandedIdx = Strays(in, members);
+        for (std::size_t i = 0; i < members.size(); ++i)
+            if (IsTaken(members[i], in.maxSpread, in.gateSpread, in.noProgressTimeoutMs))
+                r.strandedIdx.push_back(static_cast<int>(i));
         r.recover = !r.strandedIdx.empty();
         r.byBound = r.recover && !stale;
         return r;

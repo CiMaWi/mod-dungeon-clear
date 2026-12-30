@@ -194,6 +194,13 @@
             "success": "dc-floor-rules: \\d+ passed, 0 failed"
         },
         {
+            "file": "dc-wait-place-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-wait-place-rules: \\d+ passed, 0 failed"
+        },
+        {
             "file": "dc-stand-rules-selftest.cpp",
             "includes": [
                 "src"

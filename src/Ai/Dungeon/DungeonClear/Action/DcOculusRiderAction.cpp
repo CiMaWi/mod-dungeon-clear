@@ -37,6 +37,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcOculusDriverDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcOculusFlightDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcOculusPlan.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcThrottle.h"
@@ -276,7 +277,7 @@ bool DungeonClearOculusRiderAction::Execute(Event /*event*/)
             if (PlayerbotAI* const mAI = GET_PLAYERBOT_AI(m))
                 if (mAI->GetMaster() == bot)
                     in.mastersOthers = true;
-            if (!m->IsAlive())
+            if (!m->IsAlive() || DcPartyState::WaitsByOrder(bot, m))
                 continue;
             ++in.othersAlive;
             if (m->GetVehicle())

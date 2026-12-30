@@ -33,6 +33,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcHorEscapeDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcHorWaveDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSuppressionTransit.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
@@ -171,7 +172,8 @@ namespace
         for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
         {
             Player* member = ref->GetSource();
-            if (!member || member == bot || member->GetMapId() != bot->GetMapId())
+            if (!member || member == bot || member->GetMapId() != bot->GetMapId() ||
+                DcPartyState::WaitsByOrder(bot, member))
                 continue;
 
             ++v.total;
@@ -782,7 +784,8 @@ namespace
                 for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
                 {
                     Player* m = ref->GetSource();
-                    if (!m || !m->IsAlive() || m->GetMapId() != bot->GetMapId())
+                    if (!m || !m->IsAlive() || m->GetMapId() != bot->GetMapId() ||
+                        (m != bot && DcPartyState::WaitsByOrder(bot, m)))
                         continue;
                     if ((m->GetPositionX() + m->GetPositionY()) - lkSum > 0.0f)
                         ++behind;

@@ -37,6 +37,8 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcOwnFight.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcOwnFightRules.h"
 #include "Ai/Dungeon/DungeonClear/Action/DcWipeActions.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyState.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcWaitPlaceRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
 #include "NewRpgAction.h"
 #include "Timer.h"
@@ -342,12 +344,25 @@ static bool ConflictsWithHealerHold(Player* bot, std::string const& name)
         });
 }
 
+// A bot told to "wait here" stays where it was left (DcWaitPlaceRules)
+static bool LeavesTheWaitingPlace(Player* bot, PlayerbotAI* botAI, AiObjectContext* context, std::string const& name)
+{
+    if (!DcWaitPlaceRules::Asks(name) || !DcPartyState::WaitsByOrder(bot, bot))
+        return false;
+    Player* const tank =
+        name == DcWaitPlaceRules::kAssistCamp ? context->GetValue<Player*>(DcKey::PartyTank)->Get() : nullptr;
+    return DcWaitPlaceRules::Refuses(name, true, tank ? bot->GetDistance(tank) : -1.0f, botAI->GetRange("spell"));
+}
+
 float DungeonClearMultiplier::GetValue(Action* action)
 {
     if (!action || !botAI || !bot)
         return 1.0f;
 
     std::string const& name = action->getName();
+
+    if (LeavesTheWaitingPlace(bot, botAI, context, name))
+        return 0.0f;
 
     if (ConflictsWithHealerHold(bot, name))
         return 0.0f;
@@ -571,6 +586,9 @@ float DungeonClearCombatMultiplier::GetValue(Action* action)
         return 1.0f;
 
     std::string const& name = action->getName();
+
+    if (LeavesTheWaitingPlace(bot, botAI, context, name))
+        return 0.0f;
 
     if (ConflictsWithHealerHold(bot, name))
         return 0.0f;

@@ -9,6 +9,7 @@
 #include "Ai/Awareness/Awareness.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRecord.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcHazard.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunStop.h"
@@ -522,7 +523,8 @@ namespace DcActionShared
         for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
         {
             Player* const member = ref->GetSource();
-            if (!member || !member->IsInWorld() || member->GetMap() != leader->GetMap() || !member->IsAlive())
+            if (!member || !member->IsInWorld() || member->GetMap() != leader->GetMap() || !member->IsAlive() ||
+                (member != leader && DcPartyState::WaitsByOrder(leader, member)))
                 continue;
             PlayerbotAI* const memberAI = GET_PLAYERBOT_AI(member);
             if (!PlayerbotAI::IsTank(member) && !PlayerbotAI::IsHeal(member))

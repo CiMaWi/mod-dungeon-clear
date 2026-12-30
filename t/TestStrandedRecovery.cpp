@@ -51,10 +51,11 @@ namespace
         return in;
     }
 
-    // Strand member `idx` at `dist` yards from the tank.
+    // Strand member `idx` at `dist` yards from the tank, out for as long as the window.
     void Strand(std::vector<Member>& p, std::size_t idx, float dist)
     {
         p[idx].distToTank = dist;
+        p[idx].outMs = StaleInputs().noProgressTimeoutMs;
     }
 }
 
@@ -126,6 +127,18 @@ TEST(DcStrandedRecoveryTest, ZeroTimeoutDisablesTheClock)
     std::vector<Member> party = BaseParty();
     Strand(party, 2, 60.0f);
     EXPECT_FALSE(Decide(in, party).recover);
+}
+
+// Groups-4 GD.12: the run's window is over, but this member has just fallen behind.
+TEST(DcStrandedRecoveryTest, AMemberThatJustFellBehindIsLeft)
+{
+    std::vector<Member> party = BaseParty();
+    Strand(party, 2, 60.0f);
+    Strand(party, 3, 30.0f);
+    party[3].outMs = 2000;
+    Result const r = Decide(StaleInputs(), party);
+    ASSERT_EQ(r.strandedIdx.size(), 1u);
+    EXPECT_EQ(r.strandedIdx[0], 2);
 }
 
 // --- the feature / combat gates ----------------------------------------------
