@@ -7,8 +7,8 @@
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonRosterBuilders.h"
 
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcEventStallRules.h"
 #include "AiObjectContext.h"
-#include "Creature.h"
 #include "GameObject.h"
 #include "GameObjectData.h"
 #include "Log.h"
@@ -51,8 +51,7 @@ namespace
     constexpr uint32 ULD_KEYSTONE  = 124371;
     constexpr uint32 ULD_SEAL_DOOR = 124372;
     constexpr uint32 ULD_IRONAYA   = 7228;
-    // Proximity gate to the antechamber; the GO/creature are co-loaded so this
-    // doubles as a grid-safety check.
+    // Proximity gate to the antechamber: the reach within which the seal door is looked for.
     constexpr float  ULD_SCAN      = 120.0f;
 
     // The Ironaya antechamber's clear centre — between the south entry ramp
@@ -106,13 +105,14 @@ namespace
     {
         std::optional<DungeonBossInfo> const next =
             context->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Get();
-        return next.has_value() && next->entry == ULD_IRONAYA &&
-               bot->FindNearestGameObject(ULD_SEAL_DOOR, ULD_SCAN) != nullptr;
+        return DcEventStallRules::DoorJudged(next.has_value() && next->entry == ULD_IRONAYA,
+                                             bot->FindNearestGameObject(ULD_SEAL_DOOR, ULD_SCAN) != nullptr);
     }
 
-    // Activation: due while the party is near the still-shut seal and Ironaya is
-    // present (always spawned, just sealed). Latches DONE on completion, and also
-    // reads false the instant the seal opens, so it fires exactly once.
+    // Activation: due while the party is near the still-shut seal and Ironaya's turn has come. It looks at the
+    // door only, as the judge does (dungeons-5 DN21): the creature behind it stands 15 yd farther, and asking for it
+    // too read "done" from inside the judge's circle. Latches DONE on completion, and also reads false the instant
+    // the seal opens, so it fires exactly once.
     bool UldamanIronayaSeal(Player* bot, AiObjectContext* context)
     {
         // Ordering guard. The seal antechamber's ClearRadius must not fire until
@@ -130,7 +130,6 @@ namespace
         bool const ironayaIsNext = next.has_value() && next->entry == ULD_IRONAYA;
 
         GameObject* seal = bot->FindNearestGameObject(ULD_SEAL_DOOR, ULD_SCAN);
-        Creature* ironaya = bot->FindNearestCreature(ULD_IRONAYA, ULD_SCAN, /*alive*/ true);
 
         // Throttled diagnostic: one line / 5s so a live run shows WHY the event
         // is/isn't due. Lands in DungeonClear.log. atomic because bot AI ticks run
@@ -142,21 +141,16 @@ namespace
         {
             lastLog = now;
             LOG_DEBUG("playerbots.dungeonclear",
-                      "[DC:{}] Uldaman Ironaya seal cond: seal={} state={} ironaya={} nextBoss={} ({})",
+                      "[DC:{}] Uldaman Ironaya seal cond: seal={} state={} nextBoss={} ({})",
                       bot->GetName(), seal ? "found" : "MISSING",
                       seal ? static_cast<int>(seal->GetGoState()) : -1,
-                      ironaya ? "present" : "no",
                       next.has_value() ? next->entry : 0,
                       ironayaIsNext ? "her turn" : "not yet");
         }
 
-        if (!ironayaIsNext)
-            return false;                            // earlier bosses still up
-        if (!seal)
-            return false;                            // not near the chamber yet
-        if (seal->GetGoState() != GO_STATE_READY)
-            return false;                            // already open -> done
-        return ironaya != nullptr;
+        // Not her turn, not near the chamber yet, or already open (done).
+        return DcEventStallRules::DoorDue(ironayaIsNext, seal != nullptr,
+                                          seal && seal->GetGoState() == GO_STATE_READY);
     }
 
     // --- Why the two altars below are ANCHORED, not CONDITIONAL --------------

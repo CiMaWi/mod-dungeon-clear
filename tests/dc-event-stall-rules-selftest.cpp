@@ -8,11 +8,16 @@
 // one, progress past the retried step releases the retry, a rewind's replay of earlier steps keeps it, and no step
 // gets a third attempt. Also the waits held outside the executor (dungeons WJ10): over generated orders of sights,
 // losses and fights each ends within its bound, and an escort that walks, fights or pauses never does. Run by the hub's
-// `node tools/selftests.js --repo <mod-dungeon-clear>` (tests/selftests.json).
+// `node tools/selftests.js --repo <mod-dungeon-clear>` (tests/selftests.json). Also the pairs of a conditional event's
+// condition and judge (dungeons-5 DN21), read from the event sources against the table below.
 #include <cstdint>
 #include <cstring>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <random>
+#include <regex>
+#include <set>
 #include <string>
 
 #include "Ai/Dungeon/DungeonClear/Util/DcEventStallRules.h"
@@ -31,6 +36,75 @@ void Check(bool ok, std::string const& what)
         ++failed;
         std::cout << "FAIL: " << what << "\n";
     }
+}
+
+// Every event with a judge of its own, and the one thing both its condition and its judge look at.
+struct Pair
+{
+    char const* file;
+    char const* condition;
+    char const* judge;
+    char const* looksAt;
+};
+
+Pair const kPairs[] = {
+    {"Uldaman", "UldamanIronayaSeal", "UldamanIronayaJudged", "the seal door, 120 yd"},
+    {"DireMaul", "GordokCourtyardDoor", "GordokCourtyardDoorFound", "the door, 25 yd"},
+    {"DireMaul", "GordokInnerDoor", "GordokInnerDoorFound", "the door, 25 yd"},
+    {"DireMaul", "CrescentDoorLower", "CrescentDoorLowerFound", "the door, 25 yd"},
+    {"DireMaul", "CrescentDoorUpper", "CrescentDoorUpperFound", "the door, 25 yd"},
+    {"ShadowfangKeep", "SfkSorcererGate", "SfkSorcererGateFound", "the gate, 60 yd; the boss map-wide"},
+    {"Stratholme", "StrTimmyGated", "StrTimmyCorner", "the corner: the condition asks the judge first"},
+    {"Arcatraz", "ArcEredarRoom", "ArcEredarRoomNear", "the room: judged 60 yd, its spawns within 14, searched 80"},
+};
+
+std::string EventSource(std::string const& name)
+{
+    std::string const self = __FILE__;
+    std::string const root = self.substr(0, self.find_last_of("/\\") + 1) + "../";
+    std::ifstream file(root + "src/Ai/Dungeon/DungeonClear/Data/Events/" + name + "Events.cpp");
+    return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+}
+
+void CheckPairs()
+{
+    std::regex const wired(R"(\.Conditional\(&(\w+)\)\s*\.JudgedFrom\(&(\w+)\))");
+    std::regex const judged(R"(\.JudgedFrom\()");
+    std::set<std::string> files;
+    for (Pair const& pair : kPairs)
+        files.insert(pair.file);
+
+    size_t found = 0;
+    for (std::string const& name : files)
+    {
+        std::string const source = EventSource(name);
+        Check(!source.empty(), name + ": the event source is read");
+        size_t pairs = 0;
+        for (std::sregex_iterator it(source.begin(), source.end(), wired), end; it != end; ++it, ++pairs)
+        {
+            bool listed = false;
+            for (Pair const& pair : kPairs)
+                listed = listed || (name == pair.file && (*it)[1] == pair.condition && (*it)[2] == pair.judge);
+            Check(listed, name + ": " + (*it)[1].str() + " / " + (*it)[2].str() + " is in the table");
+        }
+        size_t const judges = std::distance(std::sregex_iterator(source.begin(), source.end(), judged),
+                                            std::sregex_iterator());
+        Check(judges == pairs, name + ": every judge is wired beside its condition");
+        found += pairs;
+    }
+    Check(found == std::size(kPairs), "every pair of the table is wired");
+
+    // The door's condition looks at the door alone: no search for what stands behind it.
+    std::string const source = EventSource("Uldaman");
+    size_t const begin = source.find("bool UldamanIronayaSeal(Player* bot, AiObjectContext* context)\n    {");
+    size_t const end = source.find("\n    }\n", begin);
+    Check(begin != std::string::npos && end != std::string::npos, "the door's condition is found");
+    if (begin == std::string::npos || end == std::string::npos)
+        return;
+    std::string const body = source.substr(begin, end - begin);
+    Check(body.find("FindNearestCreature") == std::string::npos, "the door's condition asks for no creature");
+    Check(body.find("DoorDue(") != std::string::npos, "the door's condition is the rule's");
+    Check(source.find("DoorJudged(") != std::string::npos, "the door's judge is the rule's");
 }
 }  // namespace
 
@@ -69,6 +143,46 @@ int main()
             Check(step == look.expected, look.what);
             seenDue = seenDue || step == Sweep::Remember;
         }
+    }
+
+    CheckPairs();
+
+    // A door's event (dungeons-5 DN21). The party sees the door due, falls back to where the door is in reach and
+    // the creature behind it is not, comes back, and the door opens. {door found, door shut, creature in reach}.
+    {
+        using DcEventStallRules::Sweep;
+        struct Look
+        {
+            bool found;
+            bool shut;
+            bool creature;
+            Sweep expected;
+            Sweep mutant;  // due asks for the creature too
+            char const* what;
+        };
+        Look const looks[] = {
+            {false, false, false, Sweep::Leave, Sweep::Leave, "the door not yet found"},
+            {true, true, true, Sweep::Remember, Sweep::Remember, "the door found shut: due"},
+            {true, true, false, Sweep::Remember, Sweep::Done, "fallen back, the door still in reach: due"},
+            {false, false, false, Sweep::Leave, Sweep::Leave, "out of the door's reach: not done"},
+            {true, true, true, Sweep::Remember, Sweep::Remember, "back: due"},
+            {true, false, true, Sweep::Done, Sweep::Done, "the door found open: done"},
+        };
+        bool seenDue = false;
+        bool mutantSeenDue = false;
+        for (Look const& look : looks)
+        {
+            bool const judged = DcEventStallRules::DoorJudged(true, look.found);
+            bool const due = DcEventStallRules::DoorDue(true, look.found, look.shut);
+            Sweep const step = DcEventStallRules::OnSweep(due, seenDue, judged);
+            Check(step == look.expected, look.what);
+            seenDue = seenDue || step == Sweep::Remember;
+            Sweep const mutant = DcEventStallRules::OnSweep(due && look.creature, mutantSeenDue, judged);
+            Check(mutant == look.mutant, std::string("mutant: ") + look.what);
+            mutantSeenDue = mutantSeenDue || mutant == Sweep::Remember;
+        }
+        Check(!DcEventStallRules::DoorDue(false, true, true), "not the door's turn: not due");
+        Check(!DcEventStallRules::DoorJudged(false, true), "not the door's turn: not judged");
     }
 
     // The decision alone.
