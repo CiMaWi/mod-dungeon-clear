@@ -10,14 +10,14 @@
 #include <array>
 #include <string_view>
 
-// Which of the run's own actions a bot told to "wait here" does not take, since they walk it off its place (groups-4
-// GD.1). Stock's walks have their own rule for "stay". Not here, on purpose: the steps that save the bot (a hazard, a
+// Which actions a bot told to "wait here" does not take in a run, since they walk it off its place (groups-4 GD.1).
+// Stock's other walks have their own rule for "stay". Not here, on purpose: the steps that save the bot (a hazard, a
 // safe spot, an escape) and the way out, which ends the wait. Engine-free: tests/dc-wait-place-rules-selftest.cpp.
 namespace DcWaitPlaceRules
 {
     inline constexpr std::string_view kAssistCamp = "dungeon clear assist camp";
 
-    inline constexpr std::array<std::string_view, 20> kWalks = {
+    inline constexpr std::array<std::string_view, 21> kWalks = {
         // A member's
         "dungeon clear hold at camp",
         "dungeon clear stay at camp",
@@ -32,6 +32,8 @@ namespace DcWaitPlaceRules
         "dungeon clear hakkar suppressor",
         "dungeon clear hakkar flame",
         "dungeon clear hakkar loot blood",
+        // Stock's walk to a corpse or a chest, which knows no "stay". What lies at the bot's feet it still loots
+        "move to loot",
         // The leader's walks and pulls. They stand from the word on: the run's hold follows it only at the party's
         // next look
         "dungeon clear advance",

@@ -30,9 +30,15 @@ int main()
     };
 
     std::string const self = __FILE__;
-    std::ifstream file(self.substr(0, self.find_last_of("/\\") + 1) +
-                       "../src/Ai/Dungeon/DungeonClear/DungeonClearActionContext.h");
-    std::string const context{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    std::string const tests = self.substr(0, self.find_last_of("/\\") + 1);
+    // Stock's walk to the loot is an action of mod-playerbots, the module beside this one
+    std::string context;
+    for (char const* const path : {"../src/Ai/Dungeon/DungeonClear/DungeonClearActionContext.h",
+                                   "../../mod-playerbots/src/Ai/Base/ActionContext.h"})
+    {
+        std::ifstream file(tests + path);
+        context.append(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    }
     auto const exists = [&](std::string_view name)
     { return context.find("creators[\"" + std::string(name) + "\"]") != std::string::npos; };
 
@@ -49,6 +55,9 @@ int main()
     check(Refuses(kAssistCamp, true, 30.5f, 30.0f), "not one farther off");
     check(Refuses(kAssistCamp, true, -1.0f, 30.0f), "nor one without a tank");
     check(!Refuses(kAssistCamp, false, 100.0f, 30.0f), "any other bot goes to it");
+
+    check(Refuses("move to loot", true, 1.0f, 30.0f), "a waiting bot does not walk to a corpse");
+    check(!Asks("open loot"), "it loots the one it stands at");
 
     // What saves the bot, and the way out
     for (std::string_view const kept :
