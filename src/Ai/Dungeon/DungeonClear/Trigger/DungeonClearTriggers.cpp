@@ -1030,9 +1030,22 @@ bool DcLeaveFightTrigger::IsActive()
     // The combat engine without the flag holds it as well: a target it keeps
     bool const inFight = bot->IsInCombat() || botAI->GetState() == BOT_STATE_COMBAT;
     bool inReach = false;
+    // Struck is the member or anyone of its party in here: nobody walks away from a fight the others are in
+    auto const look = [&inReach](Player* member)
+    {
+        for (Unit* const attacker : member->getAttackers())
+            inReach = inReach || attacker->IsWithinMeleeRange(member) || attacker->HasUnitState(UNIT_STATE_CASTING);
+    };
     if (inFight)
-        for (Unit* const attacker : bot->getAttackers())
-            inReach = inReach || attacker->IsWithinMeleeRange(bot) || attacker->HasUnitState(UNIT_STATE_CASTING);
+    {
+        look(bot);
+        if (Group* const group = bot->GetGroup())
+            for (GroupReference* ref = group->GetFirstMember(); ref && !inReach; ref = ref->next())
+                if (Player* const member = ref->GetSource();
+                    member && member != bot && member->IsInWorld() && member->FindMap() == bot->FindMap() &&
+                    member->IsAlive())
+                    look(member);
+    }
     return DcExitRules::LetsGo(exit->held, inFight, inReach, bot->GetHealth(), getMSTime());
 }
 

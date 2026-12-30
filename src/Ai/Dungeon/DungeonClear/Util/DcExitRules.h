@@ -35,7 +35,7 @@ namespace DcExitRules
     }
 
     // A member in a fight gets no turn to leave (dungeons DN20): the ways out need it out of combat. When nobody has
-    // struck it for this long the fight only holds it, and it lets go. A fight that comes back without a blow is let
+    // struck it or its party for this long the fight only holds it, and it lets go. A fight that comes back without a blow is let
     // go at once.
     inline constexpr uint32_t kHeldMs = 5000;
 
@@ -46,7 +46,7 @@ namespace DcExitRules
         bool letGo = false;  // it let a fight go, and nobody has struck it since
     };
 
-    // One look of a leaving member. inReach: an attacker stands in reach of it or casts
+    // One look of a leaving member. inReach: an attacker of its party stands in reach of its victim or casts
     inline bool LetsGo(Held& held, bool inFight, bool inReach, uint32_t health, uint32_t nowMs)
     {
         bool const struck = inFight && (inReach || (held.sinceMs && health < held.health));

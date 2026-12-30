@@ -169,7 +169,8 @@ public:
     bool IsActive() override;
 };
 
-// A member that is to leave is held in a fight in which nobody strikes it (DcExitRules::LetsGo). Both engines.
+// A member that is to leave is held in a fight in which nobody strikes it or its party (DcExitRules::LetsGo). Both
+// engines.
 class DcLeaveFightTrigger : public Trigger
 {
 public:
