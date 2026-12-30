@@ -37,6 +37,8 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcOwnFight.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcOwnFightRules.h"
 #include "Ai/Dungeon/DungeonClear/Action/DcWipeActions.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyState.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcWaitPlaceRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
 #include "NewRpgAction.h"
 #include "Timer.h"
@@ -342,24 +344,14 @@ static bool ConflictsWithHealerHold(Player* bot, std::string const& name)
         });
 }
 
-// A bot told to "wait here" stays where it was left (groups-4 GD.1): none of the run's own walks takes it along. It
-// still joins a fight it reaches from there. Stock's walks have their own rule for "stay". The leader's walks and pulls
-// (the last six) stand from the word on: the run's hold follows it only at the party's next look.
+// A bot told to "wait here" stays where it was left (DcWaitPlaceRules)
 static bool LeavesTheWaitingPlace(Player* bot, PlayerbotAI* botAI, AiObjectContext* context, std::string const& name)
 {
-    bool const joins = name == "dungeon clear assist camp";
-    if (!joins && name != "dungeon clear hold at camp" && name != "dungeon clear stay at camp" &&
-        name != "dungeon clear assist camp combat" && name != "dungeon clear regroup combat" &&
-        name != "dungeon clear heal reposition" && name != "dungeon clear hand in" &&
-        name != "dungeon clear transit pack" && name != "dungeon clear razorgore camp" &&
-        name != "dungeon clear oc rider" && name != "dungeon clear advance" && name != "dungeon clear pull" &&
-        name != "dungeon clear engage trash" && name != "dungeon clear engage boss" &&
-        name != "dungeon clear room clear" && name != "dungeon clear objective arrive")
+    if (!DcWaitPlaceRules::Asks(name) || !DcPartyState::WaitsByOrder(bot, bot))
         return false;
-    if (!DcPartyState::WaitsByOrder(bot, bot))
-        return false;
-    Player* const tank = joins ? context->GetValue<Player*>(DcKey::PartyTank)->Get() : nullptr;
-    return !tank || bot->GetDistance(tank) > botAI->GetRange("spell");
+    Player* const tank =
+        name == DcWaitPlaceRules::kAssistCamp ? context->GetValue<Player*>(DcKey::PartyTank)->Get() : nullptr;
+    return DcWaitPlaceRules::Refuses(name, true, tank ? bot->GetDistance(tank) : -1.0f, botAI->GetRange("spell"));
 }
 
 float DungeonClearMultiplier::GetValue(Action* action)
