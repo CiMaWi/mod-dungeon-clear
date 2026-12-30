@@ -114,6 +114,9 @@ struct DcApproachState
     DcWalkHoldRules::Walk walkHold;   // to a creature
     DcWalkHoldRules::Walk routeHold;  // along the route to the next boss
     DcWalkHoldRules::Asides walkAsides;
+    // The driver's last order the movement layer hears (DcWayPull::Heard): when the driver last asked, and the launch
+    uint32 wayAskedMs = 0;
+    uint32 wayLaunch = 0;
     // The boss whose engage walk-in stock refused, since when (getMSTime, 0 = not
     // refused) and the latest refusal — a refusal that lapses restarts the window.
     // See DungeonClearMath::ShouldTagBossFromStandoff.

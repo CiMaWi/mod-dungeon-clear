@@ -6,6 +6,8 @@
 #ifndef _PLAYERBOT_DCWAYPULL_H
 #define _PLAYERBOT_DCWAYPULL_H
 
+#include "Define.h"
+
 class AiObjectContext;
 class ObjectGuid;
 class Player;
@@ -18,6 +20,11 @@ namespace DcWayPull
     // Each rung that walks the leader calls it before it picks its target (advance, the pull, every EngageDirect): a
     // blocked walk's answer is taken and decided, and the creatures kept are named to the movement layer again. O(kept)
     void Step(PlayerbotAI* botAI, AiObjectContext* context);
+
+    // After a walk's accepted order (DcMoveTo, SplinePath): a bot that drives, one that ran Step within kDriverAsksMs,
+    // hears whether the movement layer finds no way round for it. Another member's give-up is nobody's. O(1)
+    void Heard(PlayerbotAI* botAI);
+    inline constexpr uint32 kDriverAsksMs = 60000;
 
     // The walk-in the movement layer leads for the leader (DcWalkHoldRules): its target, alive and still to be fought,
     // renewed for the layer and for Advance's yield; nullptr where none is led. One whose target is gone is ended

@@ -85,6 +85,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcSocialQuarantine.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTickMemo.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcWayPull.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearTuning.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearUtil.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
@@ -1111,6 +1112,8 @@ bool DcMovementAction::DcMoveTo(uint32 mapId, float x, float y, float z, bool id
 
     bool const moved = MoveTo(mapId, x, y, destZ, idle, react, normal_only, exact_waypoint, priority, lessDelay,
                               backwards);
+    if (moved)
+        DcWayPull::Heard(botAI);
 
     // NO RETRY ON REFUSAL. This seam used to re-issue a refused move as an
     // exact_waypoint, to defeat a pre-#2747 stock bug (SearchForBestPath seeded

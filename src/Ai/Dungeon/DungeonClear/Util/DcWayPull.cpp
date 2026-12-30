@@ -270,12 +270,23 @@ bool DcWayPull::EndGrownWalk(PlayerbotAI* botAI, AiObjectContext* context, Unit*
     return true;
 }
 
+void DcWayPull::Heard(PlayerbotAI* botAI)
+{
+    if (!botAI || !botAI->GetAiObjectContext())
+        return;
+    DcApproachState& appr = ApproachOf(botAI->GetAiObjectContext());
+    if (appr.wayAskedMs && getMSTimeDiff(appr.wayAskedMs, getMSTime()) <= kDriverAsksMs)
+        appr.wayLaunch = DcWalkGoal::Hear(botAI);
+}
+
 void DcWayPull::Step(PlayerbotAI* botAI, AiObjectContext* context)
 {
     if (!botAI || !context)
         return;
+    DcApproachState& asked = ApproachOf(context);
+    asked.wayAskedMs = std::max<uint32>(getMSTime(), 1);
     std::vector<ObjectGuid> by;
-    if (DcWalkGoal::TakeBlocked(botAI, by))
+    if (DcWalkGoal::WalkBlocked(botAI, asked.wayLaunch, by))
     {
         if (!by.empty())
             Take(botAI, context, by);
