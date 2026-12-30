@@ -65,10 +65,10 @@ namespace
         float x = 0.0f, y = 0.0f;
     };
 
-    void ClearHop(DcRunState& st)
+    void ClearHop(DcOwnState& mine)
     {
-        st.ironHallHopMs = 0;
-        st.ironHallStillMs = 0;
+        mine.ironHallHopMs = 0;
+        mine.ironHallStillMs = 0;
     }
 
     // Resolves the rung and STORES THE LATCH, so the trigger and the action agree
@@ -79,10 +79,10 @@ namespace
         if (!bot || !botAI || bot->isDead() || bot->GetMapId() != B::MAP_ID)
             return v;
 
-        DcRunState& st = DcRun::Of(botAI);
+        DcOwnState& mine = DcRun::Own(botAI);
         if (!DcIronHall::InHall(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()))
         {
-            ClearHop(st);
+            ClearHop(mine);
             return v;
         }
 
@@ -91,22 +91,22 @@ namespace
         Player* tank = botAI->GetAiObjectContext()->GetValue<Player*>(DcKey::PartyTank)->Get();
         if (!tank)
         {
-            ClearHop(st);
+            ClearHop(mine);
             return v;
         }
 
         // A hop in flight keeps the tick until it lands.
-        if (st.ironHallHopMs)
+        if (mine.ironHallHopMs)
         {
-            if (bot->GetExactDist2d(st.ironHallHopX, st.ironHallHopY) > HOP_ARRIVE &&
-                GetMSTimeDiffToNow(st.ironHallHopMs) < HOP_MAX_MS)
+            if (bot->GetExactDist2d(mine.ironHallHopX, mine.ironHallHopY) > HOP_ARRIVE &&
+                GetMSTimeDiffToNow(mine.ironHallHopMs) < HOP_MAX_MS)
             {
                 v.travel = true;
-                v.x = st.ironHallHopX;
-                v.y = st.ironHallHopY;
+                v.x = mine.ironHallHopX;
+                v.y = mine.ironHallHopY;
                 return v;
             }
-            ClearHop(st);
+            ClearHop(mine);
         }
 
         DcIronHall::Inputs in;
@@ -157,7 +157,7 @@ namespace
         DcIronHall::Verdict const verdict = DcIronHall::Decide(in);
         if (!verdict.hop)
         {
-            st.ironHallStillMs = 0;
+            mine.ironHallStillMs = 0;
             return v;
         }
 
@@ -165,16 +165,16 @@ namespace
         // redirect (a spline ending in the fire) needs no grace — it is moving.
         if (!verdict.redirect)
         {
-            if (!st.ironHallStillMs)
-                st.ironHallStillMs = getMSTime();
-            if (GetMSTimeDiffToNow(st.ironHallStillMs) < STILL_GRACE_MS)
+            if (!mine.ironHallStillMs)
+                mine.ironHallStillMs = getMSTime();
+            if (GetMSTimeDiffToNow(mine.ironHallStillMs) < STILL_GRACE_MS)
                 return v;
         }
 
-        st.ironHallStillMs = 0;
-        st.ironHallHopX = verdict.spot.x;
-        st.ironHallHopY = verdict.spot.y;
-        st.ironHallHopMs = getMSTime();
+        mine.ironHallStillMs = 0;
+        mine.ironHallHopX = verdict.spot.x;
+        mine.ironHallHopY = verdict.spot.y;
+        mine.ironHallHopMs = getMSTime();
         v.travel = true;
         v.fresh = true;
         v.verdict = verdict;
@@ -221,7 +221,7 @@ bool DungeonClearIronHallSafeSpotAction::Execute(Event /*event*/)
                   /*react*/ false, /*normal_only*/ false, /*exact_waypoint*/ false,
                   MovementPriority::MOVEMENT_COMBAT))
     {
-        st.ironHallHopMs = 0;
+        DcRun::Own(botAI).ironHallHopMs = 0;
         return false;
     }
 
@@ -244,7 +244,7 @@ bool DcIronHallHoldsFollow(Player* bot, PlayerbotAI* botAI, Player* tank)
     if (!DcIronHall::InHall(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()))
         return false;
     // A hop in flight: the follow must not turn it round.
-    if (DcRun::Of(botAI).ironHallHopMs)
+    if (DcRun::Own(botAI).ironHallHopMs)
         return true;
     return DcIronHall::HoldFollow(bot->GetPositionX(), bot->GetPositionY(),
                                   tank->GetPositionX(), tank->GetPositionY());

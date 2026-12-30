@@ -8,16 +8,19 @@
 
 #include "AiObjectContext.h"
 #include "PlayerbotAI.h"
+#include "Ai/Dungeon/DungeonClear/DcOwnState.h"
 #include "Ai/Dungeon/DungeonClear/DcRunState.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 
-// Typed accessor for the leader-owned DcRunState value. Every read/write of the
+// Typed accessor for the run's state (DcRunState). It answers with the run of the instance (Util/DcRecord.h) for the
+// run's driver standing in it, and for everybody else, a driver outside too, with the bot's own switched-off state.
+// Ask it of a bot on the caller's map only; DcRecord has the questions for a driver outside.
+// Every read/write of the
 // run-level facts (enabled, paused, the pause cluster, the selected-boss override,
 // the leader-fight latches) goes through DcRun::Of instead of string-fishing the
 // value by hand, so a cross-bot read reaches the leader's run state by a single
 // well-named call rather than `leaderCtx->GetValue<DcRunState&>("...")->Get()`
-// scattered at every site. Header-only inline; the underlying value is registered
-// by DungeonClearValueContext like every other DC value.
+// scattered at every site.
 namespace DcRun
 {
     inline DcRunState& Of(AiObjectContext* ctx)
@@ -28,6 +31,17 @@ namespace DcRun
     inline DcRunState& Of(PlayerbotAI* botAI)
     {
         return Of(botAI->GetAiObjectContext());
+    }
+
+    // The asking bot's own part of the run (DcOwnState): always this bot's own value.
+    inline DcOwnState& Own(AiObjectContext* ctx)
+    {
+        return ctx->GetValue<DcOwnState&>(DcKey::OwnState)->Get();
+    }
+
+    inline DcOwnState& Own(PlayerbotAI* botAI)
+    {
+        return Own(botAI->GetAiObjectContext());
     }
 
     // Is this a raid run? Reads the caller's own run state — meaningful on the

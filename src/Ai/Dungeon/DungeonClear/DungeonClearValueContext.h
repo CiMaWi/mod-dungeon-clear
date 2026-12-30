@@ -36,6 +36,7 @@ public:
         creators[DcKey::NextDungeonBoss] = &DungeonClearValueContext::next_dungeon_boss;
         creators[DcKey::LiveBoss] = &DungeonClearValueContext::dungeon_clear_live_boss;
         creators[DcKey::RunState] = &DungeonClearValueContext::dungeon_clear_run_state;
+        creators[DcKey::OwnState] = &DungeonClearValueContext::dungeon_clear_own_state;
         creators[DcKey::Skipped] = &DungeonClearValueContext::dungeon_clear_skipped;
         creators[DcKey::ClearedAnchors] = &DungeonClearValueContext::dungeon_clear_cleared_anchors;
         creators[DcKey::SeenBosses] = &DungeonClearValueContext::dungeon_clear_seen_bosses;
@@ -93,6 +94,7 @@ private:
     static UntypedValue* next_dungeon_boss(PlayerbotAI* ai) { return new NextDungeonBossValue(ai); }
     static UntypedValue* dungeon_clear_live_boss(PlayerbotAI* ai) { return new DungeonClearLiveBossValue(ai); }
     static UntypedValue* dungeon_clear_run_state(PlayerbotAI* ai) { return new DungeonClearRunStateValue(ai); }
+    static UntypedValue* dungeon_clear_own_state(PlayerbotAI* ai) { return new DungeonClearOwnStateValue(ai); }
     static UntypedValue* dungeon_clear_skipped(PlayerbotAI* ai) { return new DungeonClearSkippedValue(ai); }
     static UntypedValue* dungeon_clear_cleared_anchors(PlayerbotAI* ai) { return new DungeonClearClearedAnchorsValue(ai); }
     static UntypedValue* dungeon_clear_seen_bosses(PlayerbotAI* ai) { return new DungeonClearSeenBossesValue(ai); }

@@ -15,6 +15,7 @@
 #include "Map.h"
 #include "Player.h"
 #include "Playerbots.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRecord.h"
 #include "Ai/Dungeon/DungeonClear/Data/DcNavPenaltyRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonWingRegistry.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
@@ -161,9 +162,11 @@ DungeonWing const* DcRunWing::Resolve(Player* bot)
     uint32 const instanceId = bot->GetMap()->GetInstanceId();
     Player* holder = LatchHolder(bot);
     PlayerbotAI* holderAI = holder ? GET_PLAYERBOT_AI(holder) : nullptr;
-    if (holderAI)
+    // The run's own latch first: its driver may be on its way back, and then the holder is another
+    DcRunState const* const run = DcRecord::RunHere(bot);
+    if (run || holderAI)
     {
-        Latch const& latch = DcRun::Of(holderAI).runWing;
+        Latch const& latch = run ? run->runWing : DcRun::Of(holderAI).runWing;
         if (Holds(latch, instanceId))
             if (DungeonWing const* wing = DungeonWingRegistry::FindWing(*layout, latch.token))
                 return wing;

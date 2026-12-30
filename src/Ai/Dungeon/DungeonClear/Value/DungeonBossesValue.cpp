@@ -320,7 +320,9 @@ std::vector<DungeonBossInfo> DungeonBossesValue::AllWings(Player* bot)
     return SnapAll(bot->GetMap(), BuildRoster(bot));
 }
 
-std::vector<DungeonBossInfo> DungeonBossesValue::Calculate()
+std::vector<DungeonBossInfo> DungeonBossesValue::Calculate() { return Of(bot); }
+
+std::vector<DungeonBossInfo> DungeonBossesValue::Of(Player* bot)
 {
     if (!bot || !bot->IsInWorld())
         return {};

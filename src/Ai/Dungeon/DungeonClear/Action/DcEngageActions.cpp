@@ -3151,7 +3151,7 @@ void DcActionShared::BeginLeaving(Player* driver, uint32 door, bool chooseDoor, 
         exit->instanceId = map->GetInstanceId();
         exit->sinceMs = now;
         exit->runDoor = door;
-        DcRun::Of(memberAI).exit = std::move(exit);
+        DcRun::Own(memberAI).exit = std::move(exit);
         ++leaving;
     }
     LOG_INFO("playerbots.dungeonclear", "[DC:{}] run done: {} member(s) leave the instance by exit trigger {}",
@@ -3420,7 +3420,7 @@ bool DungeonClearDisableOnClearedAction::Execute(Event /*event*/)
 
 bool DungeonClearLeaveInstanceAction::Execute(Event /*event*/)
 {
-    DcRunState& rs = DcRun::Of(context);
+    DcOwnState& rs = DcRun::Own(context);
     DcExitWalk* const exit = rs.exit.get();
     if (!exit)
         return false;
@@ -3534,7 +3534,7 @@ void DungeonClearLeaveInstanceAction::Decide(DcExitWalk& exit, uint32 now)
              ready ? "ready" : "not ready", exit.way == DcExitRules::Way::Hearth ? "hearth" : "walk");
 }
 
-bool DungeonClearLeaveInstanceAction::Hearth(DcRunState& rs, DcExitWalk& exit, uint32 now)
+bool DungeonClearLeaveInstanceAction::Hearth(DcOwnState& rs, DcExitWalk& exit, uint32 now)
 {
     if (exit.hearthCastMs)
     {
@@ -3592,7 +3592,7 @@ bool DungeonClearLeaveInstanceAction::Hearth(DcRunState& rs, DcExitWalk& exit, u
     }
 }
 
-bool DungeonClearLeaveInstanceAction::Walk(DcRunState& rs, DcExitWalk& exit, uint32 now)
+bool DungeonClearLeaveInstanceAction::Walk(DcOwnState& rs, DcExitWalk& exit, uint32 now)
 {
     AreaTrigger const* const at = exit.triggerId ? sObjectMgr->GetAreaTrigger(exit.triggerId) : nullptr;
     if (!at)
@@ -3685,7 +3685,7 @@ bool DungeonClearLeaveInstanceAction::Walk(DcRunState& rs, DcExitWalk& exit, uin
     return DcMoveTo(exit.map, at->x, at->y, at->z) || bot->isMoving();
 }
 
-bool DungeonClearLeaveInstanceAction::GiveUp(DcRunState& rs, char const* why)
+bool DungeonClearLeaveInstanceAction::GiveUp(DcOwnState& rs, char const* why)
 {
     LOG_INFO("playerbots.dungeonclear", "[DC:{}] leaving the instance: gives up ({}), stays inside", bot->GetName(),
              why);

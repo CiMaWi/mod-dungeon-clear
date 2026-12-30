@@ -146,14 +146,14 @@ namespace
 
     // Plan this member's leg when the party's leg changes (or after a nudge /
     // pad-centre fallback cleared it), from wherever its drake is now.
-    void EnsureLeg(Player* bot, Unit* base, DcRunState& st, DcOculusPlanView const& plan, uint32 lane,
+    void EnsureLeg(Player* bot, Unit* base, DcRunState& st, DcOwnState& mine, DcOculusPlanView const& plan, uint32 lane,
                    uint32 now)
     {
         uint8 const kind = plan.hover ? 2 : 1;
-        if (st.ocLegCount && st.ocLegSeq == plan.legSeq && st.ocLegDest == plan.dest && st.ocLegPhase == kind)
+        if (mine.ocLegCount && mine.ocLegSeq == plan.legSeq && mine.ocLegDest == plan.dest && mine.ocLegPhase == kind)
             return;
 
-        bool const padCentre = st.ocLegSeq == plan.legSeq && st.ocLegDest == plan.dest && st.ocLegPadCentre;
+        bool const padCentre = mine.ocLegSeq == plan.legSeq && mine.ocLegDest == plan.dest && mine.ocLegPadCentre;
         Vec const start = PosOf(base);
         uint8 const src = DcOculusFlight::IslandOf(start.x, start.y, start.z);
         Map const* const map = bot->GetMap();
@@ -161,24 +161,24 @@ namespace
         DcOculusFlight::LegPlan const leg =
             DcOculusFlight::PlanLeg(start, src, plan.dest, padCentre ? 0 : lane, !plan.hover, los);
 
-        st.ocLegSeq = plan.legSeq;
-        st.ocLegDest = plan.dest;
-        st.ocLegPhase = kind;
-        st.ocLegPadCentre = padCentre;
-        st.ocLegCount = leg.count;
-        st.ocLegCursor = 0;
+        mine.ocLegSeq = plan.legSeq;
+        mine.ocLegDest = plan.dest;
+        mine.ocLegPhase = kind;
+        mine.ocLegPadCentre = padCentre;
+        mine.ocLegCount = leg.count;
+        mine.ocLegCursor = 0;
         for (uint8 i = 0; i < leg.count; ++i)
         {
-            st.ocLegWp[i * 3] = leg.wp[i].x;
-            st.ocLegWp[i * 3 + 1] = leg.wp[i].y;
-            st.ocLegWp[i * 3 + 2] = leg.wp[i].z;
+            mine.ocLegWp[i * 3] = leg.wp[i].x;
+            mine.ocLegWp[i * 3 + 1] = leg.wp[i].y;
+            mine.ocLegWp[i * 3 + 2] = leg.wp[i].z;
         }
-        st.ocLegArrivedMs = 0;
-        st.ocProgressMs = now ? now : 1;
-        st.ocProgressX = start.x;
-        st.ocProgressY = start.y;
-        st.ocProgressZ = start.z;
-        st.ocStallReissued = false;
+        mine.ocLegArrivedMs = 0;
+        mine.ocProgressMs = now ? now : 1;
+        mine.ocProgressX = start.x;
+        mine.ocProgressY = start.y;
+        mine.ocProgressZ = start.z;
+        mine.ocStallReissued = false;
         st.ClearThrottle(DcThrottle::OcMoveIssue);
 
         OcSite const& d = SiteRow(plan.dest);
@@ -195,21 +195,21 @@ namespace
                      bot->GetName(), d.name, start.x, start.y, start.z, lane);
     }
 
-    DcOculusFlight::LegPlan StoredLeg(DcRunState const& st)
+    DcOculusFlight::LegPlan StoredLeg(DcOwnState const& mine)
     {
         DcOculusFlight::LegPlan p;
-        p.count = std::min<uint8>(st.ocLegCount, DcOculusFlight::kMaxWaypoints);
+        p.count = std::min<uint8>(mine.ocLegCount, DcOculusFlight::kMaxWaypoints);
         for (uint8 i = 0; i < p.count; ++i)
-            p.wp[i] = { st.ocLegWp[i * 3], st.ocLegWp[i * 3 + 1], st.ocLegWp[i * 3 + 2] };
+            p.wp[i] = { mine.ocLegWp[i * 3], mine.ocLegWp[i * 3 + 1], mine.ocLegWp[i * 3 + 2] };
         return p;
     }
 
-    void LogVerdict(Player* bot, DcRunState& st, DcOculusRider::Inputs const& in, RiderAction a,
+    void LogVerdict(Player* bot, DcOwnState& mine, DcOculusRider::Inputs const& in, RiderAction a,
                     ColourRow const& colour, uint32 lane)
     {
-        if (st.ocRiderAction == static_cast<uint8>(a))
+        if (mine.ocRiderAction == static_cast<uint8>(a))
             return;
-        st.ocRiderAction = static_cast<uint8>(a);
+        mine.ocRiderAction = static_cast<uint8>(a);
         if (a == RiderAction::None)
             return;
         LOG_INFO("playerbots.dungeonclear",
@@ -244,6 +244,7 @@ bool DungeonClearOculusRiderAction::Execute(Event /*event*/)
         return true;
 
     DcRunState& st = DcRun::Of(context);
+    DcOwnState& mine = DcRun::Own(context);
     uint32 const now = getMSTime();
     ColourRow const& colour = MyColour(bot);
     uint32 const lane = OculusLaneOf(bot);
@@ -264,7 +265,7 @@ bool DungeonClearOculusRiderAction::Execute(Event /*event*/)
     // kernel's Inputs). GetMaster() is whatever stock reads, so ask it the same way.
     if (Player* const master = botAI->GetMaster())
         in.masterMounted = master != bot && master->GetVehicleBase() != nullptr;
-    in.masterWaitSinceMs = st.ocMasterWaitSinceMs;
+    in.masterWaitSinceMs = mine.ocMasterWaitSinceMs;
     if (Group* const group = bot->GetGroup())
     {
         for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
@@ -302,9 +303,9 @@ bool DungeonClearOculusRiderAction::Execute(Event /*event*/)
         // asked for — the drake died or despawned, or something ejected the rider.
         // Live (the central ring): a rider lost its drake mid-leg and died on foot
         // under a mounted master, and nothing said why.
-        if (!st.ocBaseGuid.IsEmpty())
+        if (!mine.ocBaseGuid.IsEmpty())
         {
-            Creature* const drake = ObjectAccessor::GetCreature(*bot, st.ocBaseGuid);
+            Creature* const drake = ObjectAccessor::GetCreature(*bot, mine.ocBaseGuid);
             Vec snap;
             bool const onMesh = DcFlightLeg::SnapOnMesh(bot->GetMap(), self.x, self.y, self.z, snap);
             LOG_WARN("playerbots.dungeonclear",
@@ -316,15 +317,16 @@ bool DungeonClearOculusRiderAction::Execute(Event /*event*/)
                      drake ? static_cast<uint32>(drake->GetHealthPct()) : 0,
                      static_cast<uint32>(bot->GetHealthPct()), bot->getAttackers().size());
         }
-        if (st.ocLegCount || !st.ocBaseGuid.IsEmpty())
+        if (mine.ocLegCount || !mine.ocBaseGuid.IsEmpty())
         {
-            st.ClearOcLeg();
-            st.ocBaseGuid.Clear();
+            mine.ClearOcLeg();
+            st.ClearThrottle(DcThrottle::OcMoveIssue);
+            mine.ocBaseGuid.Clear();
         }
         in.hasEssence = bot->HasItemCount(colour.essence, 1);
         in.essenceOnCooldown = DcCooldown::Has(bot, colour.callSpell, colour.essence);
-        in.mountIssuedMs = st.ocMountIssuedMs;
-        in.essenceWaitSinceMs = st.ocEssenceWaitSinceMs;
+        in.mountIssuedMs = mine.ocMountIssuedMs;
+        in.essenceWaitSinceMs = mine.ocEssenceWaitSinceMs;
         if (!in.hasEssence && in.island == SITE_R1_GIVERS)
         {
             giver = bot->FindNearestCreature(colour.giver, GIVER_SCAN, /*alive*/ true);
@@ -336,7 +338,7 @@ bool DungeonClearOculusRiderAction::Execute(Event /*event*/)
     }
     else
     {
-        st.ocMountIssuedMs = 0;
+        mine.ocMountIssuedMs = 0;
         if (base)
         {
             in.onOcDrake = true;
@@ -362,28 +364,28 @@ bool DungeonClearOculusRiderAction::Execute(Event /*event*/)
                                      plan.phase == DcOculusDriver::Phase::Eregos;
             if (flyingPhase && plan.dest != SITE_NONE)
             {
-                EnsureLeg(bot, base, st, plan, lane, now);
-                DcOculusFlight::LegPlan const leg = StoredLeg(st);
-                step = DcOculusFlight::Advance(b, leg, st.ocLegCursor);
-                st.ocLegCursor = step.cursor;
+                EnsureLeg(bot, base, st, mine, plan, lane, now);
+                DcOculusFlight::LegPlan const leg = StoredLeg(mine);
+                step = DcOculusFlight::Advance(b, leg, mine.ocLegCursor);
+                mine.ocLegCursor = step.cursor;
                 in.legArrived = step.arrived;
 
                 // Progress on the BASE. A drake holding for a picket is not stalled.
-                float const moved = DcOculusFlight::Dist3d(b, { st.ocProgressX, st.ocProgressY, st.ocProgressZ });
-                if (in.baseInCombat || in.legArrived || !st.ocProgressMs || moved >= LEG_PROGRESS_YD)
+                float const moved = DcOculusFlight::Dist3d(b, { mine.ocProgressX, mine.ocProgressY, mine.ocProgressZ });
+                if (in.baseInCombat || in.legArrived || !mine.ocProgressMs || moved >= LEG_PROGRESS_YD)
                 {
-                    st.ocProgressMs = now ? now : 1;
-                    st.ocProgressX = b.x;
-                    st.ocProgressY = b.y;
-                    st.ocProgressZ = b.z;
+                    mine.ocProgressMs = now ? now : 1;
+                    mine.ocProgressX = b.x;
+                    mine.ocProgressY = b.y;
+                    mine.ocProgressZ = b.z;
                     if (moved >= LEG_PROGRESS_YD)
-                        st.ocStallReissued = false;
+                        mine.ocStallReissued = false;
                 }
-                in.legStalled = DcOculusFlight::Stalled(now, st.ocProgressMs);
-                in.stallReissued = st.ocStallReissued;
+                in.legStalled = DcOculusFlight::Stalled(now, mine.ocProgressMs);
+                in.stallReissued = mine.ocStallReissued;
                 in.landed = !plan.hover && DcFlightLeg::BaseLanded(base, plan.dest);
-                in.atPadCentre = lane == 0 || st.ocLegPadCentre;
-                in.arrivedSinceMs = st.ocLegArrivedMs;
+                in.atPadCentre = lane == 0 || mine.ocLegPadCentre;
+                in.arrivedSinceMs = mine.ocLegArrivedMs;
             }
 
             GuardDrakeTarget(bot, context, st, eregos);
@@ -391,10 +393,10 @@ bool DungeonClearOculusRiderAction::Execute(Event /*event*/)
     }
 
     DcOculusRider::Verdict const v = DcOculusRider::Decide(in);
-    st.ocLegArrivedMs = in.legArrived ? v.arrivedSinceMs : 0;
-    st.ocMasterWaitSinceMs = v.masterWaitSinceMs;
-    st.ocEssenceWaitSinceMs = v.essenceWaitSinceMs;
-    LogVerdict(bot, st, in, v.action, colour, lane);
+    mine.ocLegArrivedMs = in.legArrived ? v.arrivedSinceMs : 0;
+    mine.ocMasterWaitSinceMs = v.masterWaitSinceMs;
+    mine.ocEssenceWaitSinceMs = v.essenceWaitSinceMs;
+    LogVerdict(bot, mine, in, v.action, colour, lane);
 
     // A picket has the drake mid-leg: stop and hover where it is, so `occ drake
     // attack` casts from a still base (CastVehicleSpell cancels a cast on a moving
@@ -402,7 +404,7 @@ bool DungeonClearOculusRiderAction::Execute(Event /*event*/)
     // stops a drake (DcOculusRider::HoldsForPicket).
     if (base && DcOculusRider::HoldsForPicket(in) && base->isMoving() && v.action == RiderAction::None &&
         !in.eregosEngaged)
-        DcFlightLeg::MoveBase(bot, base, st, base->GetPositionX(), base->GetPositionY(), base->GetPositionZ());
+        DcFlightLeg::MoveBase(bot, base, st, mine, base->GetPositionX(), base->GetPositionY(), base->GetPositionZ());
 
     switch (v.action)
     {
@@ -489,7 +491,7 @@ bool DungeonClearOculusRiderAction::Execute(Event /*event*/)
             SpellCastTargets targets;
             targets.SetUnitTarget(bot);
             bot->CastItemUseSpell(item, targets, 0, 0);
-            st.ocMountIssuedMs = now ? now : 1;
+            mine.ocMountIssuedMs = now ? now : 1;
             LOG_INFO("playerbots.dungeonclear",
                      "[DC:{}] DcOc mount colour={} phase={} site={} lane={}",
                      bot->GetName(), colour.name, DcOculusDriver::PhaseName(plan.phase),
@@ -505,21 +507,21 @@ bool DungeonClearOculusRiderAction::Execute(Event /*event*/)
         case RiderAction::Fly:
             if (!base || step.arrived)
                 return false;
-            return DcFlightLeg::MoveBase(bot, base, st, step.target.x, step.target.y, step.target.z) ==
+            return DcFlightLeg::MoveBase(bot, base, st, mine, step.target.x, step.target.y, step.target.z) ==
                    DcFlightLeg::Move::Issued;
 
         case RiderAction::Reissue:
             if (!base || step.arrived)
                 return false;
-            st.ocStallReissued = true;
-            st.ocProgressMs = now ? now : 1;
+            mine.ocStallReissued = true;
+            mine.ocProgressMs = now ? now : 1;
             st.ClearThrottle(DcThrottle::OcMoveIssue);
             LOG_WARN("playerbots.dungeonclear",
                      "[DC:{}] DcOc WARN leg stalled: the drake has not moved {:.0f}yd in {}s — re-issuing "
                      "({:.1f}, {:.1f}, {:.1f})",
                      bot->GetName(), LEG_PROGRESS_YD, LEG_STALL_MS / 1000, step.target.x, step.target.y,
                      step.target.z);
-            return DcFlightLeg::MoveBase(bot, base, st, step.target.x, step.target.y, step.target.z) ==
+            return DcFlightLeg::MoveBase(bot, base, st, mine, step.target.x, step.target.y, step.target.z) ==
                    DcFlightLeg::Move::Issued;
 
         case RiderAction::Nudge:
@@ -527,20 +529,20 @@ bool DungeonClearOculusRiderAction::Execute(Event /*event*/)
                 return false;
             // Never dismount in the air. Climb clear of whatever holds the drake and
             // re-plan the leg from there next tick.
-            st.ocLegCount = 0;
-            st.ocStallReissued = false;
-            st.ocProgressMs = now ? now : 1;
+            mine.ocLegCount = 0;
+            mine.ocStallReissued = false;
+            mine.ocProgressMs = now ? now : 1;
             st.ClearThrottle(DcThrottle::OcMoveIssue);
             LOG_WARN("playerbots.dungeonclear",
                      "[DC:{}] DcOc WARN leg still stalled after a re-issue and not over mesh — climbing 10yd "
                      "and re-planning (never dismounting in the air)",
                      bot->GetName());
-            return DcFlightLeg::MoveBase(bot, base, st, base->GetPositionX(), base->GetPositionY(),
+            return DcFlightLeg::MoveBase(bot, base, st, mine, base->GetPositionX(), base->GetPositionY(),
                                          base->GetPositionZ() + 10.0f) == DcFlightLeg::Move::Issued;
 
         case RiderAction::FlyPadCentre:
-            st.ocLegCount = 0;
-            st.ocLegPadCentre = true;
+            mine.ocLegCount = 0;
+            mine.ocLegPadCentre = true;
             LOG_INFO("playerbots.dungeonclear",
                      "[DC:{}] DcOc land: lane {} has not passed the landing check in {}s — landing on the pad "
                      "centre instead",
@@ -570,8 +572,9 @@ bool DungeonClearOculusRiderAction::Execute(Event /*event*/)
                     bot->NearTeleportTo(snap.x, snap.y, snap.z + 0.1f, bot->GetOrientation());
                 }
             }
-            st.ClearOcLeg();
-            st.ocBaseGuid.Clear();
+            mine.ClearOcLeg();
+            st.ClearThrottle(DcThrottle::OcMoveIssue);
+            mine.ocBaseGuid.Clear();
             LOG_INFO("playerbots.dungeonclear",
                      "[DC:{}] DcOc dismount site={} landed=1 gap={:.1f}{}",
                      bot->GetName(), plan.dest == SITE_NONE ? "-" : SiteRow(plan.dest).name, gap,
@@ -584,13 +587,13 @@ bool DungeonClearOculusRiderAction::Execute(Event /*event*/)
                 return false;
             context->GetValue<Unit*>(DcKey::Stock::CurrentTarget)->Set(eregos);
             bot->SetSelection(eregos->GetGUID());
-            DcFlightLeg::MoveBase(bot, base, st, station.x, station.y, station.z);
+            DcFlightLeg::MoveBase(bot, base, st, mine, station.x, station.y, station.z);
             return false;  // `occ drake attack` opens on him this tick
 
         case RiderAction::Station:
             if (!base)
                 return false;
-            return DcFlightLeg::MoveBase(bot, base, st, station.x, station.y, station.z) ==
+            return DcFlightLeg::MoveBase(bot, base, st, mine, station.x, station.y, station.z) ==
                    DcFlightLeg::Move::Issued;
 
         case RiderAction::WaitForGiver:

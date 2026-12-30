@@ -164,7 +164,7 @@ public:
 
     // Observer: every DisableDungeonClear lands here; routed to the monitoring
     // job whose leader tank matches (no-op otherwise).
-    void OnRunDisabled(Player* leader, std::string const& reason);
+    void OnRunDisabled(ObjectGuid leader, std::string const& reason);
 
     // Observer: DcStatusPublisher pushes each changed STATUS payload here;
     // routed to the job whose tank matches.

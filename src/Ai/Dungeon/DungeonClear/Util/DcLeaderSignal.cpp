@@ -68,6 +68,7 @@
 #include "Ai/Dungeon/DungeonClear/Value/DungeonClearLiveBossValue.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/DcRunState.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRecord.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 
 namespace
@@ -456,39 +457,7 @@ bool DcLeaderSignal::IsDungeonClearLeader(Player* bot)
 {
     return bot && FindLeaderTank(bot) == bot;
 }
-Player* DcLeaderSignal::FindRunOwner(Player* bot)
-{
-    auto owns = [](Player* p) -> bool
-    {
-        if (!p)
-            return false;
-        PlayerbotAI* ai = GET_PLAYERBOT_AI(p);
-        return ai && DcRun::Of(ai).enabled;
-    };
-
-    // The living leader is the owner in every healthy case, and resolving it first
-    // keeps this on the leader cache's fast path rather than walking the group.
-    if (Player* leader = FindLeaderTank(bot))
-        if (owns(leader))
-            return leader;
-
-    if (!bot)
-        return nullptr;
-
-    Group* group = bot->GetGroup();
-    if (!group)
-        return owns(bot) ? bot : nullptr;
-
-    for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
-    {
-        Player* member = ref->GetSource();
-        if (!member || member->GetMapId() != bot->GetMapId())
-            continue;
-        if (owns(member))
-            return member;
-    }
-    return nullptr;
-}
+Player* DcLeaderSignal::FindRunOwner(Player* bot) { return DcRecord::DriverHere(bot); }
 
 Player* DcLeaderSignal::FindTerminalDriver(Player* bot)
 {

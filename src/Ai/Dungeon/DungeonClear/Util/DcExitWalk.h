@@ -14,7 +14,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcProgressWatchdog.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
 
-// One member's way out of the instance after a finished run (dungeons WD3a), held by DcRunState::exit. The member's
+// One member's way out of the instance after a finished run (dungeons WD3a), held by DcOwnState::exit. The member's
 // own route and glide state, apart from the run's long-path values, so leaving shares nothing with a later run.
 struct DcExitWalk
 {

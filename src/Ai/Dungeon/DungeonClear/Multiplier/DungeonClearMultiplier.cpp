@@ -4,6 +4,7 @@
  */
 
 #include "DungeonClearMultiplier.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRecord.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 
 #include "Action.h"
@@ -741,20 +742,13 @@ bool DcOwnFight::Refuses(PlayerbotAI* botAI)
     Map* const map = bot && bot->IsInWorld() ? bot->GetMap() : nullptr;
     if (!map || !map->IsDungeon())
         return false;
-    DcRunState const& run = DcRun::Of(botAI);
+    DcOwnState const& mine = DcRun::Own(botAI);
     DcOwnFightRules::Facts facts;
     facts.inInstance = true;
-    facts.walkingOut = run.exit && run.exit->instanceId == map->GetInstanceId();
-    facts.ownerAway = run.away.sinceMs && DcWipeRules::AwayOwnerLive(run.away, map->GetInstanceId(), getMSTime(),
-                                                                     DcWipe::RecoveryMs(bot));
-    if (!facts.walkingOut && !facts.ownerAway)
-    {
-        // The owner keeps `enabled` while the run is paused (a wipe's hold, a door); FindRunOwner finds it dead or
-        // alive on the bot's map.
-        Player* const owner = run.enabled ? bot : DcLeaderSignal::FindRunOwner(bot);
-        facts.runLive = owner && owner->GetMap() == map;
-    }
-    if (Group const* const group = facts.walkingOut || facts.ownerAway || facts.runLive ? nullptr : bot->GetGroup())
+    facts.walkingOut = mine.exit && mine.exit->instanceId == map->GetInstanceId();
+    // A run stays on while it is paused (a wipe's hold, a door) and while its owner is on its way back
+    facts.runLive = !facts.walkingOut && DcRecord::RunHere(bot);
+    if (Group const* const group = facts.walkingOut || facts.runLive ? nullptr : bot->GetGroup())
         facts.personsParty = GroupPurposeMgr::Instance().RunFactsOf(group->GetGUID().GetCounter()).withPerson;
     return DcOwnFightRules::Refuses(facts);
 }

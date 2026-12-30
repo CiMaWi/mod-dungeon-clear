@@ -77,14 +77,8 @@
 #include "AiObjectContextAccess.h"
 #include "DcModuleEnable.h"
 #include "DcStrategyGate.h"
-#include "DungeonCatalog.h"
-#include "DungeonRunMgr.h"
-#include "GroupMgr.h"
-#include "GroupPurposeMgr.h"
 
-#include <memory>
 #include <string>
-#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -106,6 +100,7 @@
 #include "Util/DcSpectator.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
 #include "Ai/Dungeon/DungeonClear/Action/DcActionShared.h"
+#include "Ai/Dungeon/DungeonClear/Action/DcWipeActions.h"
 #include "Ai/Dungeon/DungeonClear/DcApproachState.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/DungeonClearActionContext.h"
@@ -118,8 +113,6 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcStratTrapAlley.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFirstContact.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcNoFight.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcPartyRunRules.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPullBrake.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunStop.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSectionStart.h"
@@ -141,10 +134,6 @@ namespace
     // ResetStrategies() fired mid-dungeon (group/talent/LFG/reset), which is why
     // it MUST keep running and not depend on any entry event.
     constexpr uint32 DC_STRATEGY_GATE_SWEEP_MS = 3 * 1000;
-
-    // Dungeons WD6b: how often the world thread looks for dungeon purposes whose
-    // party is all in (the playerbots pass marks them once a second).
-    constexpr uint32 DC_AUTO_START_SWEEP_MS = 1000;
 }
 
 namespace
@@ -507,6 +496,7 @@ public:
         if (!DcModule::IsEnabled())
             return;
         DcSpectator::Stop(player);
+        DcWipe::NotePersonDied(player);
     }
 
     // Despawn the dummy before the session goes away; never let the
@@ -604,142 +594,6 @@ public:
 // bot AI. (This was PlayerbotScript::OnPlayerbotUpdate until mod-playerbots
 // #2765 retired that hook; it ran just before session/map updates, this runs
 // just after them, which is the same place in the cyclic order.)
-namespace
-{
-    // PvE development WPE40: a raid's group starts its run the same way.
-    // Dungeons WD6b (WD.12): the party of a dungeon purpose starts its run by itself once every member stands in one
-    // instance of the purpose's dungeon, from the purpose (StartPartyRun, kPurposeStartSource), with the wing of the
-    // purpose's catalogue target. The purpose's step is the cue and the latch: the playerbots pass sets ALL_IN_STEP,
-    // a start (or a run already going) moves it to RUN_STEP, so a run is started at most once per purpose, also while
-    // the members are still inside after its end. A refusal (no living tank, a member left) is tried again at the next
-    // pass, logged whenever its word changes, and told to the purposes (dungeons-4 WJ23b), which end a party whose
-    // refusal lasts. A party with a person (groups-3 GC14) starts at that person's word or own step
-    // (DungeonCompanyRules::MayStart), hears of a refusal once, and its running run rests while the person holds it or
-    // goes first (GC15). Once the run is done or given up the pass ends what is left of it, and when the party leaves
-    // it hands the bots inside their way out (GC18; DungeonCompanyRules::AtEnd says when).
-    // World thread, between map updates.
-    bool IsRunBot(Player const* player)
-    {
-        Player* const member = const_cast<Player*>(player);
-        return GET_PLAYERBOT_AI(member) && !DcPlayerbotCompat::IsSelfBot(member);
-    }
-
-    // A purpose that ends while its run is held would leave it paused: the pass lifts its own hold then
-    void LiftEndedHolds(GroupPurposeMgr::View const* view, std::unordered_set<uint32>& holds)
-    {
-        for (auto it = holds.begin(); it != holds.end();)
-        {
-            bool const lives = view && std::any_of(view->byGroup.begin(), view->byGroup.end(),
-                                                   [asker = *it](auto const& entry)
-                                                   {
-                                                       return entry.second.asker == asker &&
-                                                              GroupPurposeRules::EntersInstance(entry.second.kind);
-                                                   });
-            if (lives)
-            {
-                ++it;
-                continue;
-            }
-            DcRunStop::SetHeld(*it, false, false);
-            it = holds.erase(it);
-        }
-    }
-
-    // leaving: by asker, the members that have their way out
-    void StartAllInParties(std::unordered_set<uint32>& refused, std::unordered_set<uint32>& holds,
-                           std::unordered_map<uint32, std::unordered_set<uint32>>& leaving)
-    {
-        std::shared_ptr<GroupPurposeMgr::View const> const view = GroupPurposeMgr::Instance().CurrentView();
-        LiftEndedHolds(view.get(), holds);
-        std::erase_if(leaving, [&view](auto const& party) { return !view || !view->byAsker.count(party.first); });
-        if (!view || view->byGroup.empty())
-        {
-            refused.clear();
-            return;
-        }
-        // A server stop is prepared or saved (dungeons WD9d): no run starts; the party starts at the next pass after
-        // the stop is called off, or its purpose is restored with the next start.
-        if (!DungeonRunMgr::Instance().MayStartRuns())
-            return;
-
-        std::shared_ptr<DungeonCatalog::Catalogue const> const catalogue = DungeonCatalog::Current();
-        std::unordered_set<uint32> waiting;
-        std::vector<uint32> started;
-        for (auto const& [groupId, purpose] : view->byGroup)
-        {
-            if (!GroupPurposeRules::EntersInstance(purpose.kind) ||
-                purpose.state != GroupPurposeRules::State::Ready)
-                continue;
-
-            DungeonCompanyRules::Facts const& run = purpose.run;
-            if (purpose.withPerson && (run.done || run.ends))
-            {
-                holds.erase(purpose.asker);
-                DcRunStop::EndForPerson(purpose.asker, run.done);
-                if (run.ends)
-                    DcRunStop::WalkOut(purpose.asker, GroupPurposeMgr::DungeonMapOf(purpose), leaving[purpose.asker]);
-                continue;
-            }
-            DcPartyRunRules::Party party;
-            party.allIn = purpose.step == GroupPurposeRules::ALL_IN_STEP;
-            party.started = purpose.step == GroupPurposeRules::RUN_STEP;
-            party.withPerson = purpose.withPerson;
-            party.mayStart = run.mayStart;
-            party.held = run.held;
-            // A person that goes first and logged out still does: its party waits
-            if (purpose.withPerson && run.first)
-            {
-                Player const* const first =
-                    ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(run.first));
-                party.personFirst = !first || !IsRunBot(first);
-            }
-            DcPartyRunRules::Step const step = DcPartyRunRules::StepOf(party);
-            if (step == DcPartyRunRules::Step::Hold)
-                holds.insert(purpose.asker);
-            else if (party.started)
-                holds.erase(purpose.asker);
-            if (party.started && DcRunStop::SetHeld(purpose.asker, step == DcPartyRunRules::Step::Hold,
-                                                    purpose.withPerson && !party.personFirst))
-                GroupPurposeMgr::Instance().SayNeedsYou(groupId);
-            if (step != DcPartyRunRules::Step::Start || GroupPurposeMgr::Instance().EndHeld(purpose.asker))
-                continue;
-
-            Player* member = nullptr;
-            if (Group* const group = sGroupMgr->GetGroupByGUID(groupId))
-                for (GroupReference* ref = group->GetFirstMember(); ref && !member; ref = ref->next())
-                    if (Player* const candidate = ref->GetSource(); candidate && candidate->IsInWorld())
-                        member = candidate;
-            DungeonCatalog::Entry const* const entry =
-                catalogue && purpose.target ? catalogue->FindAny(purpose.target) : nullptr;
-            std::string const wing = entry ? entry->row.wing : std::string();
-            DcActionShared::PartyStart const result =
-                member ? DcActionShared::StartPartyRun(member, wing, DcActionShared::kPurposeStartSource)
-                       : DcActionShared::PartyStart{false, "refused: no member in world",
-                                                    GroupPurposeRules::StartWord::NotInWorld};
-            if (result.started)
-            {
-                started.push_back(purpose.asker);
-                LOG_INFO("playerbots.dungeonclear", "{} purpose of asker {} (group {}): the party is all in, {}",
-                         GroupPurposeRules::KindWord(purpose.kind), purpose.asker, groupId, result.text);
-                continue;
-            }
-            waiting.insert(purpose.asker);
-            if (GroupPurposeMgr::Instance().NoteStartRefused(purpose.asker, result.word))
-                LOG_WARN("playerbots.dungeonclear",
-                         "{} purpose of asker {} (group {}): the party is all in, the start {} (tried again every "
-                         "second)",
-                         GroupPurposeRules::KindWord(purpose.kind), purpose.asker, groupId, result.text);
-            if (refused.insert(purpose.asker).second && purpose.withPerson)
-                GroupPurposeMgr::Instance().SayNeedsYou(groupId);
-        }
-
-        for (auto it = refused.begin(); it != refused.end();)
-            it = waiting.count(*it) ? std::next(it) : refused.erase(it);
-        for (uint32 const asker : started)
-            GroupPurposeMgr::Instance().NoteRunStarted(asker);
-    }
-}
-
 class DungeonClearReaperScript : public WorldScript
 {
 public:
@@ -840,22 +694,10 @@ public:
             _gateSweepAccumMs = 0;
             DcStrategyGate::ReconcileAllBots();
         }
-
-        // A dungeon purpose's party starts its run by itself once all are in.
-        _autoStartAccumMs += diff;
-        if (_autoStartAccumMs >= DC_AUTO_START_SWEEP_MS)
-        {
-            _autoStartAccumMs = 0;
-            StartAllInParties(_autoStartRefused, _autoStartHolds, _leaving);
-        }
     }
 
 private:
     uint32 _gateSweepAccumMs = 0;
-    uint32 _autoStartAccumMs = 0;
-    std::unordered_set<uint32> _autoStartRefused;  // askers whose refused start was told to their person
-    std::unordered_set<uint32> _autoStartHolds;    // askers whose run this pass holds
-    std::unordered_map<uint32, std::unordered_set<uint32>> _leaving;  // by asker: the members with a way out
 };
 
 // WORKAROUND for an upstream Zul'Farrak core-script typo (fixed on branch

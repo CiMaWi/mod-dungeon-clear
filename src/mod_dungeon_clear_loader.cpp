@@ -13,7 +13,7 @@ void AddSC_dungeon_clear_queue_fill();
 void AddSC_dungeon_clear_bg_queue_fill();
 void AddSC_dungeon_clear_lab();
 void AddSC_dungeon_clear_own_fight();
-void AddSC_dungeon_clear_away_table();
+void AddSC_dungeon_clear_record();
 
 void Addmod_dungeon_clearScripts()
 {
@@ -24,5 +24,5 @@ void Addmod_dungeon_clearScripts()
     AddSC_dungeon_clear_bg_queue_fill();
     AddSC_dungeon_clear_lab();
     AddSC_dungeon_clear_own_fight();
-    AddSC_dungeon_clear_away_table();
+    AddSC_dungeon_clear_record();
 }

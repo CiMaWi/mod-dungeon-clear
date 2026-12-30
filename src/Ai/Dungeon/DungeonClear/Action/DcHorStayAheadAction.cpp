@@ -139,7 +139,7 @@ namespace
         v.targetStop = DcHorEscape::TargetStopFor(leaderStop);
         v.stand = StandPointFor(v.targetStop);
 
-        DcRunState& st = DcRun::Of(botAI);
+        DcOwnState& mine = DcRun::Own(botAI);
 
         DcHorEscape::FollowInputs in;
         in.active = true;
@@ -168,10 +168,10 @@ namespace
         in.distToStand = bot->GetExactDist(v.stand.x, v.stand.y, v.stand.z);
         in.standLeash = STAND_LEASH;
         in.standLeaveLeash = STAND_LEAVE_LEASH;
-        in.advancing = st.horFollowAdvancing;
+        in.advancing = mine.horFollowAdvancing;
 
         DcHorEscape::FollowVerdict const fv = DcHorEscape::DecideFollow(in);
-        st.horFollowAdvancing = fv.advancing;
+        mine.horFollowAdvancing = fv.advancing;
 
         v.travel = fv.travel;
         v.pressured = fv.pressured;

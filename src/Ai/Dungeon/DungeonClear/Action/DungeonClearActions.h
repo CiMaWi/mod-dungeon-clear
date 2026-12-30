@@ -584,7 +584,7 @@ public:
 };
 
 struct DcExitWalk;
-struct DcRunState;
+struct DcOwnState;
 
 // Every member bot after a finished run (dungeons WD3a), paired with
 // DungeonClearLeaveInstanceTrigger. At its first tick the member builds one route
@@ -604,9 +604,9 @@ private:
     bool StoneReady() const;
     void BuildRoute(DcExitWalk& exit);
     void Decide(DcExitWalk& exit, uint32 now);
-    bool Hearth(DcRunState& rs, DcExitWalk& exit, uint32 now);
-    bool Walk(DcRunState& rs, DcExitWalk& exit, uint32 now);
-    bool GiveUp(DcRunState& rs, char const* why);
+    bool Hearth(DcOwnState& rs, DcExitWalk& exit, uint32 now);
+    bool Walk(DcOwnState& rs, DcExitWalk& exit, uint32 now);
+    bool GiveUp(DcOwnState& rs, char const* why);
 };
 
 // Phantom-combat escape hatch. Fired by DungeonClearBreakStuckCombatTrigger once a

@@ -5,6 +5,7 @@
 
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcWayPull.h"
 
 #include <algorithm>
 
@@ -174,6 +175,7 @@ namespace DcMovement
         order.place = {end.x, end.y, end.z};
         order.priority = priority;
         BotMotion::NoteLaunch(botAI, *botAI->GetBot(), order, "dc glide");
+        DcWayPull::Heard(botAI);
     }
 
     bool SplinePath(PlayerbotAI* botAI, Movement::PointsArray& pts,

@@ -16,10 +16,12 @@
 #include "Position.h"
 #include "Value.h"
 #include "Ai/Dungeon/DungeonClear/DcApproachState.h"
+#include "Ai/Dungeon/DungeonClear/DcOwnState.h"
 #include "Ai/Dungeon/DungeonClear/DcPullContext.h"
 #include "Ai/Dungeon/DungeonClear/DcRunState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcHandInRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPartyWideChain.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRecord.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTickMemo.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
@@ -37,21 +39,42 @@ class PlayerbotAI;
 // (g_leaderCombatSince / g_partyEngagedLatch, each with its own mutex) whose
 // resets were hand-replicated across DisableDungeonClear and the DcOn/Off/Skip/
 // Go/Resume clusters — the "stale latch survives pause/skip/resume" bug class.
-// Leader-owned; followers read `enabled`/`paused` cross-context via the leader's
-// copy (DcLeaderSignal). Access through DcRun::Of (Util/DcRun.h). Reset on
+// It lives with the instance (Util/DcRecord.h): the value answers with the run
+// for its driver inside, and for everybody else with the bot's own switched-off
+// state. Access through DcRun::Of (Util/DcRun.h). Reset on
 // dc on / dc off / death / cleared; OnResume on pause resume + dc on.
 class DungeonClearRunStateValue : public ManualSetValue<DcRunState&>
 {
 public:
     DungeonClearRunStateValue(PlayerbotAI* botAI)
-        : ManualSetValue<DcRunState&>(botAI, data, DcKey::RunState)
+        : ManualSetValue<DcRunState&>(botAI, unused, DcKey::RunState)
     {
     }
 
-    void Reset() override { data.Reset(); }
+    DcRunState& Get() override { return seat.Run(bot); }
+    DcRunState& LazyGet() override { return Get(); }
+    DcRunState& RefGet() override { return Get(); }
+    void Reset() override { Get().Reset(); }
+
+    DcRecord::Seat seat;
 
 private:
-    DcRunState data;
+    DcRunState unused;  // the base class keeps a reference to a value
+};
+
+// The bot's own part of the run (DcOwnState). Access through DcRun::Own.
+class DungeonClearOwnStateValue : public ManualSetValue<DcOwnState&>
+{
+public:
+    DungeonClearOwnStateValue(PlayerbotAI* botAI)
+        : ManualSetValue<DcOwnState&>(botAI, data, DcKey::OwnState)
+    {
+    }
+
+    void Reset() override { data = {}; }
+
+private:
+    DcOwnState data;
 };
 
 class DungeonClearSkippedValue : public ManualSetValue<std::unordered_set<uint32>&>

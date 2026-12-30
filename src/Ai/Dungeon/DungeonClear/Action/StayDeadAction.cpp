@@ -152,7 +152,7 @@ bool DungeonClearStayDeadAction::isUseful()
 
     // A body on a way back (NoteBody marked it) runs back: a raiser that rises inside after a wipe waits for the party
     // there and raises nobody, so a hold for it would last to the bound (dungeons WDL2)
-    if (botAI && DcRun::Of(botAI).wipe.active)
+    if (botAI && DcRun::Own(botAI).wipe.active)
         return AutoReleaseSpiritAction::isUseful();
 
     return held ? false : AutoReleaseSpiritAction::isUseful();

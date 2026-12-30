@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "Ai/Dungeon/DungeonClear/Util/DcRecordRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRezDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWalkOutRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcWipeRules.h"
@@ -40,19 +41,18 @@ void Check(bool ok, std::string const& what)
 bool Same(char const* a, char const* b) { return a && b && std::strcmp(a, b) == 0; }
 
 // === The party's deaths and the owner's absence (dungeons WD23-ii, WJ1c) ===
-// A model of the wiring (Action/DcWipeActions.cpp: NoteBody, Risen, GiveUp, the away wait and the hold in Execute) for
+// A model of the wiring (Action/DcWipeActions.cpp: NoteBody, Risen, GiveUp, AskAway and the hold in Execute) for
 // five bots that die, release, rise, give up and come back in a generated interleaving, each several times, on a clock.
 // After every step each member's AI ticks in a random order (a risen owner whose own tick comes after the others').
 // The invariants:
-// - One wipe decision each time a live run's party has nobody alive inside, else none. An owner away on its own way
-//   decides once as it rises, however often the party died meanwhile; one away after a wipe decides nothing (its rise
-//   goes into the hold, which tries again); one that gives up with a member's body inside leaves it open (no_way_back).
-// - A member alive inside a live run has its owner on the map, a live away marker or a way out.
-// - No live run loses a member by a marker's bound while its owner is on the map.
+// - One wipe decision each time a live run's party has nobody alive inside, made in that step, wherever the owner is;
+//   none for those that come back and die again before an owner outside has come back from a counted wipe.
+// - A member alive inside a live run has its owner on the map, or the record says that it is coming, or a way out.
+// - No live run loses a member while its owner is on the map.
 // - A regroup after a wipe ends in another try only with every member alive inside.
 // - Once the run is over, everybody alive inside gets a way out; so does a member risen in another copy at once.
-// - No body of a live run takes the stock way, but one past its own bound with nobody inside that knows of a later
-//   death of the owner: it could not learn it, as a living member there could not.
+// - No body of a live run takes the stock way.
+// - An owner that ends its run outside tells the run's own facts.
 // And of the record of the members away (dungeons-4 WJ1a), written as the wiring writes it, members logging out too:
 // - Never "go on" with a member on its way, never "wait" for one longer than the bound or for nobody; five alive inside
 //   always go on; "leave" only when one is not coming and the tank, the healer or two others are missing.
@@ -87,7 +87,7 @@ struct Member
 {
     Pos pos = Pos::Alive;
     DcWipeRecovery way;
-    DcAwayOwner away;
+    uint32_t insideMs = 1u;  // since when it is on the map (DcRecord's place of the bot)
     bool exit = false;
     bool held = false;  // a raiser may still come while it lies (the release hold)
     uint32_t diedMs = 0;
@@ -99,60 +99,244 @@ struct Member
     bool OnMap() const { return pos == Pos::Alive || pos == Pos::Body; }
 };
 
+// === The run on its driver's bot, and in the instance's record (consolidation-5 CN27c2) ===
+// The stand-in for DcRunState: what the two wirings move, keep and read
+struct TestRun
+{
+    bool enabled = false;
+    bool paused = false;
+    DcWipeHold wipeHold;
+    DcWipeRules::Count wipeCount;
+    uint32_t startMs = 0;
+    uint32_t runMap = 0;
+    uint32_t runInstance = 0;
+    DcRunRowRules::Fight fight;
+    uint32_t telemetry = 0;  // outlives a run's end, as the test extras and the wing do
+
+    TestRun Kept() const
+    {
+        TestRun kept;
+        kept.telemetry = telemetry;
+        return kept;
+    }
+    void Reset() { *this = Kept(); }
+    void BeginWipeHold(uint32_t point, uint32_t sinceMs, bool endsRun)
+    {
+        paused = true;
+        wipeHold = DcWipeHold{};
+        wipeHold.active = true;
+        wipeHold.point = point;
+        wipeHold.sinceMs = sinceMs;
+        wipeHold.endsRun = endsRun;
+    }
+};
+
+// Util/DcRecord.cpp over DcRecordRules: the run in the instance, the driver a name.
+struct Wiring
+{
+    enum class Kind : uint8_t
+    {
+        Record,
+        NoFacts,  // without what a driver outside knows of its run
+        NoAnew,   // without the world thread's note of a fight that began or ended meanwhile
+    };
+
+    explicit Wiring(Kind which = Kind::Record) : kind(which) {}
+    // The away half holds atomics, a party is copied
+    Wiring(Wiring const& other) { *this = other; }
+    Wiring& operator=(Wiring const& other)
+    {
+        kind = other.kind;
+        own = other.own;
+        inside = other.inside;
+        run = other.run;
+        away.driver = other.away.driver.load();
+        away.mail = other.away.mail.load();
+        away.facts = other.away.facts;
+        away.holdPoint = other.away.holdPoint;
+        away.holdSinceMs = other.away.holdSinceMs;
+        away.record = other.away.record;
+        away.ended = other.away.ended;
+        away.left = other.away.left;
+        away.endedMs = other.away.endedMs;
+        away.passedOn = other.away.passedOn;
+        away.standsBy = other.away.standsBy;
+        return *this;
+    }
+
+    Kind kind = Kind::Record;
+    std::array<TestRun, 5> own;
+    std::array<bool, 5> inside{true, true, true, true, true};
+    TestRun run;
+    DcRecordRules::AwayHalf away;
+
+    static uint32_t Name(std::size_t i) { return static_cast<uint32_t>(i) + 100u; }
+    bool Drives(std::size_t i) const { return away.driver == Name(i); }
+
+    void Begin(std::size_t i, uint32_t now)
+    {
+        DcRecordRules::Drives(run, away, Name(i), own[i]);
+        run.enabled = true;
+        run.startMs = now;
+        run.runMap = 33u;
+        run.runInstance = 7u;
+        run.telemetry = 1u;
+    }
+    // DcRun::Of
+    TestRun& Of(std::size_t i)
+    {
+        if (!Drives(i) || !inside[i])
+            return own[i];
+        DcRecordRules::Deliver(run, away);
+        return run;
+    }
+    // DcRecord::FactsOf
+    DcRecordRules::Facts FactsOf(std::size_t i)
+    {
+        if (!Drives(i))
+            return {};
+        return inside[i] ? DcRecordRules::FactsOf(Of(i)) : away.facts;
+    }
+    DcRecordRules::Facts EndRun(std::size_t i, uint32_t now, bool left = false)
+    {
+        if (Drives(i) && inside[i])
+            return DcRecordRules::EndInside(run, away, own[i]);
+        own[i].Reset();
+        return Drives(i) ? DcRecordRules::EndOutside(away, left, now) : DcRecordRules::Facts{};
+    }
+    void Hold(std::size_t i, uint32_t point, uint32_t sinceMs)
+    {
+        if (inside[i])
+            Of(i).BeginWipeHold(point, sinceMs, false);
+        else if (Drives(i))
+            DcRecordRules::HoldFromOutside(away, point, sinceMs);
+    }
+    // DcRecord::NoteInside, and the world thread's NoteDriven
+    void NoteInside()
+    {
+        if (away.driver && kind != Kind::NoFacts)
+            away.facts = DcRecordRules::FactsOf(run);
+    }
+    // The bot stands in the instance, or does not any more
+    void Moves(std::size_t i, bool isInside)
+    {
+        if (inside[i] && !isInside && Drives(i))
+        {
+            DcRecordRules::Deliver(run, away);
+            DcRecordRules::DriverLeaves(run, away, own[i]);
+            if (kind == Kind::NoFacts)
+                away.facts = DcRecordRules::Facts{};
+        }
+        inside[i] = isInside;
+    }
+    // DcRecord::PassOn, TakeOver
+    bool PassOn(std::size_t i) { return Drives(i) && !inside[i] && DcRecordRules::PassesOn(away); }
+    bool TakeOver(std::size_t i) { return run.enabled && DcRecordRules::TakesOver(away, Name(i)); }
+    // Its state goes with its AI
+    void LogsOut(std::size_t i)
+    {
+        own[i] = TestRun{};
+        if (Drives(i))
+            DcRecordRules::Vanishes(away);
+    }
+    // DcRunStop::NoteFights, on the world thread
+    void NoteFight(uint32_t now, bool inCombat, uint32_t tankFighting = 0u)
+    {
+        if (!run.enabled || !away.driver)
+            return;
+        if (tankFighting && !inside[away.driver - 100u])
+            DcRecordRules::StandsBy(away, tankFighting);
+        DcRunRowRules::FightRow row;
+        DcRunRowRules::ObserveFight(run.fight, now, inCombat, inCombat ? 5u : 0u, false, row);
+        if (kind != Kind::NoAnew && !inside[away.driver - 100u])
+            NoteInside();
+    }
+};
+
 struct Party
 {
     static constexpr uint32_t INSTANCE = 7u;
+    static constexpr uint32_t GROUP = 1u;
     static constexpr uint32_t WAIT_MS = 30000u;
     static constexpr uint32_t RELEASE_MS = 300000u;  // a held body releases by then
     static constexpr uint32_t SLICE_MS = 30000u;     // the longest time between two ticks
 
     std::array<Member, 5> m;
     std::size_t owner = 0;
-    // Leaves out one of WJ1c's four rules, one of WJ1a's (5, 6), a hold's end with its owner (7) or a riser's own look
-    // (8), as the wiring was before
+    // Leaves out a rule, as the wiring was before it: a hold that goes on for the owner back from its own way (2), the
+    // way out of another copy (4), of members whose owner is not coming (5), a ghost's turn back (6), a riser's own
+    // look (8), that a wipe is decided while the owner is outside (9), that a counted one is not decided twice (10),
+    // the wipe nobody saw, at the owner's rise (11)
     int without = 0;
     uint32_t now = 1000u;
-    bool enabled = true;
-    DcWipeHold hold;
-    DcWipeRules::Count count;
+    Wiring wiring;
     uint32_t point = 0;
     int wipes = 0;
     int expected = 0;
-    bool owes = false;    // the party died while the owner was on its own way back
-    bool counted = true;  // the wipes can be told: no member left a live run
+    int away = 0;         // of them, those with the owner outside
+    int blindEnd = 0;     // the owner ended its run outside with other facts than the run's
     bool diedAll = false;
     bool gaveUp = false;   // the owner
     bool retried = false;  // a hold ended in another try
     int decidedWrong = 0;
     int stock = 0;
-    int untold = 0;    // a body past its bound, a later death of the owner known to nobody inside
-    int blind = 0;     // alive inside a live run, knowing nothing of its owner
+    int blind = 0;     // alive inside a live run whose owner nobody can tell of
     int lost = 0;      // left by the bound beside the owner
     int early = 0;     // the run went on out of a hold with a member missing
     int stranded = 0;  // alive in an instance without a way out, the run over or elsewhere
     static constexpr std::size_t TANK = 1;
     static constexpr std::size_t HEALER = 3;
-    DcWipeRules::AwayRecord record;
     int goneTicks = 0;  // steps since the owner is known not to come
     int answered = 0;   // the record's answer was wrong
     int waitsOn = 0;    // waits for an owner that is not coming
     int walksIn = 0;    // a ghost of an ended run on its way, or risen inside
     std::array<int, 3> answers{};
     bool stood = false;       // the test's own account: more than risers stood in the hold
+    bool ownerOut = false;    // the same: a wipe was due, and the owner has not stood inside since
     int holds = 0;            // wipes whose bodies lay for a riser
     int savedInside = 0;      // of them, those nobody ran back from
     int ranBack = 0;          // of them, those somebody did
     int unheld = 0;           // a body lies in a hold that nobody can end
     bool noBound = false;     // leaves out the hold's bound
+    bool twoTanks = false;    // SECOND is a tank too: it takes the run over from an owner that gave up
+    bool tankFights = false;  // TANK is in combat: only the world thread's look speaks for it
+    static constexpr std::size_t SECOND = 2;
+    int takenOver = 0;
+    int endedFor = 0;    // the run ended inside: it was passed on and no tank lived any more
+    int changed = 0;     // a run taken over was not the run it was
+    int takenWiped = 0;  // taken over after a wipe
+
+    explicit Party(std::size_t who = 0, Wiring::Kind kind = Wiring::Kind::Record) : owner(who), wiring(kind)
+    {
+        wiring.away.record.group = GROUP;
+        wiring.Begin(owner, now);
+    }
+
+    DcWipeRules::AwayRecord& Record() { return wiring.away.record; }
+    DcWipeRules::AwayRecord const& Record() const { return wiring.away.record; }
+    // The truth, for the test's own account and for what a bot does inside
+    TestRun& Run() { return wiring.run; }
+    TestRun const& Run() const { return wiring.run; }
+    bool Going() const { return Run().enabled && !wiring.away.ended; }
+    // What a bot inside reads as its own run (DcRun::Of)
+    bool Drives(std::size_t i) const { return const_cast<Party*>(this)->wiring.Of(i).enabled; }
+    void MoveTo(std::size_t i, Pos pos)
+    {
+        if (!m[i].OnMap())
+            m[i].insideMs = now;
+        m[i].pos = pos;
+        wiring.Moves(i, m[i].OnMap());
+    }
 
     int Wrong() const
     {
-        return decidedWrong + stock + blind + lost + early + stranded + answered + waitsOn + walksIn + unheld;
+        return decidedWrong + stock + blind + lost + early + stranded + answered + waitsOn + walksIn + unheld +
+               blindEnd;
     }
 
     static bool CanRaise(std::size_t i) { return i == HEALER || i == HEALER + 1; }
     bool IsRiser(std::size_t i) const { return m[i].pos == Pos::Body && m[i].selfRes && CanRaise(i); }
-    bool Lies(std::size_t i) const { return hold.riser && OwnerHere() && m[i].pos == Pos::Body && !m[i].way.active; }
+    bool Lies(std::size_t i) const { return Run().wipeHold.riser && OwnerHere() && m[i].pos == Pos::Body && !m[i].way.active; }
 
     // LookAtHold
     DcWipeRules::RiserFacts LookAtHold(std::size_t without = 5)
@@ -163,43 +347,38 @@ struct Party
             {
                 facts.aliveInside = true;
                 facts.raiserAlive = facts.raiserAlive || CanRaise(i);
-                DcWipeRules::NoteStanding(hold, Id(i));
+                DcWipeRules::NoteStanding(Run().wipeHold, Id(i));
             }
             else if (i != without)
                 facts.riserLies = facts.riserLies || IsRiser(i);
-        facts.raised = hold.raised;
+        facts.raised = Run().wipeHold.raised;
         return facts;
     }
 
     DcWipeRules::RiserHold HoldAnswer(std::size_t without = 5)
     {
         DcWipeRules::RiserFacts const facts = LookAtHold(without);
-        return DcWipeRules::OnRiserHold(facts, noBound ? now : hold.sinceMs, now);
+        return DcWipeRules::OnRiserHold(facts, noBound ? now : Run().wipeHold.sinceMs, now);
     }
 
     void EndRiserHold()
     {
-        hold.riser = false;
+        Run().wipeHold.riser = false;
         ++ranBack;
-        if (m[owner].pos == Pos::Body && without != 7)
-            for (Member& x : m)
-                if (x.pos == Pos::Alive)
-                    x.away = DcAwayOwner{INSTANCE, hold.sinceMs, false};
-        MarkWays(false, false, hold.sinceMs);
+        MarkWays(false, Run().wipeHold.sinceMs);
     }
 
     void BeginRiserHold()
     {
-        hold.riser = true;
+        Run().wipeHold.riser = true;
         stood = false;
         ++holds;
         for (std::size_t i = 0; i < m.size(); ++i)
         {
             if (IsRiser(i))
-                hold.risers.push_back(Id(i));
+                Run().wipeHold.risers.push_back(Id(i));
             if (!m[i].OnMap())
                 continue;
-            m[i].away = DcAwayOwner{};
             if (m[i].way.active)
                 Settle(i, DcWipeRules::Away::Back);
             m[i].way = DcWipeRecovery{};
@@ -207,28 +386,47 @@ struct Party
     }
 
     static uint32_t Id(std::size_t i) { return static_cast<uint32_t>(i) + 100u; }
-    bool OwnerGone() const { return without != 5 && DcWipeRules::OwnerGone(DcWipeRules::Party::Bots, record); }
+    // DcRecord::RunHere, DriverGone, DriverLost
+    DcRecordRules::Absent LookForOwner() const
+    {
+        return DcRecordRules::LookForDriver(wiring.away, GROUP, now, DcWipeRules::kRecoveryMs);
+    }
+    bool RunHere() const
+    {
+        return OwnerHere() || (Run().enabled && LookForOwner().is == DcRecordRules::Driver::Coming);
+    }
+    bool OwnerGone() const { return !OwnerHere() && LookForOwner().is == DcRecordRules::Driver::Gone; }
+    bool OwnerLost(std::size_t i) const
+    {
+        return without != 5 && Run().enabled && !OwnerHere() &&
+               DcRecordRules::LostDriver(LookForOwner(), m[i].insideMs);
+    }
     void SetOut(std::size_t i, bool isOwner) { SetOut(i, isOwner, now); }
     void SetOut(std::size_t i, bool isOwner, uint32_t sinceMs)
     {
-        DcWipeRules::SetsOut(record, Id(i), isOwner, sinceMs);
+        DcWipeRules::SetsOut(Record(), Id(i), isOwner, sinceMs);
         m[i].setOutMs = sinceMs;
         m[i].gone = false;
     }
     void Settle(std::size_t i, DcWipeRules::Away state)
     {
-        DcWipeRules::Settle(record, Id(i), state);
+        DcWipeRules::Settle(Record(), Id(i), state);
         m[i].setOutMs = 0;
         m[i].gone = state == DcWipeRules::Away::GaveUp;
     }
     void EndRun()
     {
-        enabled = false;
-        record.over = true;
+        TestRun const truth = Run();
+        DcRecordRules::Facts const ended = wiring.EndRun(owner, now);
+        blindEnd += !ended.enabled || ended.startMs != truth.startMs || ended.runInstance != truth.runInstance ||
+                            ended.holds != truth.wipeHold.active || ended.fight.sinceMs != truth.fight.sinceMs
+                        ? 1
+                        : 0;
+        Record().over = true;
     }
     bool TurnsBack() const
     {
-        return without != 6 && DcWipeRules::TurnsBack(DcWipeRules::Party::Bots, true, record.over);
+        return without != 6 && DcWipeRules::TurnsBack(DcWipeRules::Party::Bots, true, Record().over);
     }
     DcWipeRules::Answer Answer() const
     {
@@ -236,36 +434,10 @@ struct Party
         for (std::size_t i = 0; i < m.size(); ++i)
             if (m[i].OnMap())
                 inside.push_back({Id(i), m[i].pos == Pos::Alive, i == TANK, i == HEALER});
-        return DcWipeRules::PartyAnswer(DcWipeRules::Party::Bots, record, inside, now);
+        return DcWipeRules::PartyAnswer(DcWipeRules::Party::Bots, Record(), inside, now);
     }
 
-    bool OwnerHere() const { return enabled && m[owner].OnMap(); }
-    // Somebody alive inside knows that the owner is still on its way, or it lies here
-    bool AnyoneKnows() const
-    {
-        bool knows = OwnerHere();
-        for (Member const& x : m)
-            knows = knows || (x.pos == Pos::Alive && DcWipeRules::AwayOwnerLive(x.away, INSTANCE, now));
-        return knows;
-    }
-    bool OwnerOverdue() const
-    {
-        return m[owner].pos == Pos::Ghost && DcWipeRules::Overdue(m[owner].way.sinceMs, now, DcWipeRules::kRecoveryMs);
-    }
-    bool OwnerInside() const
-    {
-        return OwnerHere() && DcWipeRules::OwnerBackInside(m[owner].pos == Pos::Alive, m[owner].way.active);
-    }
-
-    std::vector<DcWipeRules::Inside> Others(std::size_t self) const
-    {
-        std::vector<DcWipeRules::Inside> others;
-        for (std::size_t j = 0; j < m.size(); ++j)
-            if (j != self && m[j].OnMap())
-                others.push_back(DcWipeRules::Inside{m[j].pos == Pos::Alive, m[j].away.wiped, m[j].way.active});
-        return others;
-    }
-
+    bool OwnerHere() const { return m[owner].OnMap() && Drives(owner); }
     int AliveInside() const
     {
         int alive = 0;
@@ -285,23 +457,14 @@ struct Party
         return way;
     }
 
-    void MarkWays(bool leaveAfter, bool wiped) { MarkWays(leaveAfter, wiped, now); }
-    void MarkWays(bool leaveAfter, bool wiped, uint32_t sinceMs, std::size_t only = 5)
+    void MarkWays(bool leaveAfter, uint32_t sinceMs, std::size_t only = 5)
     {
         for (std::size_t i = 0; i < m.size(); ++i)
             if (m[i].pos == Pos::Body && (only == 5 || only == i))
             {
                 m[i].way = Way(false, leaveAfter, sinceMs);
-                m[i].away.wiped = m[i].away.wiped || wiped;
-                SetOut(i, enabled && i == owner, sinceMs);
+                SetOut(i, Drives(i), sinceMs);
             }
-    }
-
-    void ClearAway()
-    {
-        for (Member& x : m)
-            if (x.OnMap())
-                x.away = DcAwayOwner{};
     }
 
     void Leave()
@@ -314,28 +477,36 @@ struct Party
     bool Decide()
     {
         ++wipes;
+        away += OwnerHere() ? 0 : 1;
         DcWalkOutRules::AtWipe const at = DcWalkOutRules::OnWipeDecided(
-            DcWipeRules::OnWipe(count, point) == DcWipeRules::Next::End, hold.active && hold.endsRun,
+            DcWipeRules::OnWipe(Run().wipeCount, point) == DcWipeRules::Next::End,
+            Run().wipeHold.active && Run().wipeHold.endsRun,
             DcWalkOutRules::Stage::NotStarted, DcWipeRules::Party::Bots);
-        hold = DcWipeHold{};
         if (at == DcWalkOutRules::AtWipe::EndNow)
         {
-            EndRun();
+            if (OwnerHere())
+                EndRun();
+            else
+            {
+                DcRecordRules::EndWithoutDriver(wiring.run, wiring.away);
+                Record().over = true;
+            }
             return true;
         }
-        hold.active = true;
-        hold.sinceMs = now;
-        hold.endsRun = at == DcWalkOutRules::AtWipe::HoldThenLeave;
+        Run().BeginWipeHold(0u, now, at == DcWalkOutRules::AtWipe::HoldThenLeave);
+        Run().wipeHold.awaitsOwner = true;
+        if (!OwnerHere())
+            wiring.NoteInside();
         return false;
     }
 
     void NoteBody(std::size_t i, bool held)
     {
         Member& self = m[i];
-        if (self.pos != Pos::Body ||
-            (self.way.active && !DcWipeRules::Overdue(self.way.sinceMs, now, DcWipeRules::kRecoveryMs)))
+        if (self.pos != Pos::Body || DcWipeRules::HasItsWay(self.way, now, DcWipeRules::kRecoveryMs))
             return;
         bool const ownerHere = OwnerHere();
+        bool stoodAgain = false;
         if (Lies(i))
             switch (HoldAnswer())
             {
@@ -345,13 +516,11 @@ struct Party
                     EndRiserHold();
                     return;
                 case DcWipeRules::RiserHold::Wipe:
+                    stoodAgain = true;
                     break;
             }
-        if (self.away.sinceMs && !DcWipeRules::OwnerMayCome(self.away, OwnerGone(), INSTANCE, now))
-            if (uint32_t const goesOn = WaitGoesOn(i))
-                self.away.sinceMs = goesOn;
-        bool const awayLive = DcWipeRules::OwnerMayCome(self.away, OwnerGone(), INSTANCE, now);
-        switch (DcWipeRules::OnBody(ownerHere || awayLive, DcWipeRules::AliveInside(Others(i), false), held))
+        bool const alive = AliveInside() > (self.pos == Pos::Alive ? 1 : 0);
+        switch (DcWipeRules::OnBody(DcWipeRules::RunLive(DcWipeRules::Party::Bots, RunHere()), alive, held))
         {
             case DcWipeRules::Death::Stock:
             case DcWipeRules::Death::Held:
@@ -359,86 +528,64 @@ struct Party
             case DcWipeRules::Death::Alone:
                 self.way = Way(true, false, now);
                 SetOut(i, i == owner && ownerHere);
-                if (i == owner && ownerHere)
-                    for (std::size_t j = 0; j < m.size(); ++j)
-                        if (j != i && m[j].OnMap())
-                            m[j].away = DcAwayOwner{INSTANCE, now, false};
                 return;
             case DcWipeRules::Death::Wipe:
                 break;
         }
-        if (!ownerHere)
+        if ((without != 10 && !stoodAgain && !DcWipeRules::DecidesWipe(Run().wipeHold, ownerHere)) ||
+            (without == 9 && !ownerHere))
         {
-            MarkWays(false, awayLive);
+            MarkWays(false, now);
             return;
         }
         bool riser = false;
         for (std::size_t j = 0; j < m.size(); ++j)
-            riser = riser || IsRiser(j);
-        if (riser)
-            ClearAway();
+            riser = riser || (ownerHere && IsRiser(j));
         bool const end = Decide();
         if (riser && !end)
             BeginRiserHold();
         else
-            MarkWays(end, false);
-    }
-
-    void WaitForOwner(std::size_t i, DcWipeRecovery const& way)
-    {
-        DcWipeRules::WaitForOwner(m[i].away, INSTANCE, WaitGoesOn(i), way.sinceMs, now,
-                                  DcWipeRules::PartyDiedMeanwhile(Others(i)));
-    }
-
-    uint32_t WaitGoesOn(std::size_t i) const
-    {
-        std::vector<DcAwayOwner const*> living;
-        for (std::size_t j = 0; j < m.size(); ++j)
-            if (j != i && m[j].pos == Pos::Alive)
-                living.push_back(&m[j].away);
-        return without == 3 ? 0u : DcWipeRules::AwayGoesOn(OwnerHere(), OwnerGone(), living, INSTANCE, now);
+            MarkWays(end, now);
     }
 
     // The run goes on out of its hold
     void GoOn()
     {
-        if (!hold.active)
+        if (!Run().wipeHold.active)
             return;
         early += AliveInside() != 5 ? 1 : 0;
         retried = true;
-        savedInside += hold.riser ? 1 : 0;
-        hold = DcWipeHold{};
+        savedInside += Run().wipeHold.riser ? 1 : 0;
+        Run().wipeHold = DcWipeHold{};
     }
 
     void Risen(std::size_t i, DcWipeRecovery const& way)
     {
-        bool const isOwner = enabled && i == owner;
-        switch (DcWipeRules::OnRisen(isOwner, way.alone, true, way.leaveAfter,
-                                     DcWipeRules::AliveInside(Others(i), isOwner)))
+        bool const isOwner = Drives(i);
+        bool const wiped = way.alone && isOwner && DcWipeRules::WipedMeanwhile(Run().wipeHold, way.sinceMs);
+        if (wiped)
+            Run().wipeHold.sinceMs = now;
+        if (isOwner)
+            DcWipeRules::OwnerStands(Run().wipeHold);
+        if (without != 11 && isOwner && way.alone && !wiped &&
+            DcWipeRules::LeftBehind(DcWipeRules::Party::Bots, AliveInside() > 1))
+        {
+            if (Decide())
+                Leave();
+            else
+                DcWipeRules::OwnerStands(Run().wipeHold);
+            return;
+        }
+        switch (DcWipeRules::OnRisen(way.alone && !wiped, isOwner || !OwnerGone(), way.leaveAfter))
         {
             case DcWipeRules::Rise::Leave:
                 m[i].exit = true;
                 return;
             case DcWipeRules::Rise::Hold:
-                if (isOwner)
-                    ClearAway();
-                else if (without != 1)
-                    WaitForOwner(i, way);
                 return;
             case DcWipeRules::Rise::Rejoin:
-                if (isOwner)
-                {
-                    ClearAway();
-                    if (without == 2 || !DcWipeRules::HoldGoesOn(hold))
-                        GoOn();
-                }
-                else if (!OwnerInside())
-                    WaitForOwner(i, way);
-                return;
-            case DcWipeRules::Rise::Wipe:
-                ClearAway();
-                if (Decide())
-                    Leave();
+                if (isOwner && (without == 2 || !DcWipeRules::HoldGoesOn(Run().wipeHold)))
+                    GoOn();
                 return;
         }
     }
@@ -446,37 +593,74 @@ struct Party
     void GiveUp(std::size_t i)
     {
         Member& self = m[i];
+        bool const isOwner = wiring.Drives(i);
         bool memberInside = false;
         for (std::size_t j = 0; j < m.size(); ++j)
-            memberInside = memberInside || (j != i && (m[j].OnMap() || m[j].pos == Pos::Copy));
-        bool const isOwner = enabled && i == owner;
-        DcWipeRules::GiveUp const decision = DcWipeRules::OnGiveUp(isOwner, self.way.alone, memberInside);
-        if (DcWipeRules::GiveUpWritesWipe(decision, self.way.alone))
-            ++wipes;
-        if (isOwner)
+            memberInside = memberInside || (j != i && m[j].OnMap());
+        if (DcWipeRules::MayPassOn(DcWipeRules::Party::Bots, isOwner, false, wiring.FactsOf(i).holds, memberInside) &&
+            wiring.PassOn(i))
+            gaveUp = true;
+        else if (isOwner)
         {
-            expected += owes && !memberInside ? 1 : 0;
-            owes = false;
             EndRun();
             gaveUp = true;
         }
         Settle(i, DcWipeRules::Away::GaveUp);
         self.way = DcWipeRecovery{};
-        self.pos = Pos::Outside;
+        MoveTo(i, Pos::Outside);
+    }
+
+    // DcWipe::AskAway and the recovery's action, of a member inside while the run has no driver there. True: it acted
+    bool AsksForRun(std::size_t i)
+    {
+        // In a fight its recovery does not run
+        if (tankFights && i == TANK && !OwnerHere())
+            return true;
+        if (!twoTanks || !Run().enabled || OwnerHere())
+            return false;
+        bool const tankLives = m[TANK].pos == Pos::Alive || m[SECOND].pos == Pos::Alive;
+        bool const leads = i == TANK || (i == SECOND && m[TANK].pos != Pos::Alive);
+        if (leads)
+            DcRecordRules::StandsBy(wiring.away, Id(i));
+        if (!wiring.away.passedOn || (tankLives && !leads))
+            return false;
+        if (!leads)
+        {
+            DcRecordRules::EndWithoutDriver(wiring.run, wiring.away);
+            Record().over = true;
+            ++endedFor;
+            Leave();
+            return true;
+        }
+        uint32_t const startMs = Run().startMs;
+        DcWipeRules::Count const before = Run().wipeCount;
+        if (!wiring.TakeOver(i))
+            return false;
+        owner = i;
+        ownerOut = false;
+        ++takenOver;
+        takenWiped += before.wipes ? 1 : 0;
+        bool const same = Run().startMs == startMs && Run().telemetry == 1u && Run().wipeCount.wipes == before.wipes &&
+                          Run().wipeCount.point == before.point;
+        changed += Drives(i) && same ? 0 : 1;
+        if (!Run().wipeHold.active)
+            Run().paused = false;
+        return true;
     }
 
     void HoldStep()
     {
-        if (hold.riser)
+        DcWipeRules::OwnerStands(Run().wipeHold);
+        if (Run().wipeHold.riser)
             LookAtHold();
         bool const allBack = AliveInside() == 5;
         if (!allBack)
-            hold.allBackSinceMs = 0;
-        else if (!hold.allBackSinceMs)
-            hold.allBackSinceMs = now;
-        DcWipeRules::Hold const step = DcWipeRules::HoldStep(allBack, hold.allBackSinceMs, hold.sinceMs, now, WAIT_MS);
+            Run().wipeHold.allBackSinceMs = 0;
+        else if (!Run().wipeHold.allBackSinceMs)
+            Run().wipeHold.allBackSinceMs = now;
+        DcWipeRules::Hold const step = DcWipeRules::HoldStep(allBack, Run().wipeHold.allBackSinceMs, Run().wipeHold.sinceMs, now, WAIT_MS);
         switch (DcWalkOutRules::OnHoldStep(step == DcWipeRules::Hold::Retry, step == DcWipeRules::Hold::End,
-                                           hold.endsRun, DcWalkOutRules::Stage::NotStarted, DcWipeRules::Party::Bots,
+                                           Run().wipeHold.endsRun, DcWalkOutRules::Stage::NotStarted, DcWipeRules::Party::Bots,
                                            0u, true))
         {
             case DcWalkOutRules::AfterHold::Wait:
@@ -518,27 +702,17 @@ struct Party
         }
         if (self.pos == Pos::Copy || self.exit)
             return;
-        if (enabled && i == owner)
+        if (Drives(i))
         {
-            if (hold.active)
+            if (Run().wipeHold.active)
                 HoldStep();
             return;
         }
-        if (!self.away.sinceMs)
+        if (AsksForRun(i))
             return;
-        if (OwnerInside())
-        {
-            DcWipeRules::EndAwayWait(self.away);
-            return;
-        }
-        if (!DcWipeRules::AwayWaitEnds(DcWipeRules::Party::Bots,
-                                       DcWipeRules::OwnerMayCome(self.away, OwnerGone(), INSTANCE, now)))
-            return;
-        self.away.sinceMs = WaitGoesOn(i);
-        if (self.away.sinceMs)
+        if (!DcWipeRules::LeavesWithoutDriver(DcWipeRules::Party::Bots, OwnerLost(i)))
             return;
         lost += OwnerHere() ? 1 : 0;
-        counted = counted && !enabled;
         Leave();
     }
 
@@ -563,20 +737,17 @@ struct Party
                     // Only one that gives up its self-resurrection releases out of the hold (RiserReleases)
                     if (!self.selfRes)
                         return;
-                    if ((i == owner && without != 7) || HoldAnswer(i) != DcWipeRules::RiserHold::Held)
+                    if (i == owner || HoldAnswer(i) != DcWipeRules::RiserHold::Held)
                         EndRiserHold();
                     else
-                        MarkWays(false, false, hold.sinceMs, i);
-                    self.pos = Pos::Ghost;
+                        MarkWays(false, Run().wipeHold.sinceMs, i);
+                    MoveTo(i, Pos::Ghost);
                     return;
                 }
-                bool const ranOut =
-                    self.away.sinceMs && !DcWipeRules::AwayOwnerLive(self.away, INSTANCE, now) && !AnyoneKnows();
+                bool const live = RunHere();
                 NoteBody(i, false);  // the release hold is over
-                // An owner past its bound has given up, whoever ticks first
-                if (enabled && !self.way.active && !OwnerOverdue())
-                    ++(ranOut ? untold : stock);
-                self.pos = self.way.active ? Pos::Ghost : Pos::Outside;
+                stock += live && !self.way.active ? 1 : 0;
+                MoveTo(i, self.way.active ? Pos::Ghost : Pos::Outside);
                 return;
             }
             case Ev::Rise:
@@ -584,15 +755,15 @@ struct Party
                 // At the door the ghost asks first whether its run is over; its tick turns it back
                 if (self.pos != Pos::Ghost || TurnsBack())
                     return;
-                walksIn += record.over ? 1 : 0;
-                self.pos = ev == Ev::Rise ? Pos::Alive : Pos::Copy;
-                if (enabled && i == owner)
-                {
-                    expected += owes && ev == Ev::Rise ? 1 : 0;
-                    owes = false;
+                walksIn += Record().over ? 1 : 0;
+                MoveTo(i, ev == Ev::Rise ? Pos::Alive : Pos::Copy);
+                // The last one alive left with nobody dead to see it: a wipe at the owner's rise
+                if (ev == Ev::Rise && i == owner && Going() && self.way.alone && !ownerOut && AliveInside() == 1)
+                    ++expected;
+                if (Going() && i == owner)
                     // Its way out takes the owner from its run, and the run ends
-                    enabled = ev == Ev::Rise;
-                }
+                    if (ev != Ev::Rise)
+                        wiring.EndRun(i, now);
                 return;
             case Ev::SelfRise:
             case Ev::Raise:
@@ -601,7 +772,7 @@ struct Party
                 // It notes the party's death before it stands: no other body may have ticked since
                 if (ev == Ev::SelfRise)
                 {
-                    expected += !AliveInside() && OwnerHere() && !hold.riser ? 1 : 0;
+                    expected += !AliveInside() && OwnerHere() && !Run().wipeHold.riser ? 1 : 0;
                     if (without != 8)
                         NoteBody(i, true);
                 }
@@ -615,14 +786,9 @@ struct Party
             case Ev::LogOut:
                 if (self.pos != Pos::Ghost)
                     return;
-                self.pos = Pos::Outside;
+                MoveTo(i, Pos::Outside);
                 self.way = DcWipeRecovery{};
-                if (i == owner)
-                {
-                    // Its run goes with it, and nobody writes an end
-                    enabled = false;
-                    owes = false;
-                }
+                wiring.LogsOut(i);
                 return;
             case Ev::None:
                 return;
@@ -649,7 +815,7 @@ struct Party
                     Settle(i, DcWipeRules::Away::GaveUp);  // risen, and out before its rise was handled (the strip)
                 bool const gone = x.gone;
                 x = Member{};
-                x.pos = Pos::Outside;
+                MoveTo(i, Pos::Outside);
                 x.gone = gone;
             }
         for (std::size_t i = 0; i < m.size(); ++i)
@@ -659,17 +825,23 @@ struct Party
             stood = stood || Stands(i);
         int const before = AliveInside();
         for (auto const& [i, ev] : events)
+        {
             Apply(i, ev);
+            ownerOut = ownerOut && m[owner].pos != Pos::Alive;
+        }
         for (std::size_t i = 0; i < m.size(); ++i)
             stood = stood || Stands(i);
         if (before && !AliveInside())
         {
             diedAll = true;
-            if (OwnerHere())
-                expected += !hold.riser || stood ? 1 : 0;
-            else if (enabled && m[owner].way.alone)
-                owes = true;
+            // A riser hold: they stood again. Else, the owner outside, the same wipe until it has stood inside after it
+            bool const same = Run().wipeHold.riser ? !stood : !OwnerHere() && Run().wipeHold.active && ownerOut;
+            expected += RunHere() && !same ? 1 : 0;
+            ownerOut = ownerOut || (RunHere() && !same);
         }
+        // A fight while two or more stand, one that began before the owner left or after
+        wiring.NoteFight(now, AliveInside() >= 2 && AliveInside() < 5,
+                         tankFights && !OwnerHere() && m[TANK].pos == Pos::Alive ? Id(TANK) : 0u);
         for (std::size_t i : order)
             Tick(i);
         Look();
@@ -678,8 +850,8 @@ struct Party
     // Alive in the hold and none of its risers
     bool Stands(std::size_t i) const
     {
-        return hold.riser && m[i].pos == Pos::Alive &&
-               std::find(hold.risers.begin(), hold.risers.end(), Id(i)) == hold.risers.end();
+        return Run().wipeHold.riser && m[i].pos == Pos::Alive &&
+               std::find(Run().wipeHold.risers.begin(), Run().wipeHold.risers.end(), Id(i)) == Run().wipeHold.risers.end();
     }
 
     void Look()
@@ -691,24 +863,24 @@ struct Party
             lies = lies || Lies(i);
             helps = helps || (CanRaise(i) && m[i].pos == Pos::Alive) || IsRiser(i);
         }
-        unheld += lies && (!helps || now - hold.sinceMs >= DcWipeRules::kBodyHoldMs) ? 1 : 0;
-        decidedWrong += counted && wipes != expected ? 1 : 0;
+        unheld += lies && (!helps || now - Run().wipeHold.sinceMs >= DcWipeRules::kBodyHoldMs) ? 1 : 0;
+        decidedWrong += wipes != expected ? 1 : 0;
         for (std::size_t i = 0; i < m.size(); ++i)
         {
             Member const& x = m[i];
-            blind += enabled && i != owner && x.pos == Pos::Alive && !x.exit && !OwnerHere() &&
-                             !DcWipeRules::AwayOwnerLive(x.away, INSTANCE, now)
+            blind += Going() && i != owner && x.pos == Pos::Alive && !x.exit && !OwnerHere() &&
+                             LookForOwner().is == DcRecordRules::Driver::Missing
                          ? 1
                          : 0;
             stranded += x.pos == Pos::Copy && !x.exit ? 1 : 0;
         }
-        goneTicks = DcWipeRules::OwnerGone(DcWipeRules::Party::Bots, record) ? goneTicks + 1 : 0;
+        goneTicks = OwnerGone() ? goneTicks + 1 : 0;
         // The members that ticked before the owner's end had not heard of it yet
         if (goneTicks > 1)
             for (Member const& x : m)
             {
-                waitsOn += x.pos == Pos::Alive && x.away.sinceMs && !x.exit ? 1 : 0;
-                walksIn += record.over && x.pos == Pos::Ghost ? 1 : 0;
+                waitsOn += x.pos == Pos::Alive && !x.exit ? 1 : 0;
+                walksIn += Record().over && x.pos == Pos::Ghost ? 1 : 0;
             }
         LookAtAnswer();
     }
@@ -740,8 +912,8 @@ struct Party
     {
         for (Member const& x : m)
         {
-            stranded += !enabled && x.pos == Pos::Alive && !x.exit ? 1 : 0;
-            unheld += enabled && x.pos == Pos::Body ? 1 : 0;
+            stranded += !Going() && x.pos == Pos::Alive && !x.exit ? 1 : 0;
+            unheld += Going() && x.pos == Pos::Body ? 1 : 0;
         }
     }
 };
@@ -758,8 +930,7 @@ Party Play(std::size_t owner, std::vector<Move> const& moves, int without = 0,
            std::vector<std::vector<std::size_t>> const& ticks = {})
 {
     std::vector<std::size_t> const all{0, 1, 2, 3, 4};
-    Party party;
-    party.owner = owner;
+    Party party(owner);
     party.without = without;
     for (std::size_t e = 0; e < moves.size(); ++e)
         party.Step(moves[e].passMs, {{moves[e].who, moves[e].ev}}, e < ticks.size() ? ticks[e] : all);
@@ -780,7 +951,6 @@ struct Sweep
     int elsewhere = 0;
     int decidedWrong = 0;
     int stock = 0;
-    int untold = 0;
     int blind = 0;
     int lost = 0;
     int early = 0;
@@ -795,20 +965,31 @@ struct Sweep
     int unheld = 0;
     std::array<int, 3> answers{};
     std::string firstWrong;
+    int away = 0;       // wipes decided while the owner was outside
+    int blindEnd = 0;   // orders in which an owner outside ended its run with other facts
+    int driverOut = 0;  // orders in which the run's driver was outside while its run went on
+    int endedOut = 0;   // and in which the run ended there
+    int takenOver = 0;  // Party's
+    int endedFor = 0;
+    int changed = 0;
+    int takenWiped = 0;
 };
 
 // risers: the raisers die with a self-resurrection in most deaths; noBound: without the hold's bound.
-Sweep Generated(int count, int without = 0, bool risers = false, bool noBound = false)
+Sweep Generated(int count, int without = 0, bool risers = false, bool noBound = false,
+                Wiring::Kind kind = Wiring::Kind::Record, bool twoTanks = false)
 {
     Sweep sweep;
     std::mt19937 rng(20261216u);
     auto const chance = [&rng](uint32_t percent) { return rng() % 100u < percent; };
     for (int n = 0; n < count; ++n)
     {
-        Party party;
-        party.owner = static_cast<std::size_t>(n) % 5u;
+        Party party(static_cast<std::size_t>(n) % 5u, kind);
         party.without = without;
         party.noBound = noBound;
+        party.twoTanks = twoTanks;
+        bool driverOut = false;
+        bool endedOut = false;
         std::string trace = "owner " + std::to_string(party.owner) + ":";
         bool wrong = false;
         bool elsewhere = false;
@@ -818,6 +999,9 @@ Sweep Generated(int count, int without = 0, bool risers = false, bool noBound = 
             for (std::size_t k = order.size(); k > 1; --k)
                 std::swap(order[k - 1], order[rng() % k]);
             party.Step(passMs, events, order);
+            bool const outside = !party.m[party.owner].OnMap();
+            endedOut = endedOut || (driverOut && outside && (party.Record().over || !party.Going()));
+            driverOut = driverOut || (outside && party.Going());
             if (wrong || !sweep.firstWrong.empty())
                 return;
             trace += " +" + std::to_string(passMs / 1000u);
@@ -832,7 +1016,7 @@ Sweep Generated(int count, int without = 0, bool risers = false, bool noBound = 
             std::vector<std::pair<std::size_t, Ev>> events;
             std::size_t const i = rng() % 5u;
             Member& self = party.m[i];
-            if (self.pos == Pos::Alive && self.deaths < 4 && chance(risers && party.hold.riser ? 2u : dies))
+            if (self.pos == Pos::Alive && self.deaths < 4 && chance(risers && party.Run().wipeHold.riser ? 2u : dies))
             {
                 self.held = chance(30u);
                 self.selfRes = risers && Party::CanRaise(i) && chance(70u);
@@ -864,7 +1048,7 @@ Sweep Generated(int count, int without = 0, bool risers = false, bool noBound = 
                 ++sweep.together;
             }
             // A boss down: a new place
-            if (!party.hold.active && party.OwnerInside() && chance(20u))
+            if (!party.Run().wipeHold.active && party.OwnerHere() && chance(20u))
                 ++party.point;
             step(1000u * (1u + rng() % (chance(20u) ? 280u : 40u)), events);
         }
@@ -874,6 +1058,10 @@ Sweep Generated(int count, int without = 0, bool risers = false, bool noBound = 
             step(30000u, {{i, party.m[i].pos == Pos::Body ? Ev::Release : chance(50u) ? Ev::Rise : Ev::None}});
         }
         party.CountLeft();
+        sweep.away += party.away;
+        sweep.blindEnd += party.blindEnd ? 1 : 0;
+        sweep.driverOut += driverOut ? 1 : 0;
+        sweep.endedOut += endedOut ? 1 : 0;
         ++sweep.orderings;
         sweep.answered += party.answered ? 1 : 0;
         sweep.waitsOn += party.waitsOn ? 1 : 0;
@@ -882,6 +1070,10 @@ Sweep Generated(int count, int without = 0, bool risers = false, bool noBound = 
         sweep.savedInside += party.savedInside;
         sweep.ranBack += party.ranBack;
         sweep.unheld += party.unheld ? 1 : 0;
+        sweep.takenOver += party.takenOver;
+        sweep.endedFor += party.endedFor;
+        sweep.changed += party.changed;
+        sweep.takenWiped += party.takenWiped;
         for (std::size_t a = 0; a < sweep.answers.size(); ++a)
             sweep.answers[a] += party.answers[a];
         sweep.diedAll += party.diedAll ? 1 : 0;
@@ -894,7 +1086,6 @@ Sweep Generated(int count, int without = 0, bool risers = false, bool noBound = 
         sweep.again += again ? 1 : 0;
         sweep.decidedWrong += party.decidedWrong ? 1 : 0;
         sweep.stock += party.stock ? 1 : 0;
-        sweep.untold += party.untold ? 1 : 0;
         sweep.blind += party.blind ? 1 : 0;
         sweep.lost += party.lost ? 1 : 0;
         sweep.early += party.early ? 1 : 0;
@@ -985,6 +1176,153 @@ void RaidRunsBack()
     Check(full > 1000 && shortOf > 500 && ended > 500, "the generator covers all three ends of a raid's hold");
     Check(wrong == 0, "raid holds: all back or the bound decides, with nine tenths: " + std::to_string(wrong));
     Check(HoldStep(false, 0, 1000u, 1000u + kRecoveryMs, wait) == Hold::End, "a party of five ends short of one");
+}
+
+// === The run in the instance's record (consolidation-5 CN27c2, CN27c3) ===
+void RunInRecord()
+{
+    for (bool const risers : {false, true})
+    {
+        Sweep const sweep = Generated(20000, 0, risers);
+        std::cout << "record" << (risers ? ", risers" : "") << ": " << sweep.driverOut
+                  << " orders with the driver outside its run, " << sweep.endedOut << " ended there, " << sweep.away
+                  << " wipes decided meanwhile\n";
+        Check(sweep.driverOut > 10000 && sweep.endedOut > 2000 && sweep.away > 1000,
+              "the generator covers a driver outside, runs that end there and wipes meanwhile");
+        Check(!sweep.blindEnd, "a driver outside ends its run with the run's facts");
+    }
+    Check(Generated(5000, 0, false, false, Wiring::Kind::NoFacts).blindEnd &&
+              Generated(5000, 0, false, false, Wiring::Kind::NoAnew).blindEnd,
+          "the generator finds a driver outside that knows nothing, or old facts");
+
+    // What the generator's parties of bots alone do not reach: beside a person the run of a driver that gave up rests
+    Wiring wiring;
+    wiring.Begin(2, 50u);
+    Check(wiring.Of(2).enabled && !wiring.Of(1).enabled, "only the driver reads its run");
+    wiring.Moves(2, false);
+    wiring.Hold(2, 3u, 900u);
+    DcRecordRules::Facts const facts = wiring.FactsOf(2);
+    Check(facts.enabled && facts.holds && facts.startMs == 50u, "outside it knows that its run rests");
+    wiring.Moves(2, true);
+    TestRun const& back = wiring.Of(2);
+    Check(back.enabled && back.paused && back.wipeHold.active && !back.wipeHold.awaitsOwner &&
+              back.wipeHold.point == 3u && back.wipeHold.sinceMs == 900u,
+          "back inside it reads the hold it began outside, of no wipe");
+    // `dc off` told to a driver outside
+    wiring.Moves(2, false);
+    Check(wiring.EndRun(2, 60u).enabled && !wiring.FactsOf(2).enabled && !wiring.EndRun(2, 61u).enabled,
+          "outside it ends its run, once");
+    Check(wiring.away.ended && wiring.away.endedMs == 60u, "the members read that, and when");
+    wiring.Moves(2, true);
+    Check(!wiring.Of(2).enabled && !wiring.Of(2).wipeHold.active, "back inside no run is left");
+    wiring.Begin(2, 70u);
+    Check(wiring.Of(2).enabled && wiring.Of(2).startMs == 70u && !wiring.Of(2).fight.sinceMs && !wiring.away.ended,
+          "the next run begins anew");
+    // A run is the instance's: another tank that begins one takes the name of a driver outside
+    wiring.Moves(2, false);
+    wiring.Begin(1, 80u);
+    wiring.Moves(2, true);
+    Check(wiring.Of(1).enabled && wiring.Of(1).startMs == 80u && !wiring.Of(2).enabled && !wiring.FactsOf(2).enabled,
+          "one run, driven by the one that began it last");
+    // The party's last wipe while its driver is outside
+    wiring.Moves(1, false);
+    DcRecordRules::Facts const last = DcRecordRules::EndWithoutDriver(wiring.run, wiring.away);
+    Check(last.enabled && last.startMs == 80u && !wiring.run.enabled && !wiring.Drives(1) && !wiring.FactsOf(1).enabled,
+          "ended inside: the driver outside has no run any more");
+}
+
+// === Another tank takes the run over (consolidation-5 CN27c4) ===
+void TakenOver()
+{
+    using DcWipeRules::MayPassOn;
+    using DcWipeRules::Party::Bots;
+    Check(MayPassOn(Bots, true, false, false, true), "an owner that gives up its own way back passes the run on");
+    Check(!MayPassOn(DcWipeRules::Party::Person, true, false, false, true) &&
+              !MayPassOn(DcWipeRules::Party::Other, true, false, false, true),
+          "not beside a person");
+    Check(!MayPassOn(Bots, false, false, false, true) && !MayPassOn(Bots, true, false, false, false),
+          "not a member, nor with nobody inside");
+    Check(!MayPassOn(Bots, true, false, true, true) && MayPassOn(Bots, true, true, true, true),
+          "a wiped party of five ends, a wiped raid goes on");
+
+    // The owner (0) dies, releases and gives up; TANK stands by. The healer died with it and is on its way
+    auto const play = [](bool twoTanks, std::vector<Move> const& moves)
+    {
+        Party party(0u);
+        party.twoTanks = twoTanks;
+        for (Move const& move : moves)
+            party.Step(move.passMs, {{move.who, move.ev}}, {0, 1, 2, 3, 4});
+        return party;
+    };
+    std::vector<Move> const gone{{3, Ev::Die}, {3, Ev::Release}, {0, Ev::Die}, {0, Ev::Release}, {0, Ev::None},
+                                 {0, Ev::GiveUp}};
+    Party const taken = play(true, gone);
+    Check(taken.takenOver == 1 && taken.Going() && taken.owner == Party::TANK && !taken.changed && !taken.lost &&
+              taken.Run().startMs == 1000u && taken.wipes == 0,
+          "taken over: the run goes on as it stood");
+    Check(taken.Answer() == DcWipeRules::Answer::Wait, "taken over: the party waits for the member on its way");
+    Party const alone = play(false, gone);
+    Check(!alone.takenOver && !alone.Going() && alone.Record().over, "no other tank: the run ends");
+
+    std::vector<Move> back = gone;
+    back.push_back({3, Ev::Rise});
+    back.push_back({0, Ev::None});
+    Party const enough = play(true, back);
+    Check(enough.Going() && enough.Answer() == DcWipeRules::Answer::GoOn, "taken over: with four inside it goes on");
+
+    // TANK fights from before the owner leaves until after it gives up: the run waits for it all the same
+    Party fought(0u);
+    fought.twoTanks = true;
+    fought.tankFights = true;
+    for (Move const& move : gone)
+        fought.Step(move.passMs, {{move.who, move.ev}}, {0, 1, 2, 3, 4});
+    Check(!fought.takenOver && fought.Going(), "a fighting tank: the run is passed on to it");
+    fought.tankFights = false;
+    fought.Step(1000u, {{0, Ev::None}}, {0, 1, 2, 3, 4});
+    Check(fought.takenOver == 1 && fought.Going() && fought.owner == Party::TANK, "it takes the run after its fight");
+
+    // The clock of the owner's row runs out: nobody leaves before the owner said that it gives up
+    DcRecordRules::AwayHalf away;
+    away.record.group = 1u;
+    away.driver = 100u;
+    away.standsBy = 101u;
+    DcWipeRules::SetsOut(away.record, 100u, true, 1000u);
+    uint32_t const due = 1000u + DcWipeRules::kRecoveryMs;
+    Check(DcRecordRules::LookForDriver(away, 1u, due, DcWipeRules::kRecoveryMs).is == DcRecordRules::Driver::Coming,
+          "at the bound the members wait for the owner's word");
+    Check(DcRecordRules::LookForDriver(away, 1u, due + DcRecordRules::kGiveUpGraceMs, DcWipeRules::kRecoveryMs).is ==
+              DcRecordRules::Driver::Gone,
+          "but not for ever");
+    Check(DcRecordRules::PassesOn(away) && !away.driver && !DcRecordRules::PassesOn(away), "passed on once");
+    DcWipeRules::Settle(away.record, 100u, DcWipeRules::Away::GaveUp);
+    Check(DcRecordRules::LookForDriver(away, 1u, due, DcWipeRules::kRecoveryMs).is == DcRecordRules::Driver::Coming,
+          "passed on: nobody leaves before the tank took it");
+    Check(DcRecordRules::TakesOver(away, 101u) && !DcRecordRules::TakesOver(away, 102u) && away.driver == 101u,
+          "one tank takes it");
+    // The new driver logs out: its run has no way back to wait for the old one's
+    DcRecordRules::Vanishes(away);
+    Check(DcRecordRules::LookForDriver(away, 1u, due, DcWipeRules::kRecoveryMs).is == DcRecordRules::Driver::Missing,
+          "the old owner's way back is no longer the run's");
+
+    // Logged out: no word comes, and nobody takes the run
+    away.driver = 100u;
+    DcRecordRules::Vanishes(away);
+    away.standsBy = 101u;
+    Check(!DcRecordRules::TakesOver(away, 101u), "a run whose owner logged out is not taken over");
+
+    Sweep const sweep = Generated(20000, 0, false, false, Wiring::Kind::Record, true);
+    std::cout << "two tanks: " << sweep.takenOver << " runs taken over (" << sweep.takenWiped << " after a wipe), "
+              << sweep.endedFor << " ended inside, first wrong: "
+              << (sweep.firstWrong.empty() ? "none" : sweep.firstWrong) << "\n";
+    Check(sweep.takenOver > 500 && !sweep.changed, "taken over in many orders, always the same run");
+    Check(sweep.takenWiped > 0, "and with the wipes it had");
+    Check(!sweep.decidedWrong && !sweep.stock && !sweep.blind && !sweep.lost && !sweep.early && !sweep.stranded &&
+              !sweep.answered && !sweep.waitsOn && !sweep.walksIn,
+          "two tanks: one wipe per dead party, nobody left behind (" + std::to_string(sweep.decidedWrong) + " " +
+              std::to_string(sweep.stock) + " " + std::to_string(sweep.blind) + " " + std::to_string(sweep.lost) + " " +
+              std::to_string(sweep.early) + " " + std::to_string(sweep.stranded) + " " +
+              std::to_string(sweep.answered) + " " + std::to_string(sweep.waitsOn) + " " +
+              std::to_string(sweep.walksIn) + ")");
 }
 
 // === A raid's tries (PvE development WPE40) ===
@@ -1108,7 +1446,6 @@ struct Beside
         At at = At::Alive;
         bool way = false;
         bool alone = false;
-        uint32_t wipesThen = 0;
     };
 
     DcWipeRules::Party party = DcWipeRules::PartyOf(false, true);
@@ -1116,6 +1453,8 @@ struct Beside
     std::size_t owner = 0;
     bool awaits = false;  // the run paused for its owner
     bool hold = false;
+    bool counted = false;  // the hold is a wipe's
+    bool wiped = false;    // since the owner set out
     bool ended = false;
     bool stock = false;
     bool left = false;
@@ -1152,7 +1491,7 @@ struct Beside
         switch (DcWalkOutRules::OnWipeDecided(true, hold, DcWalkOutRules::Stage::NotStarted, party))
         {
             case DcWalkOutRules::AtWipe::Retry:
-                hold = true;
+                hold = counted = wiped = true;
                 awaits = false;
                 return;
             default:
@@ -1166,15 +1505,15 @@ struct Beside
         if (self.way || !DcWipeRules::BotsRunBack(party))
             return;
         bool const ownerHere = m[owner].at == At::Alive || m[owner].at == At::Body;
-        switch (DcWipeRules::OnBody(DcWipeRules::RunLive(party, ownerHere, false), Lives(i), false))
+        switch (DcWipeRules::OnBody(DcWipeRules::RunLive(party, true), Lives(i), false))
         {
             case DcWipeRules::Death::Alone:
                 self.way = self.alone = true;
-                self.wipesThen = wipes;
                 awaits = awaits || i == owner;
+                wiped = wiped && i != owner;
                 return;
             case DcWipeRules::Death::Wipe:
-                if (ownerHere)
+                if (ownerHere || !hold || !counted)
                     Decide();
                 MarkWays();
                 return;
@@ -1194,15 +1533,10 @@ struct Beside
             return;
         if (self.way)
         {
-            bool const alone = self.alone;
+            bool const alone = self.alone && !(i == owner && wiped);
             self.way = self.alone = false;
-            // Whom the bot finds alive inside vouches, also a person just risen
-            bool const livedOn = DcWipeRules::LivedOn(party, Lives(i), self.wipesThen, wipes);
-            switch (DcWipeRules::OnRisen(i == owner, alone, true, false, livedOn))
+            switch (DcWipeRules::OnRisen(alone, true, false))
             {
-                case DcWipeRules::Rise::Wipe:
-                    Decide();
-                    break;
                 case DcWipeRules::Rise::Rejoin:
                     awaits = awaits && i != owner;
                     break;
@@ -1222,7 +1556,7 @@ struct Beside
                                            back && went == wipes))
         {
             case DcWalkOutRules::AfterHold::Retry:
-                hold = false;
+                hold = counted = false;
                 break;
             case DcWalkOutRules::AfterHold::Wait:
                 break;
@@ -1237,8 +1571,15 @@ struct Beside
         switch (act)
         {
             case Act::Die:
-                if (self.at == At::Alive)
-                    self.at = At::Body;
+                if (self.at != At::Alive)
+                    return;
+                self.at = At::Body;
+                // The person has no body that asks: its death does (NotePersonDied)
+                if (i == PERSON && !Lives(i) && !(hold && counted))
+                {
+                    Decide();
+                    MarkWays();
+                }
                 return;
             case Act::Release:
                 if (self.at != At::Body)
@@ -1299,7 +1640,7 @@ struct Beside
         if (bots && word)
             went = wipes;
         unasked = unasked || (wipes && !word && Going() && m[owner].at == At::Alive && !m[owner].way);
-        left = left || DcWipeRules::AwayWaitEnds(party, false);
+        left = left || DcWipeRules::LeavesWithoutDriver(party, true);
     }
 };
 
@@ -1394,7 +1735,7 @@ BesideSweep GeneratedBeside(int count)
         sweep.unasked += run.unasked ? 1 : 0;
         // In the end every bot is inside again: it goes on exactly when nothing waits for the person
         sweep.stuck += run.Going() != (!run.wipes || run.word) ? 1 : 0;
-        sweep.decided += !run.gaveUp && run.decided != static_cast<int>(run.wipes) ? 1 : 0;
+        sweep.decided += run.decided != static_cast<int>(run.wipes) ? 1 : 0;
     }
     return sweep;
 }
@@ -1412,9 +1753,16 @@ void PersonRules()
           "bots alone, and a player's group without a purpose, are what they were");
     Check(person == Whose::Person && PartyOf(true, true) == Whose::Person,
           "a dungeon with a person is its party's, also while the person is logged out");
+    // The one named difference (CN.111): who a member that is logged out is. It ended a party of bots for its run's
+    // decisions before, and was left out for its bodies'
+    Check(CountsAsBot(true, true, false, true) && CountsAsBot(true, true, false, false) &&
+              !CountsAsBot(true, false, false, true) && !CountsAsBot(true, true, true, false),
+          "logged in, its AI tells a bot; a player's own character played by it is none");
+    Check(CountsAsBot(false, false, false, true) && !CountsAsBot(false, false, false, false),
+          "logged out: a bot stays one, a person and its own bots are persons");
     Check(BotsRunBack(Whose::Bots) && BotsRunBack(person) && !BotsRunBack(Whose::Other),
           "who runs back: bots alone and beside a person, not in another player's group");
-    Check(RunLive(person, false, false) && !RunLive(Whose::Bots, false, false) && RunLive(Whose::Bots, false, true),
+    Check(RunLive(person, false) && !RunLive(Whose::Bots, false) && RunLive(Whose::Bots, true),
           "a person's party runs back without a run too, bots alone only to a live one");
     Check(!HoldCounts(person, false, true) && !HoldCounts(person, true, false) && HoldCounts(person, true, true) &&
               HoldCounts(Whose::Bots, true, false),
@@ -1566,8 +1914,7 @@ void RiserRules()
     std::vector<Move> const wiped = {{0, Ev::Die}, {1, Ev::Die}, {2, Ev::Die}, {4, Ev::Die}, {3, Ev::Die}};
     auto const play = [&wiped](std::vector<Move> const& then)
     {
-        Party party;
-        party.owner = 1;
+        Party party(1);
         for (Member& x : party.m)
             x.held = true;
         party.m[3].selfRes = true;
@@ -1594,8 +1941,7 @@ void RiserRules()
           "riser: all back without a way back, the run goes on");
     auto const atOnce = [&wiped](int without)
     {
-        Party party;
-        party.owner = 1;
+        Party party(1);
         party.without = without;
         party.m[3].selfRes = true;
         for (Member& x : party.m)
@@ -1607,7 +1953,7 @@ void RiserRules()
         return party;
     };
     Party const quick = atOnce(0);
-    Check(!quick.Wrong() && quick.wipes == 1 && quick.hold.riser && !running(quick),
+    Check(!quick.Wrong() && quick.wipes == 1 && quick.Run().wipeHold.riser && !running(quick),
           "riser: it stands before another body has seen the wipe, which counts all the same");
     Check(atOnce(8).decidedWrong > 0, "riser: without its own look that wipe is lost");
     Party const never = play({{0, Ev::None, 299000u}, {0, Ev::None, 2000u}});
@@ -1619,8 +1965,32 @@ void RiserRules()
     Check(!again.Wrong() && running(again) == 5 && again.wipes == 1,
           "riser: dead again before it raised anybody, all run back from the same wipe");
     Party const second = play({{3, Ev::SelfRise, 60000u}, {1, Ev::Raise, 15000u}, {1, Ev::Die}, {3, Ev::Die}});
-    Check(!second.Wrong() && running(second) == 5 && second.wipes == 2 && second.hold.endsRun,
+    Check(!second.Wrong() && running(second) == 5 && second.wipes == 2 && second.Run().wipeHold.endsRun,
           "riser: the party dies during the raise, a second wipe at the place");
+}
+
+// The last one alive leaves while the others are ghosts: the wipe is decided when the owner has run back (CN.132)
+void LeftBehindRules()
+{
+    auto const play = [](int without)
+    {
+        Party party(0u);
+        party.without = without;
+        std::vector<std::size_t> const order{0, 1, 2, 3, 4};
+        for (std::size_t i = 0; i < 4; ++i)
+        {
+            party.Step(1000u, {{i, Ev::Die}}, order);
+            party.Step(1000u, {{i, Ev::Release}}, order);
+        }
+        party.m[4].exit = true;
+        party.Step(1000u, {}, order);
+        party.Step(1000u, {{0, Ev::Rise}}, order);
+        return party;
+    };
+    Party const decided = play(0);
+    Check(decided.wipes == 1 && decided.expected == 1 && decided.Run().wipeHold.active,
+          "left behind: one wipe at the owner's rise");
+    Check(play(11).wipes == 0, "left behind: without its own look that wipe is lost");
 }
 
 // The record of the members away and the party's answer (dungeons-4 WJ1a), case by case
@@ -1653,7 +2023,15 @@ void AwayRules()
     Check(PartyAnswer(P::Person, record, {tank}, t) == A::GoOn, "a person's party never leaves by itself");
     Check(PartyAnswer(P::Bots, record, {tank, Standing{5u, false, false, true}}, t) == A::GoOn,
           "it walked in again and lies here: not away");
-    Check(!OwnerGone(P::Bots, record), "a member gave up: the owner may come");
+    using D = DcRecordRules::Driver;
+    DcRecordRules::AwayHalf half;
+    auto const look = [&half, &record](uint32_t now)
+    {
+        half.record = record;
+        return DcRecordRules::LookForDriver(half, 9u, now, kRecoveryMs);
+    };
+    record.group = 9u;
+    Check(look(t).is == D::Missing, "a member gave up: nothing about the owner");
     // A member out of the group is not coming; one that was back is no loss of a way back
     SetsOut(record, 4u, false, t);
     SetsOut(record, 3u, false, t);
@@ -1666,22 +2044,35 @@ void AwayRules()
     SetsOut(record, 1u, true, t);
     SetsOut(record, 2u, true, t);
     Settle(record, 1u, Away::GaveUp);
-    Check(!OwnerGone(P::Bots, record), "an earlier owner gave up: the run's owner may come");
+    Check(look(t + kRecoveryMs - 1u).is == D::Coming, "an earlier owner gave up: the run's owner may come");
+    Check(look(t + kRecoveryMs).is == D::Gone && look(t + kRecoveryMs).goneMs == t + kRecoveryMs,
+          "past its bound it is gone, since then");
+    Settle(record, 2u, Away::WalksIn);
+    Check(look(t + 2u * kRecoveryMs).is == D::Coming, "beside a person it walks in again, whenever");
     Settle(record, 2u, Away::GaveUp);
-    Check(OwnerGone(P::Bots, record) && !OwnerGone(P::Person, record), "the owner gave up: gone, not beside a person");
-    DcAwayOwner const marker{7u, t, false};
-    Check(OwnerMayCome(marker, false, 7u, t) && !OwnerMayCome(marker, true, 7u, t) &&
-              AwayGoesOn(false, true, {&marker}, 7u, t) == 0u,
-          "an owner that is gone ends the wait at once, whatever the markers say");
+    Check(look(t).is == D::Gone && !look(t).left, "the owner gave up: gone");
+    Check(DcRecordRules::LookForDriver(half, 8u, t, kRecoveryMs).is == D::Missing, "another group's record: nothing");
+    Check(DcRecordRules::LostDriver({D::Gone, false, 0u}, t) && DcRecordRules::LostDriver({D::Gone, false, t}, t) &&
+              !DcRecordRules::LostDriver({D::Gone, false, t}, t + 1u) &&
+              !DcRecordRules::LostDriver({D::Gone, true, t}, t) &&
+              !DcRecordRules::LostDriver({D::Coming, false, 0u}, t),
+          "who stood inside as it was given up leaves, not who came later, nor by this rule when it left the instance");
+    Check(LeavesWithoutDriver(P::Bots, true) && !LeavesWithoutDriver(P::Person, true) &&
+              !LeavesWithoutDriver(P::Bots, false),
+          "never beside a person");
+    half.driver = 77u;
+    DcRecordRules::EndOutside(half, true, t);
+    Check(look(t).is == D::Gone && look(t).left && !half.driver, "it left the instance: gone, by its own rule");
+    half.ended = false;
     // The run over, and a new one in the same instance
     SetsOut(record, 5u, false, t);
     record.over = true;
-    Check(OwnerGone(P::Bots, record), "the run over: nobody waits");
+    Check(look(t).is == D::Gone, "the run over: nobody waits");
     Check(TurnsBack(P::Bots, true, true) && TurnsBack(P::Other, false, false) && !TurnsBack(P::Bots, true, false) &&
               !TurnsBack(P::Person, true, true),
           "a ghost turns back once its run is over or its party gone, never in a person's party");
     RunBegins(record);
-    Check(!record.over && !OwnerGone(P::Bots, record) && record.rows.size() == 1 && record.rows[0].member == 5u,
+    Check(!record.over && look(t).is == D::Missing && record.rows.size() == 1 && record.rows[0].member == 5u,
           "a new run misses only who is on its way still");
     Settle(record, 5u, Away::GaveUp);
     RunBegins(record);
@@ -1713,6 +2104,8 @@ int main()
 {
     PersonRules();
     PersonRaise();
+    LeftBehindRules();
+    TakenOver();
     AwayRules();
     RiserRules();
     using DcWipeRules::Hold;
@@ -1776,86 +2169,38 @@ int main()
     Check(DcWipeRules::OnBody(false, true, false) == Death::Stock, "no live run in this instance: the stock release");
     Check(DcWipeRules::OnBody(false, false, false) == Death::Stock, "no live run, all dead: the stock release");
 
-    // The owner away: the away marker keeps the run live for the members inside, for this instance, within the bound.
-    DcAwayOwner away;
-    Check(!DcWipeRules::AwayOwnerLive(away, 7u, 1000u), "no marker: no owner away");
-    away.instanceId = 7u;
-    away.sinceMs = wipe;
-    Check(DcWipeRules::AwayOwnerLive(away, 7u, wipe + 60000u), "owner away in this instance: the run is live");
-    Check(!DcWipeRules::AwayOwnerLive(away, 8u, wipe + 60000u), "another instance: not this run");
-    Check(DcWipeRules::AwayOwnerLive(away, 7u, wipe + DcWipeRules::kRecoveryMs - 1u), "just before the bound: live");
-    Check(!DcWipeRules::AwayOwnerLive(away, 7u, wipe + DcWipeRules::kRecoveryMs), "at the bound: no longer");
-
-    // A boss the members kill while the owner is away (review of WD17/19/20): kept on the members' markers, written
-    // by the owner once, in order, when it is back.
-    {
-        DcAwayOwner a{7u, wipe, false};
-        DcAwayOwner b{7u, wipe, false};
-        DcAwayOwner c{7u, wipe, false};
-        // The first boss (bit 1) falls with bit 0 down before: every member on the map keeps it.
-        Check(DcWipeRules::NoteAwayCredit(a, 7u, 0x3u, 0x2u) && DcWipeRules::NoteAwayCredit(b, 7u, 0x3u, 0x2u),
-              "a boss credited while the owner is away: kept on the members' markers");
-        Check(a.credits.size() == 1u && a.credits[0].bits == 0x2u && a.credits[0].completedMask == 0x3u,
-              "the kept credit holds its bit and the mask after it (the row's index)");
-        Check(!DcWipeRules::NoteAwayCredit(a, 7u, 0x3u, 0x2u) && a.credits.size() == 1u,
-              "the same bit again: kept once");
-        Check(!DcWipeRules::NoteAwayCredit(a, 8u, 0x2u, 0x2u) && a.credits.size() == 1u,
-              "another instance's credit: not this run's");
-        Check(!DcWipeRules::NoteAwayCredit(a, 7u, 0x3u, 0u), "no bit: nothing kept");
-        // The second boss (bit 3) falls later; member c rose inside only after the first (it holds the second only).
-        Check(DcWipeRules::NoteAwayCredit(a, 7u, 0xbu, 0x8u) && DcWipeRules::NoteAwayCredit(b, 7u, 0xbu, 0x8u) &&
-                  DcWipeRules::NoteAwayCredit(c, 7u, 0xbu, 0x8u),
-              "a second boss while the owner is still away: kept after the first");
-        DcAwayOwner other{9u, wipe, false};
-        DcWipeRules::NoteAwayCredit(other, 9u, 0x1u, 0x1u);
-        // c first, so the order comes from the masks, not from the member read first.
-        std::vector<DcAwayCredit> const missed = DcWipeRules::MissedCredits({&c, &a, &b, &other, nullptr}, 7u);
-        Check(missed.size() == 2u, "the owner back: two bosses down, two boss rows (none lost, none twice)");
-        Check(missed.size() == 2u && missed[0].bits == 0x2u && missed[0].completedMask == 0x3u &&
-                  missed[1].bits == 0x8u && missed[1].completedMask == 0xbu,
-              "the rows in the order the bosses fell, each with its own index");
-        Check(DcWipeRules::MissedCredits({&other}, 7u).empty(), "another instance's marker: no row");
-        Check(DcWipeRules::MissedCredits({&away}, 7u).empty(), "no boss down while away: no row");
-
-        // Two bosses in one fight: one credit of two bits, written as one credit.
-        DcAwayOwner both{7u, wipe, false};
-        DcWipeRules::NoteAwayCredit(both, 7u, 0x7u, 0x6u);
-        std::vector<DcAwayCredit> const one = DcWipeRules::MissedCredits({&both, &both}, 7u);
-        Check(one.size() == 1u && one[0].bits == 0x6u, "two bosses in one credit: one entry, read once");
-
-        // A member that sees the owner alive before the owner's rise read the markers keeps its credits.
-        DcWipeRules::EndAwayWait(a);
-        Check(!DcWipeRules::AwayOwnerLive(a, 7u, wipe + 1000u) && a.credits.size() == 2u && a.instanceId == 7u,
-              "a member's own end of the wait: no longer waiting, its credits stay for the owner");
-        Check(DcWipeRules::MissedCredits({&a}, 7u).size() == 2u, "the owner reads them after the member's end");
-        DcAwayOwner bare{7u, wipe, true};
-        DcWipeRules::EndAwayWait(bare);
-        Check(bare.instanceId == 0u && bare.sinceMs == 0u && !bare.wiped, "nothing kept: the marker is cleared");
-    }
-
     // Rising inside after the way back.
-    Check(DcWipeRules::OnRisen(false, true, true, false, true) == Rise::Rejoin,
-          "a ghost returns while the others fight: it rejoins");
-    Check(DcWipeRules::OnRisen(true, true, true, false, true) == Rise::Rejoin,
-          "the owner's ghost returns with all others alive: the run goes on");
-    Check(DcWipeRules::OnRisen(true, true, true, false, false) == Rise::Wipe,
-          "the owner returns and nobody is alive inside: the wipe is decided now");
-    Check(DcWipeRules::OnRisen(false, true, true, false, false) == Rise::Rejoin,
-          "a member returns with nobody inside, the run live (owner away): it rejoins and waits");
-    Check(DcWipeRules::OnRisen(true, false, true, false, false) == Rise::Hold, "the owner after a wipe: the hold");
-    Check(DcWipeRules::OnRisen(false, false, true, false, true) == Rise::Hold, "a member after a wipe: the hold");
-    Check(DcWipeRules::OnRisen(false, false, false, true, false) == Rise::Leave, "the run ended at the wipe: leave");
-    Check(DcWipeRules::OnRisen(false, true, false, false, true) == Rise::Leave,
+    Check(DcWipeRules::OnRisen(true, true, false) == Rise::Rejoin, "a ghost returns to a live run: it rejoins");
+    Check(DcWipeRules::OnRisen(false, true, false) == Rise::Hold, "after a wipe: the hold");
+    Check(DcWipeRules::OnRisen(false, true, true) == Rise::Leave, "the run ended at the wipe: leave");
+    Check(DcWipeRules::OnRisen(true, false, false) == Rise::Leave,
           "a lone ghost returns to a run that ended meanwhile: leave");
 
-    // The whole sequence: early release, the rest die while the owner is away, the owner rises: the first wipe at
-    // the place recovers (retry), the second there ends.
-    DcWipeRules::Count place;
-    Check(DcWipeRules::OnBody(true, false, false) == Death::Wipe &&
-              DcWipeRules::OnRisen(true, true, true, false, false) == Rise::Wipe &&
-              DcWipeRules::OnWipe(place, 0) == Next::Recover,
-          "early release then all dead: wipe, first at the place, retry");
-    Check(DcWipeRules::OnWipe(place, 0) == Next::End, "the same again at that place: the run ends");
+    // One decider: the owner outside, a counted wipe's hold is not counted again; back, or in a hold of no wipe, it is
+    {
+        DcWipeHold hold;
+        Check(DcWipeRules::DecidesWipe(hold, false) && DcWipeRules::DecidesWipe(hold, true), "no hold: decided");
+        hold.active = true;
+        hold.sinceMs = wipe;
+        Check(DcWipeRules::DecidesWipe(hold, false) && !DcWipeRules::WipedMeanwhile(hold, wipe - 1u),
+              "the hold of an owner that walks in is no wipe");
+        hold.awaitsOwner = true;
+        Check(!DcWipeRules::DecidesWipe(hold, false) && DcWipeRules::DecidesWipe(hold, true),
+              "a counted wipe: once while the owner is outside");
+        Check(DcWipeRules::WipedMeanwhile(hold, wipe - 1u) && DcWipeRules::WipedMeanwhile(hold, wipe) &&
+                  !DcWipeRules::WipedMeanwhile(hold, wipe + 1u),
+              "the owner's rise: wiped since it set out, not one it died in");
+        DcWipeRecovery way;
+        Check(!DcWipeRules::HasItsWay(way, 1u, 10u), "no way back yet");
+        way.active = true;
+        way.sinceMs = 1000u;
+        Check(DcWipeRules::HasItsWay(way, 99000u, 10u), "a wipe's way: the same death is no second wipe, however long");
+        way.alone = true;
+        Check(DcWipeRules::HasItsWay(way, 1009u, 10u) && !DcWipeRules::HasItsWay(way, 1010u, 10u),
+              "its own way: until its bound");
+        DcWipeRules::OwnerStands(hold);
+        Check(DcWipeRules::DecidesWipe(hold, false), "it has stood inside and is out once more: a wipe of its own");
+    }
 
     // A ghost that never comes back, bounded by kRecoveryMs.
     Check(DcWipeRules::OnGiveUp(false, true, false) == GiveUp::Healer, "a member's lone ghost gives up: spirit healer");
@@ -1867,34 +2212,9 @@ int main()
           "the owner after a wipe gives up: wiped out");
     Check(DcWipeRules::OnGiveUp(true, true, false) == GiveUp::EndWipedOut,
           "the owner's lone ghost never back, nobody inside: wiped out");
-    Check(DcWipeRules::GiveUpWritesWipe(GiveUp::EndWipedOut, true), "an own way back ending wiped out has the row");
-    Check(!DcWipeRules::GiveUpWritesWipe(GiveUp::EndWipedOut, false), "a counted wipe writes no second row");
     Check(Same(DcWipeRules::BackWord(), "back"), "back row word");
 
-    // A marker past its bound (dungeons WJ1c): the owner on the map renews it, else a later stamp is taken over.
     {
-        uint32_t const late = wipe + DcWipeRules::kRecoveryMs;
-        DcAwayOwner const older{7u, wipe + 1000u, false};
-        DcAwayOwner const newer{7u, wipe + 2000u, false};
-        DcAwayOwner const elsewhere{8u, wipe + 3000u, false};
-        DcAwayOwner const none;
-        Check(DcWipeRules::AwayGoesOn(true, true, {}, 7u, late) == late, "the owner on the map: the wait starts anew");
-        Check(DcWipeRules::AwayGoesOn(false, false, {&older, &newer, &elsewhere, &none}, 7u, late) == wipe + 2000u,
-              "another member waits for a later death: its stamp, the latest of this instance");
-        Check(DcWipeRules::AwayGoesOn(false, false, {&elsewhere, &none}, 7u, late) == 0u &&
-                  !DcWipeRules::AwayGoesOn(false, false, {&older}, 7u, wipe + 1000u + DcWipeRules::kRecoveryMs),
-              "nobody knows better: the wait is over");
-        // A member risen without the owner: the latest stamp of its own way, its map's and its marker
-        DcAwayOwner riser;
-        DcWipeRules::WaitForOwner(riser, 7u, 0u, wipe + 500u, late, true);
-        Check(riser.instanceId == 7u && riser.sinceMs == wipe + 500u && riser.wiped,
-              "nothing known: it waits from its own way back's start");
-        DcWipeRules::WaitForOwner(riser, 7u, wipe + 2000u, wipe + 1000u, late, false);
-        Check(riser.sinceMs == wipe + 2000u && !riser.wiped, "the map knows of a later death: its stamp, marked anew");
-        DcWipeRules::WaitForOwner(riser, 7u, wipe + 100u, wipe + 1000u, late, false);
-        Check(riser.sinceMs == wipe + 2000u, "its own marker is the latest: it stays");
-        DcWipeRules::WaitForOwner(riser, 8u, 0u, wipe + 1000u, late, false);
-        Check(riser.instanceId == 8u && riser.sinceMs == wipe + 1000u, "another instance's marker does not count");
         DcWipeHold rests;
         Check(!DcWipeRules::HoldGoesOn(rests), "no hold: the owner back from its own way goes on");
         rests.active = rests.endsRun = true;
@@ -1906,21 +2226,30 @@ int main()
 
     // The party's death while the owner is away (dungeons WD23-ii). WD22's party (ws-289-1-r2): members 0 and 1
     // die and release, the owner (2) dies and releases, 3 lies held for the raiser 4, 4 dies last (nobody alive: the
-    // marks), 4 and 3 release, 1 rises (nobody alive inside), then 0 (only 1 alive, marked), then the owner.
+    // wipe), 4 and 3 release, 1 rises (nobody alive inside), then 0 (only 1 alive, marked), then the owner.
     {
         std::vector<Move> const wd22 = {{0, Ev::Die},     {0, Ev::Release}, {1, Ev::Die},  {1, Ev::Release},
                                         {2, Ev::Die},     {2, Ev::Release}, {3, Ev::Die},  {4, Ev::Die},
                                         {4, Ev::Release}, {3, Ev::Release}, {1, Ev::Rise}, {0, Ev::Rise},
                                         {2, Ev::Rise},    {4, Ev::Rise},    {3, Ev::Rise}};
         Party const party = Play(2, wd22);
-        Check(party.diedAll && party.wipes == 1 && !party.Wrong(),
-              "WD22's order: the second riser beside a marked first one is marked too, the owner decides the wipe");
-        // The same, with the owner risen but not yet ticked while the two inside tick: their marks stay until the
-        // owner's rise has read them.
-        std::vector<std::vector<std::size_t>> ticks(wd22.size(), std::vector<std::size_t>{0, 1, 2, 3, 4});
-        ticks[12] = {0, 1};
-        Party const late = Play(2, wd22, 0, ticks);
-        Check(late.diedAll && late.wipes == 1, "the owner's tick after the members': the wipe is still decided");
+        Check(party.diedAll && party.wipes == 1 && !party.Wrong(), "WD22's order: one wipe");
+        std::vector<Move> const until(wd22.begin(), wd22.begin() + 8);
+        Party const last = Play(2, until);
+        Check(last.wipes == 1 && last.away == 1 && last.Run().wipeHold.active && !last.m[2].OnMap(),
+              "the last one to die decides it, its owner outside");
+        Party const late = Play(2, wd22, 9);
+        Check(late.wipes == 0 && late.decidedWrong, "without that rule nobody does");
+        // Twice while the owner is outside: the run ends there, and the owner has none to come back to
+        std::vector<Move> const twice = {{0, Ev::Die},     {1, Ev::Die},     {2, Ev::Die},     {3, Ev::Die},
+                                         {4, Ev::Die},     {0, Ev::Release}, {1, Ev::Release}, {2, Ev::Release},
+                                         {3, Ev::Release}, {4, Ev::Release}, {0, Ev::Rise},    {1, Ev::Rise},
+                                         {2, Ev::Rise},    {3, Ev::Rise},    {4, Ev::Rise},    {0, Ev::None, 31000u},
+                                         {2, Ev::Die},     {2, Ev::Release}, {0, Ev::Die},     {1, Ev::Die},
+                                         {3, Ev::Die},     {4, Ev::Die}};
+        Party const ends = Play(2, twice);
+        Check(ends.wipes == 2 && ends.away == 1 && ends.Run().wipeHold.endsRun && !ends.Wrong(),
+              "the second wipe at the place, the owner outside: the party regroups to leave");
         // A member that lived through the owner's absence: no wipe.
         Party const lone =
             Play(2, {{2, Ev::Die}, {2, Ev::Release}, {0, Ev::Die}, {0, Ev::Release}, {0, Ev::Rise}, {2, Ev::Rise}});
@@ -1939,31 +2268,27 @@ int main()
         };
         // 1: a member risen before the owner after a shared wipe, and dead again before it comes
         std::vector<Move> const first = after(wiped, {{1, Ev::Rise}, {1, Ev::Die}, {1, Ev::Release}, {0, Ev::Rise}});
-        Party const blind = Play(0, first, 1);
         Party const waits = Play(0, first);
-        Check(blind.blind && blind.stock,
-              "order 1 without its rule: the member knows of no owner, its body goes stock");
         Check(!waits.Wrong() && waits.wipes == 1, "order 1: it waits for the owner and runs back once more");
+        Check(Play(0, first, 10).decidedWrong > 0, "order 1 without its rule: the same wipe is counted twice");
         // 2: the owner dies once more while the party regroups, and is back before the others
         std::vector<Move> const second =
             after(wiped, {{0, Ev::Rise}, {1, Ev::Rise}, {0, Ev::Die}, {0, Ev::Release}, {0, Ev::Rise}, {2, Ev::Rise}});
         Check(Play(0, second, 2).early == 1, "order 2 without its rule: the run goes on with members missing");
         Party const regroups = Play(0, second);
-        Check(!regroups.Wrong() && regroups.hold.active && !regroups.retried, "order 2: the regroup goes on");
+        Check(!regroups.Wrong() && regroups.Run().wipeHold.active && !regroups.retried, "order 2: the regroup goes on");
         Party const all = Play(0, after(second, {{3, Ev::Rise}, {4, Ev::Rise}, {0, Ev::None, 31000u}}));
         Check(!all.Wrong() && all.retried, "order 2: all back and rested, it tries again");
         // 3: a member back just before its own bound, beside the body of an owner that died later
         std::vector<Move> const third = {
             {1, Ev::Die}, {1, Ev::Release}, {0, Ev::Die, 580000u}, {1, Ev::Rise, 10000u}, {1, Ev::None, 20000u}};
-        Check(Play(0, third, 3).lost == 1, "order 3 without its rule: it leaves beside its owner");
         Party const stays = Play(0, third);
         Check(!stays.Wrong() && !stays.m[1].exit, "order 3: the owner lies here, it goes on waiting");
         std::vector<Move> const released = {{1, Ev::Die},          {1, Ev::Release},
                                             {0, Ev::Die, 580000u}, {0, Ev::Release, 1000u},
                                             {1, Ev::Rise, 10000u}, {1, Ev::None, 20000u}};
         Party const told = Play(0, released);
-        Check(!told.Wrong() && !told.m[1].exit && told.m[1].away.sinceMs == told.m[2].away.sinceMs,
-              "order 3, the owner released: the member takes over the later stamp of one that saw it die");
+        Check(!told.Wrong() && !told.m[1].exit, "order 3, the owner released: the record knows when, it waits on");
         // 4: a member risen in another copy of the dungeon
         std::vector<Move> const fourth = {{1, Ev::Die}, {1, Ev::Release}, {1, Ev::RiseElsewhere}};
         Check(Play(0, fourth, 4).stranded == 1, "order 4 without its rule: it stands there without a way out");
@@ -1973,8 +2298,8 @@ int main()
         Sweep const sweep = Generated(30000);
         std::cout << "generated: " << sweep.orderings << " orderings, " << sweep.diedAll << " all dead, " << sweep.again
                   << " with a second death, " << sweep.together << " double steps, " << sweep.ownerGaveUp
-                  << " owners gave up, " << sweep.retried << " tried again, " << sweep.elsewhere << " in another copy, "
-                  << sweep.untold << " bodies past their bound untold\n";
+                  << " owners gave up, " << sweep.retried << " tried again, " << sweep.elsewhere
+                  << " in another copy, " << sweep.away << " wipes with the owner outside\n";
         Check(sweep.diedAll > 5000 && sweep.orderings - sweep.diedAll > 1000 && sweep.together > 5000 &&
                   sweep.again > 5000 && sweep.ownerGaveUp > 2000 && sweep.retried > 500 && sweep.elsewhere > 500,
               "the generator covers wiped parties and others, second deaths, owners that give up and new tries");
@@ -1982,9 +2307,8 @@ int main()
         Check(sweep.decidedWrong == 0,
               "generated: one wipe decision per party death, else none: " + std::to_string(sweep.decidedWrong) + first);
         Check(sweep.stock == 0, "generated: no body of a live run goes stock: " + std::to_string(sweep.stock) + first);
-        Check(sweep.untold < 8, "generated: hardly a body is past its bound untold: " + std::to_string(sweep.untold));
         Check(sweep.blind == 0,
-              "generated: every member inside knows of its owner: " + std::to_string(sweep.blind) + first);
+              "generated: the record knows of every live run's owner: " + std::to_string(sweep.blind) + first);
         Check(sweep.lost == 0, "generated: nobody leaves beside its owner: " + std::to_string(sweep.lost) + first);
         Check(sweep.early == 0, "generated: no try with a member missing: " + std::to_string(sweep.early) + first);
         Check(sweep.stranded == 0,
@@ -2004,7 +2328,7 @@ int main()
         Check(!sweep.holds && !sweep.unheld, "generated: no riser, no hold");
         Sweep const risers = Generated(30000, 0, true);
         std::cout << "risers: " << risers.holds << " holds, " << risers.savedInside << " saved inside, "
-                  << risers.ranBack << " ran back, " << risers.untold << " untold\n";
+                  << risers.ranBack << " ran back\n";
         Check(risers.holds > 3000 && risers.savedInside > 200 && risers.ranBack > 2000,
               "the generator covers holds that end either way");
         Check(!risers.decidedWrong && !risers.stock && !risers.blind && !risers.lost && !risers.early &&
@@ -2016,20 +2340,19 @@ int main()
                   std::to_string(risers.waitsOn) + "/" + std::to_string(risers.walksIn) + "/" +
                   std::to_string(risers.unheld) + " (first: " + risers.firstWrong + ")");
         Check(Generated(5000, 0, true, true).unheld > 0, "the generator reaches a hold without its bound");
-        Check(Generated(5000, 7, true).blind > 0, "the generator reaches an owner that leaves the others in its hold");
-        // The generator finds each of the four without its rule
-        Sweep const one = Generated(5000, 1);
         Sweep const two = Generated(5000, 2);
-        Sweep const three = Generated(5000, 3);
         Sweep const four = Generated(5000, 4);
-        std::cout << "without a rule: " << one.blind << " blind, " << one.stranded << " stranded, " << two.early
-                  << " early, " << three.lost << " lost, " << four.stranded << " in a copy\n";
-        Check(one.blind && one.stranded && two.early && three.lost && four.stranded,
-              "the generator reaches each of the four orders");
+        Sweep const nine = Generated(5000, 9);
+        Sweep const ten = Generated(5000, 10);
+        std::cout << "without a rule: " << two.early << " early, " << four.stranded << " in a copy, "
+                  << nine.decidedWrong << " wipes not decided, " << ten.decidedWrong << " decided twice\n";
+        Check(two.early && four.stranded && nine.decidedWrong && ten.decidedWrong,
+              "the generator reaches each order that needs a rule");
     }
 
     RaidRunsBack();
     RaidTries();
+    RunInRecord();
 
     std::cout << "dc-wipe-rules: " << passed << " passed, " << failed << " failed\n";
     return failed == 0 ? 0 : 1;

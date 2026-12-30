@@ -20,7 +20,7 @@
 #include "Log.h"
 
 #include "Ai/Dungeon/DungeonClear/Action/DcActionShared.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcAwayTable.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRecord.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcExitWalk.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFollowerLifecycle.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
@@ -52,30 +52,27 @@ namespace
         // how it left once it stands outside; a member that died on its way and was
         // released outside writes `leave released` (dungeons WD25-i). Exactly once per
         // run: the state goes with the row.
-        DcRunState& run = DcRun::Of(ctx);
-        if (run.exit)
+        DcOwnState& mine = DcRun::Own(ctx);
+        if (mine.exit)
         {
-            if (bot->GetMapId() != run.exit->map)
-                if (char const* word = DcWalkOutRules::LeaveRowWord(run.exit->way, bot->IsAlive()))
-                    EventLog::DungeonRun(bot, run.exit->map, word);
-            run.exit.reset();
+            if (bot->GetMapId() != mine.exit->map)
+                if (char const* word = DcWalkOutRules::LeaveRowWord(mine.exit->way, bot->IsAlive()))
+                    EventLog::DungeonRun(bot, mine.exit->map, word);
+            mine.exit.reset();
         }
 
         // A wipe's recovery (dungeons WD3b): a ghost leaving for the graveyard keeps
         // its run and its way back; it comes back in and rises. A living member
         // leaving is out of the recovery.
-        if (run.wipe.active && bot->IsAlive())
+        if (mine.wipe.active && bot->IsAlive())
         {
             if (Group const* const group = bot->GetGroup())
-                DcAwayTable::Settle(run.wipe.instanceId, group->GetGUID().GetCounter(), bot->GetGUID().GetCounter(),
+                DcRecord::Settle(mine.wipe.instanceId, group->GetGUID().GetCounter(), bot->GetGUID().GetCounter(),
                                     DcWipeRules::Away::GaveUp);
-            run.wipe = DcWipeRecovery{};
+            mine.wipe = DcWipeRecovery{};
         }
-        // A living member leaving waits no more for an owner away on its own way back (dungeons WD19)
-        if (bot->IsAlive())
-            run.away = DcAwayOwner{};
-        bool const wasEnabled = run.enabled;
-        bool const keeps = run.wipe.active;
+        bool const wasEnabled = DcRecord::FactsOf(botAI).enabled;  // the bot is outside, its run is not
+        bool const keeps = mine.wipe.active;
         if (wasEnabled && !keeps)
             DcActionShared::DisableDungeonClear(botAI, "Left the dungeon \xe2\x80\x94 dungeon clear disabled.",
                                                 DcRunRowRules::End::Abandoned, DcRunRowRules::kCauseLeftMap);
@@ -86,7 +83,7 @@ namespace
                      bot->GetName(), bot->GetMapId(),
                      bot->IsAlive() ? "alive" : (bot->HasPlayerFlag(PLAYER_FLAGS_GHOST) ? "ghost" : "dead"),
                      bot->IsInWorld() ? 1 : 0, wasEnabled ? "enabled" : "off", keeps ? "active" : "none",
-                     keeps && run.wipe.alone ? " (own)" : "",
+                     keeps && mine.wipe.alone ? " (own)" : "",
                      !wasEnabled ? "nothing to end" : (keeps ? "run kept" : "run ends abandoned"));
 
         ObjectGuid& followed =
@@ -212,6 +209,10 @@ namespace DcStrategyGate
         // the same thread that adds/removes players, so the container is stable
         // for the duration of the loop.
         for (auto const& kv : ObjectAccessor::GetPlayers())
+        {
             Reconcile(kv.second);
+            if (PlayerbotAI* const botAI = kv.second ? GET_PLAYERBOT_AI(kv.second) : nullptr)
+                DcActionShared::DropLostRun(botAI);
+        }
     }
 }

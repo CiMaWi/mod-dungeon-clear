@@ -44,14 +44,32 @@ namespace DcWalkGoal
 #endif
     }
 
-    // Whether the movement layer held the walk before creatures it found no way round (`by`): true once per hold, which
-    // then ends
-    inline bool TakeBlocked(PlayerbotAI* botAI, std::vector<ObjectGuid>& by)
+    // Right after a walk's accepted order, where the caller will ask WalkBlocked for it: the order's launch, 0 without
+    // one
+    inline uint32 Hear(PlayerbotAI* botAI)
     {
 #ifdef DC_HAS_WALK_GOAL
-        return Steering::TakeBlocked(botAI, &by);
+        return Steering::HearsBlocked(botAI);
 #else
         (void)botAI;
+        return 0;
+#endif
+    }
+
+    // Whether the movement layer held the walk of this launch before creatures it found no way round (`by`, empty where
+    // it names none): true once per hold, which then ends
+    inline bool WalkBlocked(PlayerbotAI* botAI, uint32 launch, std::vector<ObjectGuid>& by)
+    {
+#ifdef DC_HAS_WALK_GOAL
+        std::vector<BlockedWay::Spot> shut;
+        if (!Steering::WalkBlocked(botAI, launch, 0, &shut))
+            return false;
+        for (BlockedWay::Spot const& spot : shut)
+            by.push_back(ObjectGuid(spot.id));
+        return true;
+#else
+        (void)botAI;
+        (void)launch;
         (void)by;
         return false;
 #endif

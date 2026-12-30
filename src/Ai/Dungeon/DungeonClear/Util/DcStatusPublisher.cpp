@@ -57,6 +57,7 @@
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
 #include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcCombatFlag.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRecord.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSmartRest.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
@@ -97,7 +98,7 @@ namespace
     // that BuildBossList / DcBossesAction perform. alive->missing transitions
     // are intentionally NOT captured here (they need the scan and are cosmetic);
     // the addon still refreshes those via its zone-change / window-show request.
-    uint64 BuildBossSignature(PlayerbotAI* botAI)
+    uint64 BuildBossSignature(PlayerbotAI* botAI, DcRunState const& run)
     {
         AiObjectContext* context = botAI->GetAiObjectContext();
         Player* bot = botAI->GetBot();
@@ -115,7 +116,7 @@ namespace
         // The set only grows within a run, so its size is a sufficient change key.
         uint32 const cleared =
             static_cast<uint32>(AI_VALUE(std::unordered_set<uint32>&, DcKey::ClearedAnchors).size());
-        uint32 const selected = DcRun::Of(context).selectedBossEntry;
+        uint32 const selected = run.selectedBossEntry;
         uint32 const count =
             static_cast<uint32>(AI_VALUE(std::vector<DungeonBossInfo>, DcKey::DungeonBosses).size());
 
@@ -199,12 +200,12 @@ void DcStatusPublisher::SendAddonMessage(PlayerbotAI* botAI, std::string const& 
     for (Player* receiver : botAI->GetRealPlayersInGroup())
         ServerFacade::instance().SendPacket(receiver, &data);
 }
-std::string DcStatusPublisher::BuildStatusPayload(PlayerbotAI* botAI)
+std::string DcStatusPublisher::BuildStatusPayload(PlayerbotAI* botAI, DcRunState const& run)
 {
     AiObjectContext* context = botAI->GetAiObjectContext();
     Player* bot = botAI->GetBot();
 
-    bool const enabled = DcRun::Of(context).enabled;
+    bool const enabled = run.enabled;
     std::optional<DungeonBossInfo> next = AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);
     auto const& skipped = AI_VALUE(std::unordered_set<uint32>&, DcKey::Skipped);
     std::string const& stall = AI_VALUE(std::string&, DcKey::StallReason);
@@ -216,7 +217,7 @@ std::string DcStatusPublisher::BuildStatusPayload(PlayerbotAI* botAI)
     // line — who we're waiting on, what we're heading to, etc.
     std::string stateStr = "off";
     std::string detail;
-    bool const paused = DcRun::Of(context).paused;
+    bool const paused = run.paused;
     // `pullMode` is the behavioral gate (a pull maneuver is actually armed) and
     // drives the state/detail wording below; `pullSetting` is the user's tri-state
     // preference (Off/On/Dynamic) reported to the addon's control. They differ for
@@ -239,7 +240,7 @@ std::string DcStatusPublisher::BuildStatusPayload(PlayerbotAI* botAI)
         // report the cause; the addon supplies the "boss progress saved"
         // reassurance line. Fall back to a generic hold if no reason was stamped.
         stateStr = "paused";
-        std::string const& pauseReason = DcRun::Of(context).pauseReason;
+        std::string const& pauseReason = run.pauseReason;
         detail = pauseReason.empty() ? "holding position" : pauseReason;
     }
     else if (enabled && bot && pullMode && DcLeaderSignal::IsPullPhaseHolding(pullPhase))
@@ -273,7 +274,7 @@ std::string DcStatusPublisher::BuildStatusPayload(PlayerbotAI* botAI)
         // HOLD, 12v9, our K 100%, their K 63%") for as long as it is driving. Ahead
         // of the combat arm — a controller is combat-flagged by its piece, and
         // "Fighting Orc Grunt." would say nothing true about a game.
-        DcChessRunState const& chess = DcRun::Of(context).chess;
+        DcChessRunState const& chess = run.chess;
         bool const chessOn = chess.armed && !chess.status.empty() && chess.drivingMs &&
                              !DcChessConductor::Terminal(static_cast<DcChessConductor::State>(chess.state)) &&
                              GetMSTimeDiffToNow(chess.drivingMs) <= 5000;
@@ -455,7 +456,7 @@ void DcStatusPublisher::PushStatus(PlayerbotAI* botAI)
     if (!botAI)
         return;
 
-    std::string payload = BuildStatusPayload(botAI);
+    std::string payload = BuildStatusPayload(botAI, DcRun::Of(botAI));
     SendAddonMessage(botAI, payload);
 
     // Keep the change-detector's STATUS snapshot in lock-step with an explicit
@@ -550,8 +551,9 @@ void DcStatusPublisher::TickStatusPushes(uint32 diff)
         DungeonEventExecutor::SweepCompletedConditionalEvents(
             bot, botAI->GetAiObjectContext(), bot->GetMapId());
 
-        std::string const payload = BuildStatusPayload(botAI);
-        uint64 const bossSig = BuildBossSignature(botAI);
+        DcRunState const& run = DcRecord::Driven(botAI);  // world thread; the tank may be on its way back
+        std::string const payload = BuildStatusPayload(botAI, run);
+        uint64 const bossSig = BuildBossSignature(botAI, run);
         // Don't publish a transient stale frame whose target boss is already dead
         // (the "next dungeon boss" value lags a kill by its recompute TTL). Holding
         // the emit avoids flickering the panel back to the just-killed boss; the

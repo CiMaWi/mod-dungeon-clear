@@ -151,7 +151,7 @@ void DcNoFight::Tick(Player* bot)
         return;
     AiObjectContext* const ctx = ai->GetAiObjectContext();
     uint32 const now = getMSTime();
-    uint32& tickMs = DcRun::Of(ctx).noFightTickMs;
+    uint32& tickMs = DcRun::Own(ctx).noFightTickMs;
     if (tickMs && getMSTimeDiff(tickMs, now) < DcNoFightRules::kTickMs)
         return;
     tickMs = now ? now : 1;
