@@ -208,6 +208,13 @@
             "success": "dc-stand-rules: \\d+ passed, 0 failed"
         },
         {
+            "file": "dc-still-rules-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-still-rules: \\d+ passed, 0 failed"
+        },
+        {
             "file": "dc-route-rules-selftest.cpp",
             "includes": [
                 "src"

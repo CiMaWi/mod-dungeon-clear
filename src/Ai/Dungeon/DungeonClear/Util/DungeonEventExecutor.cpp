@@ -52,9 +52,11 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcPartyWideChain.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcCombatFlag.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRunProgress.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearTuning.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonPathFollower.h"
 #include "Util/DcSpellCooldownCompat.h"
+#include "Util/DcWalkGoalCompat.h"
 
 namespace
 {
@@ -201,6 +203,8 @@ namespace
     void HopTo(Player* bot, float x, float y, float z)
     {
         if (bot->isMoving())
+            return;
+        if (DcWalkGoal::Refused(GET_PLAYERBOT_AI(bot), "dc event hop"))
             return;
         bot->GetMotionMaster()->MovePoint(0, x, y, z, FORCED_MOVEMENT_NONE, 0.0f, 0.0f,
                                           /*generatePath*/ true, false);
@@ -1749,6 +1753,7 @@ EventDriveOutcome DungeonEventExecutor::Drive(Player* bot, AiObjectContext* cont
     int32 const retriedBefore = prog.retry.step;
     uint32 const failedStep = prog.stepIndex;
     EventDriveOutcome const outcome = Advance(ev, prog, result, now, defaultTimeoutMs);
+    DcStillClock::NoteEventStep(bot, ev.id, prog.stepIndex, result == StepResult::Done && prog.stepIndex != failedStep);
     // The failure lines name the failing attempt's reason and how it failed (dungeons WE14); the stuck row carries
     // the same reason word.
     if (bot && retriedBefore < 0 && prog.retry.step >= 0)

@@ -8,6 +8,7 @@
 #include "Ai/Dungeon/DungeonClear/Action/DcWipeActions.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcBossStandDown.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRunProgress.h"
 
 #include <algorithm>
 #include <cmath>
@@ -167,6 +168,8 @@ bool DungeonClearIdleTrigger::IsActive()
     // look identical again, which is the exact confusion it exists to end.
     // Non-combat engine; the combat ladder stamps in the break-stuck-combat rung.
     DcTickHeartbeat::Stamp(context);
+    // Above the gates too: a paused run stands (dungeons DN20)
+    DcStillClock::Look(bot, context);
 
     if (!IsEnabled(context, bot))
         return false;
@@ -2168,6 +2171,7 @@ bool DungeonClearBreakStuckCombatTrigger::IsActive()
     // combat ladder, so stamping here keeps the heartbeat live for the whole of a
     // fight, when the non-combat ladder above is not being evaluated at all.
     DcTickHeartbeat::Stamp(context);
+    DcStillClock::Look(bot, context);
     // Both engines run this rung, so every member looks for a creature nobody can reach here (dungeons WF1b), and the
     // leader's hold is traced from here (dungeons WF1a).
     DcNoFight::Tick(bot);

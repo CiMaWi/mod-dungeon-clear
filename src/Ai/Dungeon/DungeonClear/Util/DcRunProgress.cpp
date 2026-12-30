@@ -6,17 +6,24 @@
 #include "DcRunProgress.h"
 
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
+#include "Ai/Dungeon/DungeonClear/DcRunState.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRecord.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
 
 #include <optional>
 #include <unordered_set>
 
 #include "AiObjectContext.h"
+#include "Creature.h"
+#include "Group.h"
 #include "InstanceScript.h"
 #include "Player.h"
 #include "PlayerbotAI.h"
 #include "Playerbots.h"
+#include "Timer.h"
 
 namespace
 {
@@ -92,5 +99,76 @@ namespace DcRunProgress
         // monotonic getMSTime() clock, so the difference stays right across the
         // 32-bit rollover.
         return (nowMs - mark.stampMs) >= windowMs;
+    }
+}
+
+namespace DcStillClock
+{
+    void Look(Player* bot, AiObjectContext* context)
+    {
+        if (!bot || !context || !bot->IsInWorld())
+            return;
+        DcRunState& run = DcRun::Of(context);
+        uint32 const now = getMSTime();
+        if (!run.enabled || !DcStillRules::Due(run.still, now) || !DcLeaderSignal::IsDungeonClearLeader(bot))
+            return;
+
+        DcStillRules::Facts facts;
+        if (InstanceScript* inst = DcTargeting::GetInstanceScript(bot))
+            facts.mask = inst->GetCompletedEncounterMask();
+        facts.anchors = static_cast<uint32>(
+            context->GetValue<std::unordered_set<uint32>&>(DcKey::ClearedAnchors)->Get().size());
+        std::optional<DungeonBossInfo> const next =
+            context->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss)->Get();
+        if (next.has_value() && next->mapId == bot->GetMapId())
+        {
+            facts.bossEntry = next->entry;
+            facts.bossDist = bot->GetDistance(next->x, next->y, next->z);
+        }
+        facts.leader = bot->GetGUID().GetRawValue();
+
+        auto const see = [&](Player* member)
+        {
+            if (member && member->IsInWorld() && member->IsAlive() && member->FindMap() == bot->FindMap())
+                facts.members.push_back(
+                    {member->GetGUID().GetRawValue(),
+                     {member->GetPositionX(), member->GetPositionY(), member->GetPositionZ()}});
+        };
+        if (Group* group = bot->GetGroup())
+        {
+            for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+                see(ref->GetSource());
+        }
+        else
+            see(bot);
+
+        DcStillRules::Look(run.still, facts, now);
+    }
+
+    void Killed(Unit* victim, Unit* killer)
+    {
+        if (!victim || !killer || !victim->IsCreature() || !victim->FindMap() || !victim->FindMap()->IsDungeon())
+            return;
+        // A member's pet or totem is no creature the party fought
+        if (victim->GetCharmerOrOwnerPlayerOrPlayerItself())
+            return;
+        Player* const member = killer->GetCharmerOrOwnerPlayerOrPlayerItself();
+        if (!member || member->FindMap() != victim->FindMap())
+            return;
+        if (DcRunState* const run = DcRecord::RunHere(member))
+        {
+            Creature* const creature = victim->ToCreature();
+            DcStillRules::Killed(run->still, creature->GetSpawnId(), creature->GetEntry(), getMSTime());
+        }
+    }
+
+    void NoteEventStep(Player* bot, std::uint32_t eventId, std::uint32_t step, bool advanced)
+    {
+        DcRunState* const run = bot ? DcRecord::RunHere(bot) : nullptr;
+        if (!run)
+            return;
+        DcStillRules::Stage(run->still, eventId, step);
+        if (advanced)
+            DcStillRules::Reached(run->still, eventId, step, getMSTime());
     }
 }
