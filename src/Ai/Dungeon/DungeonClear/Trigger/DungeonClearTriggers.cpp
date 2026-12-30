@@ -435,6 +435,8 @@ char const* DungeonClearAtBossTrigger::HeldBy()
                         continue;
                     if (!GET_PLAYERBOT_AI(member))
                         continue;   // a real player is never gated on
+                    if (DcPartyState::WaitsByOrder(bot, member))
+                        continue;   // told to "wait here": the fight begins without it (groups-4 GD.5)
                     ++living;
                     if (!SealedEncounterRegistry::InSealedRoom(
                             *sealed, member->GetPositionX(), member->GetPositionY(),
@@ -942,7 +944,7 @@ bool DungeonClearPartyDiedTrigger::IsActive()
                 continue;
             if (member->GetMapId() != bot->GetMapId())
                 continue;
-            if (member->isDead())
+            if (member->isDead() && !DcPartyState::WaitsByOrder(bot, member))
             {
                 anyDead = true;
                 break;
@@ -1272,8 +1274,9 @@ bool DungeonClearStandTrigger::IsWayDue(DcRunState& run)
         AI_VALUE(bool, DcKey::Stock::HasAvailableLoot) || !DcRunStop::SequenceOf(bot, botAI, run, false).empty();
     if (Group* const group = bot->GetGroup())
         for (GroupReference* ref = group->GetFirstMember(); ref && !holding; ref = ref->next())
-            if (Player const* const member = ref->GetSource())
-                holding = member->IsAlive() && member->GetMap() == bot->GetMap() && member->IsSitState();
+            if (Player* const member = ref->GetSource())
+                holding = member->IsAlive() && member->GetMap() == bot->GetMap() && member->IsSitState() &&
+                          (member == bot || !DcPartyState::WaitsByOrder(bot, member));
 
     return DcStandRules::ObserveWay(run.way, entry, now, DcCombatFlag::AnyPartyEngagement(bot), holding,
                                     DcActionShared::IsAllBotParty(bot)) != DcStandRules::Verdict::Hold;

@@ -18,6 +18,7 @@
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonRosterBuilders.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Overrides/ObjectiveHookRegistry.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStatusPublisher.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
@@ -489,7 +490,8 @@ namespace
         {
             Player* member = ref->GetSource();
             if (!member || !member->IsInWorld() || !member->IsAlive() ||
-                member->GetMapId() != bot->GetMapId())
+                member->GetMapId() != bot->GetMapId() ||
+                (member != bot && DcPartyState::WaitsByOrder(bot, member)))
                 continue;
             bool const inside =
                 member->GetExactDist2d(TOMB_HOLD_X, TOMB_HOLD_Y) <= TOMB_MUSTER_RADIUS &&
@@ -577,6 +579,7 @@ namespace
     }
 
     // Living party members on the bot's map (the bot itself included).
+    // Without a bot told to "wait here": it is sent to no corpse, and what it carries is out of the party's reach
     template <typename Fn>
     void ForEachLivingMember(Player* bot, Fn&& fn)
     {
@@ -590,7 +593,8 @@ namespace
         {
             Player* member = ref->GetSource();
             if (member && member->IsInWorld() && member->IsAlive() &&
-                member->GetMapId() == bot->GetMapId())
+                member->GetMapId() == bot->GetMapId() &&
+                (member == bot || !DcPartyState::WaitsByOrder(bot, member)))
                 fn(member);
         }
     }

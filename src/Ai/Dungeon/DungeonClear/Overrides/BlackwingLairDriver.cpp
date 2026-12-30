@@ -33,6 +33,7 @@
 #include "Ai/Dungeon/DungeonClear/Data/DungeonClearRouteRegistry.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRazorgoreDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSuppressionTransit.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSuppressionTransitDecision.h"
@@ -186,7 +187,7 @@ namespace
         for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
         {
             Player* p = ref->GetSource();
-            if (!p || p->GetMapId() != leader->GetMapId())
+            if (!p || p->GetMapId() != leader->GetMapId() || DcPartyState::WaitsByOrder(leader, p))
                 continue;
 
             DcRazorgore::RunnerCandidate c;
@@ -753,7 +754,8 @@ namespace
         for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
         {
             Player* member = ref->GetSource();
-            if (!member || !member->IsAlive() || member->GetMapId() != bot->GetMapId())
+            if (!member || !member->IsAlive() || member->GetMapId() != bot->GetMapId() ||
+                (member != bot && DcPartyState::WaitsByOrder(bot, member)))
                 continue;
 
             bool const isBot = GET_PLAYERBOT_AI(member) != nullptr;

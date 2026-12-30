@@ -13,6 +13,7 @@
 #include "Player.h"
 
 #include "Ai/Dungeon/DungeonClear/Util/DcFlightLeg.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
 
 // --- The Oculus (map 578) ------------------------------------------------------
@@ -56,7 +57,8 @@ namespace
         for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
         {
             Player* const m = ref->GetSource();
-            if (m && m->GetMapId() == bot->GetMapId() && DcFlightLeg::OculusDrakeOf(m))
+            if (m && m->GetMapId() == bot->GetMapId() && DcFlightLeg::OculusDrakeOf(m) &&
+                (m == bot || !DcPartyState::WaitsByOrder(bot, m)))
                 return true;
         }
         return false;

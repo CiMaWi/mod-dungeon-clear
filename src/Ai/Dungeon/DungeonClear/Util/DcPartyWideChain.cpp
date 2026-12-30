@@ -26,6 +26,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcGrantRow.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonEventExecutor.h"
 
@@ -174,7 +175,7 @@ namespace
     }
 
     // The bots of `leader`'s group on its map, in group order, leader excluded —
-    // the release order of the chain.
+    // the release order of the chain. One told to "wait here" crosses with nobody.
     std::vector<Player*> FollowerBots(Player* leader)
     {
         std::vector<Player*> out;
@@ -186,7 +187,7 @@ namespace
             Player* m = ref->GetSource();
             if (!m || m == leader || !m->IsInWorld() || !GET_PLAYERBOT_AI(m))
                 continue;
-            if (m->GetMapId() != leader->GetMapId())
+            if (m->GetMapId() != leader->GetMapId() || DcPartyState::WaitsByOrder(leader, m))
                 continue;
             out.push_back(m);
         }
@@ -448,7 +449,8 @@ bool DcPartyWideChain::AllFollowersLanded(Player* leader, EventStep const& landi
     {
         Player* member = ref->GetSource();
         if (member && member != leader && member->IsInWorld() && member->GetMap() == leader->GetMap() &&
-            member->IsAlive() && GET_PLAYERBOT_AI(member) && !OnVerifiedLanding(member, landing))
+            member->IsAlive() && GET_PLAYERBOT_AI(member) && !OnVerifiedLanding(member, landing) &&
+            !DcPartyState::WaitsByOrder(leader, member))
             return false;
     }
     return true;

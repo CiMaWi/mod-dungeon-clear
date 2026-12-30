@@ -19,6 +19,7 @@
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcCombatFlag.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
@@ -52,7 +53,7 @@ namespace
     }
 
     // A living member of the bot's group in the bot's own instance (the same map object, not only the same map id)
-    // that can raise it. A walk of the group, no allocation
+    // that can raise it; one told to "wait here" raises nobody (groups-4 GD.14). A walk of the group, no allocation
     bool RaiserBeside(Player* bot)
     {
         Group* group = bot->GetGroup();
@@ -63,7 +64,7 @@ namespace
         {
             Player* member = ref->GetSource();
             if (member && member != bot && member->IsInWorld() && member->GetMap() == map && member->IsAlive() &&
-                CanRaise(member))
+                CanRaise(member) && !DcPartyState::WaitsByOrder(bot, member))
                 return true;
         }
         return false;

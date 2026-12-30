@@ -104,7 +104,8 @@ namespace
         for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
         {
             Player* m = ref->GetSource();
-            if (!m || !m->IsInWorld() || !m->IsAlive() || m->GetMapId() != bot->GetMapId())
+            if (!m || !m->IsInWorld() || !m->IsAlive() || m->GetMapId() != bot->GetMapId() ||
+                (m != bot && DcPartyState::WaitsByOrder(bot, m)))
                 continue;
             ++c.size;
             if (RidesTocHorse(m))

@@ -26,6 +26,7 @@
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Overrides/ObjectiveHookRegistry.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcUbrsDecision.h"
@@ -259,7 +260,7 @@ namespace
         return inst ? static_cast<uint32>(inst->GetBossState(slot)) : STATE_NOT_STARTED;
     }
 
-    // Every living party member on the bot's map outside `box`, by name.
+    // Every living party member on the bot's map outside `box`, by name; none that was told to "wait here".
     std::string MembersOutside(Player* bot, Box const& box, uint32& count)
     {
         count = 0;
@@ -267,7 +268,8 @@ namespace
         auto check = [&](Player* m)
         {
             if (!m || !m->IsInWorld() || !m->IsAlive() || m->GetMapId() != bot->GetMapId() ||
-                InBox(box, m->GetPositionX(), m->GetPositionY(), m->GetPositionZ()))
+                InBox(box, m->GetPositionX(), m->GetPositionY(), m->GetPositionZ()) ||
+                (m != bot && DcPartyState::WaitsByOrder(bot, m)))
                 return;
             ++count;
             names += (names.empty() ? "" : ", ") + m->GetName();

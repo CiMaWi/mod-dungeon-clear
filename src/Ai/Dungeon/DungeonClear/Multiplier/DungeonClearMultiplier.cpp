@@ -342,12 +342,32 @@ static bool ConflictsWithHealerHold(Player* bot, std::string const& name)
         });
 }
 
+// A bot told to "wait here" stays where it was left (groups-4 GD.1): none of the run's own walks takes it along. It
+// still joins a fight it reaches from there. Stock's walks have their own rule for "stay".
+static bool LeavesTheWaitingPlace(Player* bot, PlayerbotAI* botAI, AiObjectContext* context, std::string const& name)
+{
+    bool const joins = name == "dungeon clear assist camp";
+    if (!joins && name != "dungeon clear hold at camp" && name != "dungeon clear stay at camp" &&
+        name != "dungeon clear assist camp combat" && name != "dungeon clear regroup combat" &&
+        name != "dungeon clear heal reposition" && name != "dungeon clear hand in" &&
+        name != "dungeon clear transit pack" && name != "dungeon clear razorgore camp" &&
+        name != "dungeon clear oc rider")
+        return false;
+    if (!DcPartyState::WaitsByOrder(bot, bot))
+        return false;
+    Player* const tank = joins ? context->GetValue<Player*>(DcKey::PartyTank)->Get() : nullptr;
+    return !tank || bot->GetDistance(tank) > botAI->GetRange("spell");
+}
+
 float DungeonClearMultiplier::GetValue(Action* action)
 {
     if (!action || !botAI || !bot)
         return 1.0f;
 
     std::string const& name = action->getName();
+
+    if (LeavesTheWaitingPlace(bot, botAI, context, name))
+        return 0.0f;
 
     if (ConflictsWithHealerHold(bot, name))
         return 0.0f;
@@ -571,6 +591,9 @@ float DungeonClearCombatMultiplier::GetValue(Action* action)
         return 1.0f;
 
     std::string const& name = action->getName();
+
+    if (LeavesTheWaitingPlace(bot, botAI, context, name))
+        return 0.0f;
 
     if (ConflictsWithHealerHold(bot, name))
         return 0.0f;

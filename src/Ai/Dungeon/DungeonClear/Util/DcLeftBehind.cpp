@@ -218,7 +218,8 @@ namespace DcLeftBehind
         {
             Player* const member = ref->GetSource();
             if (!member || member == leader || !member->IsInWorld() || !member->IsAlive() ||
-                member->GetMap() != leader->GetMap() || member->GetVehicle() || !GET_PLAYERBOT_AI(member))
+                member->GetMap() != leader->GetMap() || member->GetVehicle() || !GET_PLAYERBOT_AI(member) ||
+                DcPartyState::WaitsByOrder(leader, member))
                 continue;
             float const dist = gate.anchor ? member->GetDistance(*gate.anchor) : leader->GetDistance(member);
             if (dist > gate.maxSpread && dist > strayDist)
@@ -284,7 +285,8 @@ namespace DcLeftBehind
                         Player* const member = ref->GetSource();
                         PlayerbotAI* const ai = member && member != leader ? GET_PLAYERBOT_AI(member) : nullptr;
                         if (!ai || !member->IsInWorld() || !member->IsAlive() ||
-                            member->GetMap() != leader->GetMap() || member->GetVehicle() || member->isMoving())
+                            member->GetMap() != leader->GetMap() || member->GetVehicle() || member->isMoving() ||
+                            DcPartyState::WaitsByOrder(leader, member))
                             continue;
                         float const dist =
                             gate.anchor ? member->GetDistance(*gate.anchor) : leader->GetDistance(member);
