@@ -48,6 +48,7 @@
 #include "Ai/Dungeon/DungeonClear/DcApproachState.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPartyWideChain.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcCombatFlag.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
@@ -240,6 +241,8 @@ namespace
                 continue;
             if (member->GetExactDist(lx, ly, lz) <= DC_JUMP_STRANDED_DIST)
                 continue;                   // already across
+            if (DcPartyState::WaitsByOrder(leader, member))
+                continue;
 
             // Land them ON the landing, fanned out a little so they don't stack on
             // one point. Fan around the explicit (lx,ly,lz) rather than the leader's

@@ -90,6 +90,7 @@ namespace DcStrandedDecision
         float distToTank = 0.0f;   // tank->GetDistance(member)
         float distToGate = -1.0f;  // member->GetDistance(camp) when the gate is camp-anchored; < 0 = n/a
         bool  inWater = false;     // it swims
+        bool  waits = false;       // told to "wait here" (groups-4 GD.1): left where it is, however far the run goes
     };
 
     struct Inputs
@@ -161,8 +162,7 @@ namespace DcStrandedDecision
         return nowMs ? nowMs : 1;
     }
 
-    // One member's stranded test, shared by Decide and the glue's Recover so the
-    // two can never disagree about who is stranded.
+    // One member's distances against the bounds (IsStray holds who is asked at all).
     //
     // Two origins, each with its OWN radius — never one origin's distance against
     // the other's radius (see RescueSpread). Past maxSpread of the tank is the
@@ -184,18 +184,21 @@ namespace DcStrandedDecision
         return gateSpread > 0.0f && distToGate >= 0.0f && distToGate > gateSpread;
     }
 
-    // The bot members stranded now (alive, on the map, not the anchor), whichever clock asks.
+    // A bot member stranded now (alive, on the map, not the anchor). The glue's Recover asks it again of each member
+    // before it moves one, so nobody is moved that the snapshot would not have named.
+    inline bool IsStray(Member const& m, float maxSpread, float gateSpread)
+    {
+        return !m.isTank && m.isBot && m.isAlive && m.onMap && !m.waits &&
+               IsStranded(m.distToTank, m.distToGate, maxSpread, gateSpread);
+    }
+
+    // The strays among the members, whichever clock asks.
     inline std::vector<int> Strays(Inputs const& in, std::vector<Member> const& members)
     {
         std::vector<int> idx;
         for (std::size_t i = 0; i < members.size(); ++i)
-        {
-            Member const& m = members[i];
-            if (m.isTank || !m.isBot || !m.isAlive || !m.onMap)
-                continue;
-            if (IsStranded(m.distToTank, m.distToGate, in.maxSpread, in.gateSpread))
+            if (IsStray(members[i], in.maxSpread, in.gateSpread))
                 idx.push_back(static_cast<int>(i));
-        }
         return idx;
     }
 

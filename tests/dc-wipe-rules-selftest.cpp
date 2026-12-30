@@ -1433,6 +1433,7 @@ enum class Act : uint8_t
 struct Beside
 {
     static constexpr std::size_t PERSON = 4;
+    static constexpr std::size_t NOBODY = 5;
     enum class At : uint8_t
     {
         Alive,
@@ -1451,7 +1452,8 @@ struct Beside
     DcWipeRules::Party party = DcWipeRules::PartyOf(false, true);
     std::array<One, 5> m;
     std::size_t owner = 0;
-    bool awaits = false;  // the run paused for its owner
+    std::size_t waiter = NOBODY;  // the bot told to "wait here" (groups-4 GD.5)
+    bool awaits = false;          // the run paused for its owner
     bool hold = false;
     bool counted = false;  // the hold is a wipe's
     bool wiped = false;    // since the owner set out
@@ -1470,7 +1472,7 @@ struct Beside
     bool Lives(std::size_t self) const
     {
         for (std::size_t j = 0; j < m.size(); ++j)
-            if (j != self && m[j].at == At::Alive)
+            if (j != self && j != waiter && m[j].at == At::Alive)
                 return true;
         return false;
     }
@@ -1505,7 +1507,7 @@ struct Beside
         if (self.way || !DcWipeRules::BotsRunBack(party))
             return;
         bool const ownerHere = m[owner].at == At::Alive || m[owner].at == At::Body;
-        switch (DcWipeRules::OnBody(DcWipeRules::RunLive(party, true), Lives(i), false))
+        switch (DcWipeRules::OnBody(DcWipeRules::RunLive(party, true), Lives(i), false, i == waiter))
         {
             case DcWipeRules::Death::Alone:
                 self.way = self.alone = true;
@@ -1551,7 +1553,7 @@ struct Beside
             return;
         bool back = true;
         for (std::size_t j = 0; j < m.size(); ++j)
-            back = back && (!DcWipeRules::HoldCounts(party, j != PERSON, true) || m[j].at == At::Alive);
+            back = back && (!DcWipeRules::HoldCounts(party, j != PERSON, true, j == waiter) || m[j].at == At::Alive);
         switch (DcWalkOutRules::OnHoldStep(back, !back, true, DcWalkOutRules::Stage::NotStarted, party, 22u,
                                            back && went == wipes))
         {
@@ -1627,6 +1629,8 @@ struct Beside
         bool bots = true;
         for (std::size_t j = 0; j < m.size(); ++j)
         {
+            if (j == waiter)
+                continue;
             lives = lives || m[j].at == At::Alive;
             dead = dead || m[j].at == At::Body || m[j].at == At::Ghost;
             bots = bots && (j == PERSON || m[j].at == At::Alive);
@@ -1639,7 +1643,9 @@ struct Beside
         lived = lives;
         if (bots && word)
             went = wipes;
-        unasked = unasked || (wipes && !word && Going() && m[owner].at == At::Alive && !m[owner].way);
+        // An owner that waits lives through the wipe: it has not gone on before a body, in the same step, has seen it
+        bool const seen = owner != waiter || decided >= static_cast<int>(wipes);
+        unasked = unasked || (seen && wipes && !word && Going() && m[owner].at == At::Alive && !m[owner].way);
         left = left || DcWipeRules::LeavesWithoutDriver(party, true);
     }
 };
@@ -1659,8 +1665,9 @@ struct BesideSweep
 };
 
 // One party's order: every bot dies with a chance and comes back in one of two ways, the person perhaps never; the
-// person says its word at random moments, and in half the orders once more at the end
-BesideSweep GeneratedBeside(int count)
+// person says its word at random moments, and in half the orders once more at the end. waits: one bot of each party was
+// told to wait; it dies on its own, or lives through the others' wipe
+BesideSweep GeneratedBeside(int count, bool waits = false)
 {
     BesideSweep sweep;
     std::mt19937 rng(20261224u);
@@ -1668,10 +1675,12 @@ BesideSweep GeneratedBeside(int count)
     {
         Beside run;
         run.owner = static_cast<std::size_t>(n) % 4u;
+        if (waits)
+            run.waiter = static_cast<std::size_t>(n) / 4u % 4u;
         std::array<std::vector<Act>, 5> lines;
         for (std::size_t i = 0; i < 5; ++i)
         {
-            if (rng() % 100u >= 90u)
+            if (rng() % 100u >= (i == run.waiter ? 40u : 90u))
                 continue;
             lines[i] = {Act::Die, Act::Release};
             bool const comes = i != Beside::PERSON || rng() % 100u < 60u;
@@ -1767,6 +1776,11 @@ void PersonRules()
     Check(!HoldCounts(person, false, true) && !HoldCounts(person, true, false) && HoldCounts(person, true, true) &&
               HoldCounts(Whose::Bots, true, false),
           "the hold beside a person counts the bots that go in");
+    Check(!HoldCounts(person, true, true, true) && HoldCounts(Whose::Bots, true, true, true),
+          "waits: a person's party does not wait after a wipe for the bot that was told to wait");
+    Check(OnBody(true, false, false, true) == Death::Alone && OnBody(true, false, true, true) == Death::Held &&
+              OnBody(true, true, false, true) == Death::Alone && OnBody(false, false, false, true) == Death::Stock,
+          "waits: its own death is no wipe, whoever lives");
     Check(LeavesOtherCopy(Whose::Bots, true) && LeavesOtherCopy(Whose::Other, false) &&
               !LeavesOtherCopy(person, true) && !LeavesOtherCopy(Whose::Other, true),
           "in another copy of the dungeon a bot leaves alone, unless a player is in its group");
@@ -1809,6 +1823,16 @@ void PersonRules()
     Check(sweep.unasked == 0, "no try after a wipe without the word: " + std::to_string(sweep.unasked));
     Check(sweep.stuck == 0, "with the word, or without a wipe, it goes on: " + std::to_string(sweep.stuck));
     Check(sweep.decided == 0, "one decision per wipe: " + std::to_string(sweep.decided));
+
+    BesideSweep const waits = GeneratedBeside(30000, true);
+    std::cout << "with a bot that waits: " << waits.wiped << " wiped of " << waits.orders << "\n";
+    Check(waits.wiped > 5000 && waits.orders - waits.wiped > 5000 && waits.gaveUp > 1500,
+          "waits: the generator covers parties that wipe around it and parties that live");
+    Check(waits.ended == 0, "waits: no order of deaths ends the run: " + std::to_string(waits.ended));
+    Check(waits.stock == 0, "waits: no bot takes the stock way: " + std::to_string(waits.stock));
+    Check(waits.unasked == 0, "waits: no try after a wipe without the word: " + std::to_string(waits.unasked));
+    Check(waits.stuck == 0, "waits: with the word it goes on: " + std::to_string(waits.stuck));
+    Check(waits.decided == 0, "waits: everybody else dead is one wipe: " + std::to_string(waits.decided));
 }
 
 // The raise of a person, and what a death may do to its run

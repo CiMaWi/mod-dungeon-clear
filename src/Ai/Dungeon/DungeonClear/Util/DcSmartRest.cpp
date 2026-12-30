@@ -12,6 +12,7 @@
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcCombatFlag.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTickMemo.h"
 
@@ -67,6 +68,8 @@ namespace
             if (member->isDead())
                 continue;  // Dead members hold the run via the rez recovery
                            // (DcRezRecovery::IsPending), never the rest latch.
+            if (member != leader && DcPartyState::WaitsByOrder(leader, member))
+                continue;
 
             Member m;
             m.hpPct = member->GetHealthPct();

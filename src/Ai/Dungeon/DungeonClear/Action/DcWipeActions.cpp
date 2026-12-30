@@ -24,6 +24,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcExitWalk.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcMovement.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
@@ -96,6 +97,8 @@ namespace
             return !purpose || std::find(purpose->stays.begin(), purpose->stays.end(),
                                          member->GetGUID().GetCounter()) == purpose->stays.end();
         }
+        // Told to "wait here", wherever it stands (groups-4 GD.1; DcPartyState::WaitsByOrder reads one map only)
+        bool Waits(uint32 member) const { return purpose && DungeonCompanyRules::WaitsHere(purpose->run, member); }
 
         std::shared_ptr<GroupPurposeMgr::View const> view;
         GroupPurposeMgr::ViewEntry const* purpose = nullptr;
@@ -121,13 +124,14 @@ namespace
     }
 
     // Another member stands alive in the bot's instance (the same map object: the same thread). A released ghost is on
-    // another map and counts dead
+    // another map and counts dead; one told to wait does not count (groups-4 GD.5)
     bool MemberAliveInside(Player* bot)
     {
         Group* const group = bot->GetGroup();
         for (GroupReference* ref = group ? group->GetFirstMember() : nullptr; ref; ref = ref->next())
             if (Player* const member = ref->GetSource(); member && member != bot && member->IsInWorld() &&
-                                                         member->GetMap() == bot->GetMap() && member->IsAlive())
+                                                         member->GetMap() == bot->GetMap() && member->IsAlive() &&
+                                                         !DcPartyState::WaitsByOrder(bot, member))
                 return true;
         return false;
     }
@@ -167,7 +171,7 @@ namespace
     {
         return GET_PLAYERBOT_AI(member) && !DcPlayerbotCompat::IsSelfBot(member) && member->isDead() &&
                !member->HasPlayerFlag(PLAYER_FLAGS_GHOST) && member->GetUInt32Value(PLAYER_SELF_RES_SPELL) &&
-               DcRezRecovery::CanRaise(member);
+               DcRezRecovery::CanRaise(member) && !DcPartyState::WaitsByOrder(member, member);
     }
 
     // The risers among the bodies on the bot's map. None where bodies are not held for a resurrection at all
@@ -190,7 +194,8 @@ namespace
         for (GroupReference* ref = bot->GetGroup()->GetFirstMember(); ref; ref = ref->next())
         {
             Player* const member = ref->GetSource();
-            if (!member || !member->IsInWorld() || member->GetMap() != bot->GetMap())
+            if (!member || !member->IsInWorld() || member->GetMap() != bot->GetMap() ||
+                DcPartyState::WaitsByOrder(bot, member))
                 continue;
             if (member->IsAlive())
             {
@@ -293,7 +298,7 @@ namespace
         uint32 size = 0;
         uint32 standing = 0;
         for (GroupReference* ref = bot->GetGroup()->GetFirstMember(); ref; ref = ref->next())
-            if (Player* const member = ref->GetSource())
+            if (Player* const member = ref->GetSource(); member && !DcPartyState::WaitsByOrder(bot, member))
             {
                 ++size;
                 if (member->IsInWorld() && member->GetMap() == map && member->IsAlive())
@@ -471,7 +476,8 @@ namespace
             if (!member)
                 continue;
             bool const isBot = GET_PLAYERBOT_AI(member) && !DcPlayerbotCompat::IsSelfBot(member);
-            if (!DcWipeRules::HoldCounts(party, isBot, sight.Goes(member)))
+            if (!DcWipeRules::HoldCounts(party, isBot, sight.Goes(member),
+                                         sight.Waits(member->GetGUID().GetCounter())))
                 continue;
             if (member->IsInWorld() && member->GetMap() == map && member->IsAlive())
                 ++back.standing;
@@ -567,8 +573,11 @@ bool DcWipe::AskAway(PlayerbotAI* botAI)
     if ((drives || (!run.enabled && !mine.exit)) && map && map->IsDungeon() && map->GetId() != DcOculus::MAP_ID &&
         (!map->IsRaid() || PurposeSight(bot).IsRaid()))
     {
-        DcWipeRules::AwayRecord const record = DcRecord::AwayOf(map->GetInstanceId(), GroupKey(bot));
+        DcWipeRules::AwayRecord record = DcRecord::AwayOf(map->GetInstanceId(), GroupKey(bot));
         uint32 const now = getMSTime();  // after the copy (DcRecord::AwayOf)
+        if (run.enabled && !record.rows.empty())
+            std::erase_if(record.rows, [sight = PurposeSight(bot)](DcWipeRules::AwayRow const& row)
+                          { return sight.Waits(row.member); });
         if (run.enabled && !record.rows.empty() && map->IsRaid())
             answer = DcWipeRules::RaidAnswer(record, PartyInside(bot), bot->GetGroup()->GetMembersCount(), now,
                                              RecoveryMs(bot));
@@ -653,7 +662,8 @@ void DcWipe::NoteBody(Player* bot, bool heldForRaiser)
                 break;
         }
     bool const down = raid ? RaidIsDown(bot) : !MemberAliveInside(bot);
-    switch (DcWipeRules::OnBody(DcWipeRules::RunLive(party, run != nullptr), !down, heldForRaiser))
+    switch (DcWipeRules::OnBody(DcWipeRules::RunLive(party, run != nullptr), !down, heldForRaiser,
+                                DcPartyState::WaitsByOrder(bot, bot)))
     {
         case DcWipeRules::Death::Stock:
         case DcWipeRules::Death::Held:

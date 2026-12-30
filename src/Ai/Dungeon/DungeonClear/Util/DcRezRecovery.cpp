@@ -13,6 +13,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcCombatFlag.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcGrantRow.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRaidMuster.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
@@ -154,6 +155,8 @@ namespace
     // Same-map group snapshot, KEEPING dead members (unlike the Smart Rest
     // snapshot — the corpses are the whole point here). `players` receives the
     // matching Player* per row so verdict indices resolve to live identities.
+    // Without a member told to "wait here": dead it is nobody's target, alive it raises nobody and
+    // does not keep the others' deaths from being a wipe (groups-4 GD.5, GD.14).
     void BuildSnapshot(Player* bot, Player* owner, std::vector<Member>& out,
                        std::vector<Player*>& players)
     {
@@ -181,7 +184,7 @@ namespace
         for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
         {
             Player* member = ref->GetSource();
-            if (!member || member->GetMapId() != bot->GetMapId())
+            if (!member || member->GetMapId() != bot->GetMapId() || DcPartyState::WaitsByOrder(bot, member))
                 continue;
             add(member);
         }
@@ -711,7 +714,7 @@ namespace DcRezRecovery
             Player* member = ref->GetSource();
             if (!member || member->GetMapId() != leaderTank->GetMapId())
                 continue;
-            if (member->isDead() && !CorpseAmongIdleHostiles(member))
+            if (member->isDead() && !DcPartyState::WaitsByOrder(leaderTank, member) && !CorpseAmongIdleHostiles(member))
                 return true;
         }
         return false;
@@ -735,7 +738,7 @@ namespace DcRezRecovery
             Player* member = ref->GetSource();
             if (!member || member->GetMapId() != bot->GetMapId())
                 continue;
-            if (member->IsAlive() && IsRezClass(member))
+            if (member->IsAlive() && IsRezClass(member) && !DcPartyState::WaitsByOrder(bot, member))
                 return true;
         }
         return false;
@@ -904,6 +907,9 @@ namespace DcRezRecovery
             PlayerbotAI* memberAI = GET_PLAYERBOT_AI(member);
             if (!memberAI)
                 return;  // never revive/relocate a human — they release normally
+            // One that waits and lived stays where it is; a dead one comes back with the others
+            if (member->IsAlive() && DcPartyState::WaitsByOrder(owner, member))
+                return;
 
             // End the lost fight from both sides before moving anyone: threat
             // and combat refs first, then the TARGET — CombatStop leaves

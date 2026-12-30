@@ -10,6 +10,7 @@
 #include "DcTickMemo.h"
 #include "DcLeftBehindRules.h"
 #include "DcLootPolicy.h"
+#include "DcPlayerbotCompat.h"
 #include "DungeonClearMath.h"
 #include "DungeonClearTuning.h"
 #include "DungeonClearUtil.h"   // DC_PULL_* log macros
@@ -109,6 +110,14 @@ namespace
 bool AtMeal(Player* member) { return member->IsSitState() && GET_PLAYERBOT_AI(member); }
 }  // namespace
 
+bool DcPartyState::WaitsByOrder(Player const* reader, Player* member)
+{
+    if (!member->IsInWorld() || member->FindMap() != reader->FindMap())
+        return false;
+    PlayerbotAI* const memberAI = GET_PLAYERBOT_AI(member);
+    return memberAI && !DcPlayerbotCompat::IsSelfBot(member) && memberAI->HasStrategy("stay", BOT_STATE_NON_COMBAT);
+}
+
 bool DcPartyState::IsPartyReady(Player* bot, float minHpPct, float minMpPct, float maxSpread,
                                 Position const* spreadAnchor, float maxTankGap)
 {
@@ -187,6 +196,8 @@ bool DcPartyState::IsPartyReady(Player* bot, float minHpPct, float minMpPct, flo
                        // The moment one is rezzed they re-enter this walk as a
                        // living-but-low member and the floors hold the tank
                        // while they eat/drink back up.
+        if (member != bot && WaitsByOrder(bot, member))
+            continue;
 
         bool const inReach = memberInReach(member);
         bool const ok = inReach && memberRecovered(member);
@@ -563,7 +574,7 @@ bool DcPartyState::HasDeadSameMapMember(Player* bot)
     for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
     {
         Player* member = ref->GetSource();
-        if (member && member->GetMapId() == bot->GetMapId() && member->isDead())
+        if (member && member->GetMapId() == bot->GetMapId() && member->isDead() && !WaitsByOrder(bot, member))
             return true;
     }
     return false;
@@ -618,7 +629,8 @@ bool WaitsForLootOf(Player* leader, Player* member, LootFloor& floor)
     // Only bot members loot under our coordination; a real player has no
     // PlayerbotAI, so we can't read their loot intent and don't wait on it.
     PlayerbotAI* const memberAI = GET_PLAYERBOT_AI(member);
-    if (!memberAI || member == leader || !member->IsAlive() || member->FindMap() != leader->FindMap())
+    if (!memberAI || member == leader || !member->IsAlive() || member->FindMap() != leader->FindMap() ||
+        DcPartyState::WaitsByOrder(leader, member))
         return false;
     return DcLootClockRules::Waits(LootWaitOf(memberAI), getMSTime(), LootOf(member, memberAI, floor));
 }
@@ -667,7 +679,8 @@ bool DcPartyState::IsAnyPartyMemberHandingIn(Player* bot)
     for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
     {
         Player* member = ref->GetSource();
-        if (member && member->IsAlive() && member->GetMapId() == bot->GetMapId() && DcHandIn::Waiting(member))
+        if (member && member->IsAlive() && member->GetMapId() == bot->GetMapId() && DcHandIn::Waiting(member) &&
+            (member == bot || !WaitsByOrder(bot, member)))
             return true;
     }
     return false;
@@ -709,6 +722,8 @@ std::string DcPartyState::DescribePartyNotReady(Player* bot,
         if (member->isDead())
             continue;  // Dead members are the rez recovery's to report, not a
                        // readiness reason (mirrors IsPartyReady's skip).
+        if (member != bot && WaitsByOrder(bot, member))
+            continue;
 
         // Mirror IsPartyReady's checks, but record the limiting reason. Order
         // matters only for which single reason we surface first; distance reads

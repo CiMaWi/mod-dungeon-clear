@@ -92,6 +92,14 @@ void CaseSwitch()
     Check(WayOf(facts) == Way::Tank, "the party does not follow the run that goes on");
     facts.helps = true;
     Check(WayOf(facts) == Way::Person, "the party does not come to the person's fight, the tank's run going");
+
+    // Groups-4 GD.1: one told to wait goes with nobody, not even to the person's fight, until it is freed
+    facts.stays = true;
+    Check(WayOf(facts) == Way::Nobody, "a waiting bot walks to the person's fight");
+    facts.helps = false;
+    Check(WayOf(facts) == Way::Nobody, "a waiting bot goes on with the tank");
+    facts.stays = false;
+    Check(WayOf(facts) == Way::Tank, "a freed bot does not come along");
 }
 }  // namespace
 

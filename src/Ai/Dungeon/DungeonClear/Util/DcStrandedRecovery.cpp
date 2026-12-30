@@ -43,6 +43,21 @@
 
 namespace
 {
+    // One member as the kernel sees it: the snapshot's row, and Recover's before it moves the member.
+    DcStrandedDecision::Member RowOf(Player* anchor, Player* member, Position const* camp)
+    {
+        DcStrandedDecision::Member m;
+        m.isBot = GET_PLAYERBOT_AI(member) != nullptr;
+        m.isAlive = member->IsAlive();
+        m.onMap = member->GetMapId() == anchor->GetMapId();
+        m.isTank = member == anchor;
+        m.distToTank = anchor->GetDistance(member);
+        m.distToGate = camp ? member->GetDistance(*camp) : -1.0f;
+        m.inWater = member->IsInWater();
+        m.waits = DcPartyState::WaitsByOrder(anchor, member);
+        return m;
+    }
+
     // Walk the leader's same-map group into kernel rows and report whether the
     // party is FIGHTING. Recover re-walks the live group itself, so a plain value
     // snapshot is all the kernel needs here.
@@ -76,15 +91,7 @@ namespace
             if (member != anchor && member->GetVehicle())
                 continue;
 
-            DcStrandedDecision::Member m;
-            m.isBot = GET_PLAYERBOT_AI(member) != nullptr;
-            m.isAlive = member->IsAlive();
-            m.onMap = member->GetMapId() == anchor->GetMapId();
-            m.isTank = member == anchor;
-            m.distToTank = anchor->GetDistance(member);
-            m.distToGate = camp ? member->GetDistance(*camp) : -1.0f;
-            m.inWater = member->IsInWater();
-            out.push_back(m);
+            out.push_back(RowOf(anchor, member, camp));
         }
     }
 
@@ -405,17 +412,7 @@ namespace DcStrandedRecovery
         for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
         {
             Player* member = ref->GetSource();
-            // Never the anchor itself. When the tank is alive that is the old
-            // `member == leader` skip; when it is a corpse the anchor is already
-            // where everyone is being sent, and the DRIVER is not excluded — it is
-            // routinely one of the strays.
-            if (!member || member == leader)
-                continue;
-            if (!member->IsInWorld() || !member->IsAlive())
-                continue;                       // dead members are the rez recovery's job
-            if (member->GetMapId() != leader->GetMapId())
-                continue;
-            if (!GET_PLAYERBOT_AI(member))       // bots only, never a human
+            if (!member || !member->IsInWorld())
                 continue;
             // Never a rider. NearTeleportTo ejects a passenger and leaves the
             // vehicle where it stood — on Trial of the Champion that is a horse at
@@ -423,11 +420,12 @@ namespace DcStrandedRecovery
             // joust, which is a strand this recovery would be CAUSING.
             if (member->GetVehicle())
                 continue;
-            float const strandedDist = leader->GetDistance(member);
-            float const campDist = bounds.camp ? member->GetDistance(*bounds.camp) : -1.0f;
-            if (!DcStrandedDecision::IsStranded(strandedDist, campDist, bounds.maxSpread,
-                                                bounds.campSpread))
-                continue;                       // in range — not stranded
+            // Never the anchor itself: when it is a corpse it is already where
+            // everyone is being sent. The DRIVER is not excluded then — it is
+            // routinely one of the strays.
+            DcStrandedDecision::Member const row = RowOf(leader, member, bounds.camp);
+            if (!DcStrandedDecision::IsStray(row, bounds.maxSpread, bounds.campSpread))
+                continue;
 
             // Fan the strays out a little around the tank so they don't stack on
             // one point, and drop any stale follow spline that would otherwise drag
@@ -457,8 +455,8 @@ namespace DcStrandedRecovery
                      "range ({:.0f}yd from the tank / {:.0f}; {:.0f}yd from the camp / {:.0f}) for {}s, the "
                      "run's clock last re-armed by {}; stray: motion {} moving {} combat {} water {} falling {} "
                      "-> teleported to the {}",
-                     leader->GetName(), member->GetName(), strandedDist, bounds.maxSpread,
-                     campDist, bounds.campSpread, waitedS, rearmedBy, motion, moving, inCombat, inWater, falling,
+                     leader->GetName(), member->GetName(), row.distToTank, bounds.maxSpread,
+                     row.distToGate, bounds.campSpread, waitedS, rearmedBy, motion, moving, inCombat, inWater, falling,
                      leader->isDead() ? "tank's corpse (driver " + bot->GetName() + ")"
                                       : "tank");
         }

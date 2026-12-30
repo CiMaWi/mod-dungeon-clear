@@ -144,6 +144,31 @@ int main()
         Check(Run(party, 600, every30, never, byBound) == -1, "a dead member: the rez recovery's");
     }
 
+    // Groups-4 GD.1: one told to "wait here" is no stray by either clock, and the move, which asks each member again
+    // (the glue's Recover), leaves it where it is while it brings another. Freed, it is a stray like any other.
+    {
+        std::vector<Member> party = Party(55.0f);
+        party[3].waits = true;
+        Check(Run(party, 600, never, never, byBound) == -1, "waits: the frozen run's clock leaves it");
+        Check(Run(party, 600, every30, never, byBound) == -1, "waits: the wait's bound leaves it");
+        party[2].distToTank = 70.0f;
+        Check(Run(party, 600, never, never, byBound) == 60, "waits: another stray is still recovered");
+        Inputs in;
+        std::vector<int> moved;
+        for (std::size_t i = 0; i < party.size(); ++i)
+            if (DcStrandedDecision::IsStray(party[i], in.maxSpread, in.gateSpread))
+                moved.push_back(static_cast<int>(i));
+        Check(moved == std::vector<int>{2}, "waits: the move brings the stray and not the one that waits");
+        Check(moved == DcStrandedDecision::Strays(in, party), "the move names whom the snapshot named");
+        party[2].distToTank = 8.0f;
+        party[2].distToGate = party[3].distToGate = 40.0f;
+        Check(DcStrandedDecision::IsStray(party[2], 60.0f, 20.0f) &&
+                  !DcStrandedDecision::IsStray(party[3], 25.0f, 20.0f),
+              "waits: nor is it one of the camp's strays");
+        party[3].waits = false;
+        Check(Run(party, 600, never, never, byBound) == 60, "waits: freed, it is recovered again");
+    }
+
     // The bound across the clock's wrap.
     Check(Run(Party(55.0f), 600, every30, never, byBound, 0xFFFF0000u) == 120 && byBound, "across the wrap");
 
