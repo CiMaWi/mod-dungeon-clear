@@ -923,8 +923,8 @@ struct DcRunState
     }
 
     // What goes along when a start moves the run to another tank (DcOnAction): its start, its wing, a `section` row
-    // still to write, a stop's hold, a raid's tries, its no-progress clock. A run taken over
-    // (DcActionShared::TakeRunOver) stays whole.
+    // still to write, a stop's hold, a raid's tries, its no-progress clock, its failed pulls. A run
+    // taken over (DcActionShared::TakeRunOver) stays whole.
     void MovesFrom(DcRunState const& last)
     {
         startMs = last.startMs;
@@ -933,6 +933,7 @@ struct DcRunState
         drain = last.drain;
         raidTries = last.raidTries;
         still = last.still;
+        failedPulls = last.failedPulls;
     }
 
     // What a full teardown leaves
