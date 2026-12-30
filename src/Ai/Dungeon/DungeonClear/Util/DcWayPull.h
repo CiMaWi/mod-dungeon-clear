@@ -21,8 +21,9 @@ namespace DcWayPull
     // blocked walk's answer is taken and decided, and the creatures kept are named to the movement layer again. O(kept)
     void Step(PlayerbotAI* botAI, AiObjectContext* context);
 
-    // After a walk's accepted order (DcMoveTo, SplinePath): a bot that drives, one that ran Step within kDriverAsksMs,
-    // hears whether the movement layer finds no way round for it. Another member's give-up is nobody's. O(1)
+    // After a walk's accepted order (DcMoveTo, and every glide of DC's through NoteGlide): a bot that drives, one that
+    // ran Step within kDriverAsksMs, hears whether the movement layer finds no way round for it. Another member's
+    // give-up is nobody's. O(1)
     void Heard(PlayerbotAI* botAI);
     inline constexpr uint32 kDriverAsksMs = 60000;
 

@@ -85,7 +85,8 @@ namespace DcMovement
 
     // Tells mod-playerbots' door of a glide of DC's own, right after its
     // MoveSplinePath: the stop helpers know DC's glide by that record. Not an
-    // action's order (Owner::Glide), so by itself it keeps no order waiting.
+    // action's order (Owner::Glide), so by itself it keeps no order waiting. A driver's glide also hears a blocked way
+    // from here (DcWayPull::Heard).
     void NoteGlide(PlayerbotAI* botAI, G3D::Vector3 const& end, MovementPriority priority);
 
     // Issue the upcoming polyline as ONE EscortMovementGenerator spline (the
