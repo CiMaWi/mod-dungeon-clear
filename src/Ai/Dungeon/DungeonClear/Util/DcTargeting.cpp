@@ -157,6 +157,48 @@ namespace
         return false;
     }
 
+    // What the corridor pick asks of a candidate before its place counts. `excluded`: the map has rows in
+    // DcTargetExclusionRegistry.
+    bool MayBlock(Player* bot, Unit* u, bool excluded)
+    {
+        if (!u || !u->IsAlive())
+            return false;
+        if (!bot->IsHostileTo(u))
+            return false;
+        // A body on the floor is not a blocker: it never notices us and never
+        // fights, so walking over to melee it is pure detour. See
+        // DcEngageGeometry::IsDisplayedDead.
+        if (DcEngageGeometry::IsDisplayedDead(u))
+            return false;
+        // A scripted never-dies mob is not a blocker either: pulling it is a
+        // fight that can never end in a kill, and the corridor scan would
+        // re-pick it every tick. The FarTargets set already drops these, but
+        // this scan falls back to the stock `possible targets` value when
+        // FarTargets is empty, so the check is repeated here.
+        if (DcNeverTargetRegistry::IsNeverTarget(bot->GetMapId(), u->GetEntry(),
+                                                 u->GetPositionX(), u->GetPositionY()))
+            return false;
+        // Nor is an add a live boss summoned for his own encounter (Moroes'
+        // dinner guests on the dais): it comes with the boss, and pulling it
+        // pulls him (tr-20260926-174359-2 picked Baron Rafe Dreuger).
+        if (DcTargeting::IsBossSummon(u))
+            return false;
+        // Nor is a creature the run is currently BARRED from engaging. The
+        // exclusion registry reached the stock combat engine's target pickers
+        // (DungeonClearCombatStrategy::AppendTargetExclusions) but not this
+        // scan, so on map 469 the bar stopped the raid SHOOTING Firemaw while
+        // this scan still nominated him as the corridor blocker and the pull
+        // pipeline walked the tank into his aggro — which is the whole harm
+        // the row exists to prevent (tp-20260828-132333-1). Asked as a TANK
+        // pick because that is what this scan decides: whether to walk over
+        // there. Only rows carrying `alsoTank` — the "do not go there" ones —
+        // answer yes, so Razorgore's hold-him carve-out is untouched.
+        if (excluded && DcTargetExclusionRegistry::IsExcluded(bot, bot->GetMapId(), u->GetEntry(),
+                                                             /*forTank*/ true))
+            return false;
+        return true;
+    }
+
     // Shared candidate evaluation for the corridor-style trash scans. Returns
     // the closest hostile, alive, level-reachable, in-LOS unit whose 2D
     // position lands within its OWN effective aggro band of any segment in
@@ -214,8 +256,7 @@ namespace
         minY -= broadWidth; maxY += broadWidth;
 
         // One map-keyed gate for the whole scan; free on every map with no rows.
-        uint32 const mapId = bot->GetMapId();
-        bool const excluded = DcTargetExclusionRegistry::HasRowsFor(mapId);
+        bool const excluded = DcTargetExclusionRegistry::HasRowsFor(bot->GetMapId());
 
         Unit* best = nullptr;
         float bestDistFromBot = std::numeric_limits<float>::max();
@@ -228,40 +269,7 @@ namespace
         for (ObjectGuid guid : candidates)
         {
             Unit* u = ObjectAccessor::GetUnit(*bot, guid);
-            if (!u || !u->IsAlive())
-                continue;
-            if (!bot->IsHostileTo(u))
-                continue;
-            // A body on the floor is not a blocker: it never notices us and never
-            // fights, so walking over to melee it is pure detour. See
-            // DcEngageGeometry::IsDisplayedDead.
-            if (DcEngageGeometry::IsDisplayedDead(u))
-                continue;
-            // A scripted never-dies mob is not a blocker either: pulling it is a
-            // fight that can never end in a kill, and the corridor scan would
-            // re-pick it every tick. The FarTargets set already drops these, but
-            // this scan falls back to the stock `possible targets` value when
-            // FarTargets is empty, so the check is repeated here.
-            if (DcNeverTargetRegistry::IsNeverTarget(bot->GetMapId(), u->GetEntry(),
-                                                     u->GetPositionX(), u->GetPositionY()))
-                continue;
-            // Nor is an add a live boss summoned for his own encounter (Moroes'
-            // dinner guests on the dais): it comes with the boss, and pulling it
-            // pulls him (tr-20260926-174359-2 picked Baron Rafe Dreuger).
-            if (DcTargeting::IsBossSummon(u))
-                continue;
-            // Nor is a creature the run is currently BARRED from engaging. The
-            // exclusion registry reached the stock combat engine's target pickers
-            // (DungeonClearCombatStrategy::AppendTargetExclusions) but not this
-            // scan, so on map 469 the bar stopped the raid SHOOTING Firemaw while
-            // this scan still nominated him as the corridor blocker and the pull
-            // pipeline walked the tank into his aggro — which is the whole harm
-            // the row exists to prevent (tp-20260828-132333-1). Asked as a TANK
-            // pick because that is what this scan decides: whether to walk over
-            // there. Only rows carrying `alsoTank` — the "do not go there" ones —
-            // answer yes, so Razorgore's hold-him carve-out is untouched.
-            if (excluded && DcTargetExclusionRegistry::IsExcluded(bot, mapId, u->GetEntry(),
-                                                                 /*forTank*/ true))
+            if (!MayBlock(bot, u, excluded))
                 continue;
 
             float const ux = u->GetPositionX();
@@ -310,10 +318,13 @@ namespace
             ++inBandCount;
 
             // Expensive gates last, and per-candidate so a closer out-of-LOS
-            // mob can't shadow a visible one further along the corridor.
-            if (!DcEngageGeometry::IsLevelReachable(bot, u))
-                continue;
+            // mob can't shadow a visible one further along the corridor. Sight
+            // before the way: both only veto, sight costs microseconds, and the
+            // way to a creature between water and dry ground can be found
+            // hundreds of yards round, tens of milliseconds a candidate.
             if (!bot->IsWithinLOSInMap(u))
+                continue;
+            if (!DcEngageGeometry::IsLevelReachable(bot, u))
                 continue;
 
             best = u;
@@ -429,6 +440,58 @@ namespace
         return window;
     }
 
+    float AngleTo(Player* bot, DungeonBossInfo const& boss)
+    {
+        return std::atan2(boss.y - bot->GetPositionY(), boss.x - bot->GetPositionX());
+    }
+
+    // What the cone scan asks of a candidate before the way to it; `dist` is its 2D distance.
+    bool InCone(Player* bot, Unit* u, float bossAngle, float range, float halfAngle, float& dist)
+    {
+        if (!u || !u->IsAlive())
+            return false;
+        if (!bot->IsHostileTo(u))
+            return false;
+        // …but DO skip a unit displayed as a corpse: it cannot be the thing
+        // clawing at the healer. See DcEngageGeometry::IsDisplayedDead.
+        if (DcEngageGeometry::IsDisplayedDead(u))
+            return false;
+        // Deliberately do NOT skip in-combat units. A hostile in our forward
+        // corridor that's already engaged on another party member is *more*
+        // reason to engage, not less — otherwise the tank walks past while
+        // the healer gets clawed.
+
+        float const dx = u->GetPositionX() - bot->GetPositionX();
+        float const dy = u->GetPositionY() - bot->GetPositionY();
+        dist = std::hypot(dx, dy);
+        if (dist > range)
+            return false;
+
+        float delta = std::fabs(std::atan2(dy, dx) - bossAngle);
+        if (delta > DC_PI)
+            delta = 2.0f * DC_PI - delta;
+        return delta <= halfAngle;
+    }
+
+    // Whether the scan without a long path could name anybody: a candidate the corridor pick may take wherever the
+    // corridor runs, or one the cone scan may take. With none its answer is "nobody", and the search for the corridor
+    // to the boss (tens of milliseconds in a large dungeon) is not worth starting. No distance is asked of the first:
+    // the corridor's last leg may be a jump or a drop of any length.
+    bool AnyWithoutLongPath(Player* bot, DungeonBossInfo const& boss, GuidVector const& candidates)
+    {
+        float const bossAngle = AngleTo(bot, boss);
+        bool const excluded = DcTargetExclusionRegistry::HasRowsFor(bot->GetMapId());
+        for (ObjectGuid const guid : candidates)
+        {
+            Unit* const u = ObjectAccessor::GetUnit(*bot, guid);
+            float dist = 0.0f;
+            if (InCone(bot, u, bossAngle, DC_TRASH_CONE_RANGE, DC_TRASH_CONE_HALF_ANGLE, dist) ||
+                (MayBlock(bot, u, excluded) && bot->IsWithinLOSInMap(u)))
+                return true;
+        }
+        return false;
+    }
+
     // Consecutive polyline points as corridor legs. Trivial, but it keeps the
     // "window[i] -> window[i+1]" pairing in one place now that two scanners
     // consume the same window.
@@ -485,9 +548,7 @@ Unit* DcTargeting::FindBlockingTrash(Player* bot,
     if (!bot || possibleTargets.empty())
         return nullptr;
 
-    float const bossDx = boss.x - bot->GetPositionX();
-    float const bossDy = boss.y - bot->GetPositionY();
-    float const bossAngle = std::atan2(bossDy, bossDx);
+    float const bossAngle = AngleTo(bot, boss);
 
     Unit* best = nullptr;
     float bestDist = range;
@@ -495,30 +556,8 @@ Unit* DcTargeting::FindBlockingTrash(Player* bot,
     for (ObjectGuid guid : possibleTargets)
     {
         Unit* u = ObjectAccessor::GetUnit(*bot, guid);
-        if (!u || !u->IsAlive())
-            continue;
-        if (!bot->IsHostileTo(u))
-            continue;
-        // …but DO skip a unit displayed as a corpse: it cannot be the thing
-        // clawing at the healer. See DcEngageGeometry::IsDisplayedDead.
-        if (DcEngageGeometry::IsDisplayedDead(u))
-            continue;
-        // Deliberately do NOT skip in-combat units. A hostile in our forward
-        // corridor that's already engaged on another party member is *more*
-        // reason to engage, not less — otherwise the tank walks past while
-        // the healer gets clawed.
-
-        float const dx = u->GetPositionX() - bot->GetPositionX();
-        float const dy = u->GetPositionY() - bot->GetPositionY();
-        float const dist = std::hypot(dx, dy);
-        if (dist > range)
-            continue;
-
-        float const ang = std::atan2(dy, dx);
-        float delta = std::fabs(ang - bossAngle);
-        if (delta > DC_PI)
-            delta = 2.0f * DC_PI - delta;
-        if (delta > halfAngle)
+        float dist = 0.0f;
+        if (!InCone(bot, u, bossAngle, range, halfAngle, dist))
             continue;
 
         if (dist < bestDist && DcEngageGeometry::IsLevelReachable(bot, u))
@@ -587,6 +626,15 @@ Unit* DcTargeting::FindBlockingTrashOnPath(Player* bot,
     return PickBlockingTrash(bot,
                              WindowSegments(BuildRouteWindow(bot, segments, maxLookAhead, cursor)),
                              corridorWidth, candidates);
+}
+Unit* DcTargeting::FindTrashWithoutLongPath(Player* bot, DungeonBossInfo const& next, GuidVector const& candidates)
+{
+    if (!bot || !AnyWithoutLongPath(bot, next, candidates))
+        return nullptr;
+    Movement::PointsArray corridor;
+    if (DcEngageGeometry::ComputeCorridor(bot, next.x, next.y, next.z, corridor))
+        return FindBlockingTrashCorridor(bot, corridor, DC_CORRIDOR_LOOKAHEAD, DC_CORRIDOR_WIDTH, candidates);
+    return FindBlockingTrash(bot, next, DC_TRASH_CONE_RANGE, DC_TRASH_CONE_HALF_ANGLE, candidates);
 }
 Unit* DcTargeting::FindEnRouteAggroPack(Player* bot, AiObjectContext* ctx,
                                         std::vector<PathSegment> const& segments,
@@ -704,8 +752,7 @@ Unit* DcTargeting::WayPullTarget(Player* bot, AiObjectContext* ctx)
     if (held.empty())
         return nullptr;
     ObjectGuid const aborted = ctx->GetValue<DcPullContext&>(DcKey::PullContext)->Get().abortTarget;
-    Unit* best = nullptr;
-    float bestDist = kPullLookAhead + kPullStickySlack;
+    std::vector<std::pair<float, Unit*>> byDistance;
     for (DcWayPullRules::Held const& h : held)
     {
         ObjectGuid const guid(h.guid);
@@ -716,13 +763,20 @@ Unit* DcTargeting::WayPullTarget(Player* bot, AiObjectContext* ctx)
         if (!u || !u->IsAlive() || !bot->IsHostileTo(u) || DcNoFight::Is(bot, u))
             continue;
         float const dist = bot->GetExactDist2d(u);
-        if (dist > bestDist || !DcEngageGeometry::IsLevelReachable(bot, u) ||
-            DcEngageGeometry::ClosedDoorBetween(bot, u->GetPositionX(), u->GetPositionY(), u->GetPositionZ()))
-            continue;
-        best = u;
-        bestDist = dist;
+        if (dist <= kPullLookAhead + kPullStickySlack)
+            byDistance.emplace_back(dist, u);
     }
-    return best;
+    // The nearest that passes both gates; of two equally far the one held later. The way to it last, and once a tick:
+    // the pull target, the blocking-trash trigger and the engage action all ask, and for a creature between water and
+    // dry ground it is a search of tens of milliseconds.
+    std::reverse(byDistance.begin(), byDistance.end());
+    std::stable_sort(byDistance.begin(), byDistance.end(),
+                     [](auto const& a, auto const& b) { return a.first < b.first; });
+    for (auto const& [dist, u] : byDistance)
+        if (!DcEngageGeometry::ClosedDoorBetween(bot, u->GetPositionX(), u->GetPositionY(), u->GetPositionZ()) &&
+            DcTickMemoAccess::LevelReachable(bot, ctx, u))
+            return u;
+    return nullptr;
 }
 Unit* DcTargeting::FindPullTarget(PlayerbotAI* botAI, DungeonBossInfo const& next)
 {
@@ -774,8 +828,6 @@ Unit* DcTargeting::FindPullTarget(PlayerbotAI* botAI, DungeonBossInfo const& nex
     // so the pull aims at the very pack the normal flow would otherwise pull.
     constexpr float kLookAhead = kPullLookAhead;
     constexpr float kWidth = 18.0f;
-    constexpr float kConeRange = 35.0f;
-    float const kConeHalfAngle = DC_PI / 3.0f;  // 60°
 
     // Room-wide-aggro pre-clear: while the tank is at a flagged boss with room
     // trash still up, the pull pipeline targets that ROOM trash (nearest-first),
@@ -826,13 +878,7 @@ Unit* DcTargeting::FindPullTarget(PlayerbotAI* botAI, DungeonBossInfo const& nex
                 trash = swept;
     }
     else
-    {
-        Movement::PointsArray corridor;
-        if (DcEngageGeometry::ComputeCorridor(bot, next.x, next.y, next.z, corridor))
-            trash = FindBlockingTrashCorridor(bot, corridor, kLookAhead, kWidth, candidates);
-        else
-            trash = FindBlockingTrash(bot, next, kConeRange, kConeHalfAngle, candidates);
-    }
+        trash = FindTrashWithoutLongPath(bot, next, candidates);
 
     if (!trash)
         return nullptr;

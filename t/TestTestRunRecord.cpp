@@ -203,7 +203,7 @@ TEST(DcTestRunRecordTest, BossRosterSerializesInProgressionOrder)
               std::string::npos);
 }
 
-TEST(DcTestRunRecordTest, SchemaIsSixteen)
+TEST(DcTestRunRecordTest, SchemaIsSeventeen)
 {
     // 12: added combatHolders[].trigger, and with it a change of meaning in the
     // sibling `legitimate` field — a trigger creature now sinks the verdict.
@@ -212,7 +212,8 @@ TEST(DcTestRunRecordTest, SchemaIsSixteen)
     // 14: added loot.
     // 15: added section, sectionFrom and firstBossFightS.
     // 16: added the killing blow, bossFights and encounterActions.
-    EXPECT_NE(ToJsonl(SampleRecord()).find("\"schema\":16"), std::string::npos);
+    // 17: deaths holds every death on the run's map.
+    EXPECT_NE(ToJsonl(SampleRecord()).find("\"schema\":17"), std::string::npos);
     EXPECT_NE(ToJsonl(SampleRecord()).find("\"size\":"), std::string::npos);
 }
 
@@ -393,7 +394,7 @@ TEST(DcTestRunRecordTest, SerializesKillingBlowBossHealthAndEncounterActions)
     r.encounterActions.push_back({"moltencore", "in lava", "leave lava", 3, 1, 2});
     r.encounterActions.push_back({"moltencore", "bomb", "run", 0, 0, 0});
     std::string const line = ToJsonl(r);
-    EXPECT_NE(line.find("\"schema\":16"), std::string::npos);
+    EXPECT_NE(line.find("\"schema\":17"), std::string::npos);
     EXPECT_NE(line.find("\"killer\":\"Rhahk'Zor\",\"killerEntry\":644,\"killerSpell\":6304,"
                         "\"killerSpellName\":\"Rhahk'Zor Slam\",\"blow\":\"spell\",\"victimAction\":\"attack\"}"),
               std::string::npos);

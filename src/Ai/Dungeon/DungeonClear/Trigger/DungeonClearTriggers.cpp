@@ -759,15 +759,7 @@ bool DungeonClearBlockingTrashTrigger::IsActive()
         // No usable long-path cache — fall back to a single-shot corridor
         // computed inline so the trigger stays live in degraded conditions.
         else
-        {
-            Movement::PointsArray corridor;
-            if (DcEngageGeometry::ComputeCorridor(bot, next->x, next->y, next->z, corridor))
-                trash = DcTargeting::FindBlockingTrashCorridor(
-                    bot, corridor, DC_CORRIDOR_LOOKAHEAD, DC_CORRIDOR_WIDTH, candidates);
-            else
-                trash = DcTargeting::FindBlockingTrash(
-                    bot, *next, DC_TRASH_CONE_RANGE, DC_TRASH_CONE_HALF_ANGLE, candidates);
-        }
+            trash = DcTargeting::FindTrashWithoutLongPath(bot, *next, candidates);
     }
     else if (!trash)
         trash = DcTargeting::FindBlockingTrash(

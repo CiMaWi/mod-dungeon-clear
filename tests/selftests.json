@@ -236,6 +236,13 @@
             "success": "dc-test-run-record: \\d+ passed, 0 failed"
         },
         {
+            "file": "dc-death-list-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-death-list: \\d+ passed, 0 failed"
+        },
+        {
             "file": "dc-assist-pick-rules-selftest.cpp",
             "includes": [
                 "src"

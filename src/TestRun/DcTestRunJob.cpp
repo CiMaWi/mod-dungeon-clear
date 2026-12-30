@@ -26,6 +26,7 @@
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "StringFormat.h"
+#include "Timer.h"
 #include "Util/DcPlayerbotsConfig.h"
 #include "WorldSessionMgr.h"
 #include "World.h"
@@ -1858,67 +1859,38 @@ DcTestRunJob::BossRef const* DcTestRunJob::BossOfEncounter(Player* tank, uint32 
     return nullptr;
 }
 
-// File a death for every member who went from standing to a corpse since the
-// last sample, stamped with what the party was fighting at the time.
+// File every death since the last call, stamped with what the party was fighting.
 //
 // MUST run before TrackEngagement folds this tick's sample: `_engaged` still
 // holds the picture from the last tick in which the victim was alive, which is
 // exactly the mob to blame. Folding first would attribute the death to whatever
 // survives the fold — nothing at all, once the survivors drop combat.
 //
-// Only members on the leader's map are watched. A bot who left the instance (or
-// logged out) is not a casualty, and its absence must not be read as a death.
-void DcTestRunJob::TrackDeaths(Player* tank)
+// Only deaths on the run's map count. A bot who left the instance is not a
+// casualty of the run.
+void DcTestRunJob::TrackDeaths()
 {
-    if (!tank)
-        return;
-
-    auto observe = [this](Player* member)
+    for (DcDeathWatch::Death const& seen : DcDeathWatch::Take(BotGuids(), _mapId))
     {
-        if (!member || !member->IsInWorld())
-            return;
-        bool const alive = member->IsAlive();
-        auto const [it, fresh] = _aliveLast.emplace(member->GetGUID(), alive);
-        if (fresh)
-            return;  // seeding this member — no edge to report yet
-
-        bool const wasAlive = it->second;
-        it->second = alive;
-        if (wasAlive == alive || alive)
-            return;
-
         DcTestRunRecord::DeathEntry death;
-        death.t = _totalMs / 1000;
-        death.name = member->GetName();
+        death.t = DcDeathWatch::SecondOfRun(_totalMs, GetMSTimeDiffToNow(seen.atMs));
+        death.name = seen.name;
         death.opponent = _engaged.name;
         death.opponentEntry = _engaged.entry;
         death.onBoss = _engaged.isBoss;
-        if (DcDeathWatch::Death seen; DcDeathWatch::Take(member->GetGUID(), seen))
-        {
-            death.killer = seen.killer;
-            death.killerEntry = seen.killerEntry;
-            death.killerSpell = seen.spellId;
-            death.killerSpellName = seen.spell;
-            death.blow = seen.blow;
-            death.victimAction = seen.victimAction;
-        }
+        death.killer = seen.killer;
+        death.killerEntry = seen.killerEntry;
+        death.killerSpell = seen.spellId;
+        death.killerSpellName = seen.spell;
+        death.blow = seen.blow;
+        death.victimAction = seen.victimAction;
         _record.deaths.push_back(death);
         // Deliberately overwritten even when the latch is empty: this means
         // "what the LAST death was to", not "the last death that had a killer".
         // A member who dropped combat and then fell off a ledge must not be
         // filed against the boss the party disengaged from ten minutes earlier.
         _lastDeathEngaged = _engaged;
-    };
-
-    auto onTankMap = [tank](Player* member)
-    { return member && member->IsInWorld() && member->GetMapId() == tank->GetMapId(); };
-
-    if (onTankMap(tank))
-        observe(tank);
-    if (Group* group = tank->GetGroup())
-        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
-            if (Player* member = ref->GetSource(); member != tank && onTankMap(member))
-                observe(member);
+    }
 }
 
 // Who to blame for a run people died in. DcTestRun::BlameFor owns the rule.
@@ -2144,6 +2116,10 @@ void DcTestRunJob::TickMonitoring(uint32 dt)
     obs.elapsedMs = _monitorMs;
     obs.gmOnline = true;  // GM absence is handled in Tick()
 
+    // Ahead of every way this step can end the run, whether or not the leader is
+    // there, and against the previous tick's latch — see TrackDeaths.
+    TrackDeaths();
+
     {
         std::lock_guard<std::mutex> lock(_obsMutex);
         obs.abortRequested = _abortRequested;
@@ -2357,10 +2333,8 @@ void DcTestRunJob::TickMonitoring(uint32 dt)
         _lastVictimHpPct = victimHpPct;
 
         // Sampled every monitor step while somebody is still standing, so the
-        // wipe verdict below can name what took the party down. Deaths are read
-        // first, against the previous tick's latch — see TrackDeaths.
+        // wipe verdict below can name what took the party down.
         WatchParty(tank);
-        TrackDeaths(tank);
         TrackEngagement(tank);
         TrackPulls(tank);
 
@@ -2580,6 +2554,9 @@ void DcTestRunJob::Finish(DcTestRun::Verdict verdict, std::string const& failRea
 {
     _record.result = DcTestRun::VerdictName(verdict);
     _record.failReason = failReason;
+    // An end outside the monitor's step (the GM logged out) has not filed the
+    // deaths since that step; Teardown stops the watch.
+    TrackDeaths();
     // Last look at the event's extras: an event that published its final
     // counters in the tick the run ended has not been sampled yet.
     CaptureExtras(FindTank());

@@ -46,7 +46,7 @@ int main()
     using namespace DcTestRunRecord;
 
     std::string const empty = ToJsonl(Record());
-    Has(empty, R"("schema":16)", "schema");
+    Has(empty, R"("schema":17)", "schema");
     Has(empty, R"("deaths":[],"bossFights":[],"encounterActions":[],"loot":[])", "empty lists stay lists");
 
     Record r;
