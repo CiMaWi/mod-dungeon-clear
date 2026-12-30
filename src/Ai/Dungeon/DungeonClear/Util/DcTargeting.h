@@ -68,6 +68,11 @@ public:
                                          GuidVector const& candidates,
                                          DungeonFollowerState const& cursor);
 
+    // The scan while no long path stands, for the pull target and the blocking-trash trigger: a corridor searched to
+    // the next boss, or the cone towards him where there is none. The search is not started when no candidate could be
+    // the answer.
+    static Unit* FindTrashWithoutLongPath(Player* bot, DungeonBossInfo const& next, GuidVector const& candidates);
+
     // EN-ROUTE PACK SWEEP. The pack whose aggro sphere the next `maxLookAhead`
     // yards of route ENTERS FIRST, or nullptr.
     //
