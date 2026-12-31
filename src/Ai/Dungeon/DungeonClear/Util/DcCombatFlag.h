@@ -91,10 +91,9 @@ namespace DcCombatFlag
         float nearestSeenDist = std::numeric_limits<float>::infinity();
     };
 
-    // The whole walk of a player's PvE combat refs, for the phantom-combat hatch,
-    // which needs the nearest holder. Costs a pathfind per reference — call it
-    // behind the cheap reads. IsHeldByLiveEnemy asks the same of each holder but
-    // stops at the first.
+    // The one walk of a player's PvE combat refs, shared by the phantom-combat
+    // hatch (which wants opaque || found) and by IsHeldByLiveEnemy (which does
+    // not). Costs a pathfind per reference — call it behind the cheap reads.
     HolderScan ScanCombatHolders(Player* p);
 
     // Is anything attacking this player that the player can actually SEE?
