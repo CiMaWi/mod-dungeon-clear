@@ -33,6 +33,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcExitWalk.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPartyRunRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPartyState.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRecord.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRezRecovery.h"
@@ -228,9 +229,14 @@ namespace
     }
 }  // namespace
 
-bool DcRunStop::HoldLifted(DcRunState const& run)
+bool DcRunStop::Held(Player* leader, DcRunState const& run)
 {
-    return DcPartyRunRules::GoesOn(run.enabled, run.paused, run.held, run.pauseReason == HOLD_REASON);
+    return DcPartyRunRules::Held(run.held, DcPartyState::WaitsByOrder(leader, leader));
+}
+
+bool DcRunStop::HoldLifted(Player* leader, DcRunState const& run)
+{
+    return DcPartyRunRules::GoesOn(run.enabled, run.paused, Held(leader, run), run.pauseReason == HOLD_REASON);
 }
 
 bool DcRunStop::SetHeld(uint32 asker, bool held, bool tellsPerson)

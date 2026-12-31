@@ -17,7 +17,7 @@ namespace DcWaitPlaceRules
 {
     inline constexpr std::string_view kAssistCamp = "dungeon clear assist camp";
 
-    inline constexpr std::array<std::string_view, 21> kWalks = {
+    inline constexpr std::array<std::string_view, 22> kWalks = {
         // A member's
         "dungeon clear hold at camp",
         "dungeon clear stay at camp",
@@ -43,6 +43,8 @@ namespace DcWaitPlaceRules
         "dungeon clear room clear",
         "dungeon clear objective arrive",
         "dungeon clear leader assist",
+        // An event under way stops at its next step. Its steps in a fight go on: those that save are among them
+        "dungeon clear run event",
     };
 
     // Cheap enough for every action of every tick: whether the order needs to be asked at all.

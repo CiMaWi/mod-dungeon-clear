@@ -1392,7 +1392,8 @@ bool DcPauseAction::Execute(Event event)
 bool DcDrainPauseAction::Execute(Event event)
 {
     DcRunState& run = DcRun::Of(context);
-    DcPartyRunRules::Pause const due = DcPartyRunRules::PauseDue(run.enabled, run.paused, run.drain, run.held);
+    DcPartyRunRules::Pause const due =
+        DcPartyRunRules::PauseDue(run.enabled, run.paused, run.drain, DcRunStop::Held(bot, run));
     if (due == DcPartyRunRules::Pause::None)
         return false;
     bool const byPerson = due == DcPartyRunRules::Pause::Person;
@@ -1413,14 +1414,14 @@ bool DcDrainPauseAction::Execute(Event event)
 bool DcHoldLiftedAction::Execute(Event event)
 {
     DcRunState& run = DcRun::Of(context);
-    if (!DcRunStop::HoldLifted(run))
+    if (!DcRunStop::HoldLifted(bot, run))
         return false;
     // As at a door that opened: with a corpse nobody can raise the trigger tries again
     if (AnyPartyMemberDead(bot) && !DcRezRecovery::CanRecover(bot))
         return false;
 
     ResetForResume(context);
-    LOG_INFO("playerbots.dungeonclear", "[DC:{}] goes on: the person lifted the hold", bot->GetName());
+    LOG_INFO("playerbots.dungeonclear", "[DC:{}] goes on: the hold is lifted", bot->GetName());
     EventLog::DungeonRun(bot, run.runMap ? run.runMap : bot->GetMapId(), "goes_on");
     DcStatusPublisher::SendAddonMessage(botAI, "CHAT\tResumed.");
     botAI->DoSpecificAction("dc status", event, true);

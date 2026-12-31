@@ -1221,7 +1221,8 @@ bool DungeonClearDoorBlockedTrigger::IsActive()
 bool DungeonClearDrainTrigger::IsActive()
 {
     DcRunState const& run = DcRun::Of(context);
-    if (!bot || DcPartyRunRules::PauseDue(run.enabled, run.paused, run.drain, run.held) == DcPartyRunRules::Pause::None)
+    if (!bot || DcPartyRunRules::PauseDue(run.enabled, run.paused, run.drain, DcRunStop::Held(bot, run)) ==
+                    DcPartyRunRules::Pause::None)
         return false;
     if (!DcLeaderSignal::IsDungeonClearLeader(bot))
         return false;
@@ -1230,7 +1231,7 @@ bool DungeonClearDrainTrigger::IsActive()
 
 bool DungeonClearHoldLiftedTrigger::IsActive()
 {
-    return bot && !bot->isDead() && DcRunStop::HoldLifted(DcRun::Of(context)) &&
+    return bot && !bot->isDead() && DcRunStop::HoldLifted(bot, DcRun::Of(context)) &&
            DcLeaderSignal::IsDungeonClearLeader(bot);
 }
 

@@ -59,10 +59,13 @@ int main()
     check(Refuses("move to loot", true, 1.0f, 30.0f), "a waiting bot does not walk to a corpse");
     check(!Asks("open loot"), "it loots the one it stands at");
 
-    // What saves the bot, and the way out
+    check(Asks("dungeon clear run event"), "a waiting leader does not walk its event on");
+
+    // What saves the bot, and the way out. The event's steps in a fight are among the first
     for (std::string_view const kept :
          {"dungeon clear hazard vacate", "dungeon clear hor stay ahead", "dungeon clear iron hall safe spot",
-          "dungeon clear leave instance", "dungeon clear wipe recovery"})
+          "dungeon clear leave instance", "dungeon clear wipe recovery",
+          "dungeon clear run event combat"})
         check(exists(kept) && !Asks(kept) && !Refuses(kept, true, 100.0f, 30.0f), std::string(kept) + " is kept");
 
     std::cout << "dc-wait-place-rules: " << passed << " passed, " << failed << " failed\n";
