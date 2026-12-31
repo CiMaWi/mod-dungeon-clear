@@ -5,6 +5,8 @@
 
 #include "DcCombatFlag.h"
 
+#include <algorithm>
+
 #include "Ai/Dungeon/DungeonClear/DcApproachState.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcEngageGeometry.h"
@@ -175,6 +177,54 @@ namespace DcCombatFlag
         return flagged;
     }
 
+    namespace
+    {
+        // Is `other` a holder of `p` that means a fight, within `radius` of it?
+        // Costs a pathfind when every cheaper read passes.
+        bool IsLiveHolder(Player* p, Unit* other, float radius)
+        {
+            if (!other || !other->IsAlive() || other->GetMap() != p->GetMap())
+                return false;
+            if (other->GetCombatManager().IsInEvadeMode())
+                return false;  // holder is bailing home -> not a real threat
+            if (DcNoFight::Is(p, other))
+                return false;  // nobody can reach it -> no fight (dungeons WF1b)
+            // RANGE FIRST, and it is not just an optimisation. DcEngageGeometry::
+            // IsReachable delegates to the CHUNKED pathfinder, which by design
+            // accepts any path with forward progress so the tank can walk a boss
+            // route farther than PathGenerator's ~296yd single-call cap. Handed a
+            // holder on the far side of a one-way relocation it therefore answers
+            // "reachable" — tr-20260818-223003-8's teardown reads `Skittering
+            // Swarmer(32593) 346.9yd 100% reachable -> LEGITIMATE` about a mob
+            // 350yd overhead through solid rock, and that verdict is what left the
+            // phantom-combat hatch inert while the party sat wedged for eleven
+            // minutes. No caller asks beyond the DC_ENGAGEMENT_RADIUS IsEngaged uses:
+            // one sanity radius for "a combat reference has outlived the geometry
+            // it was made in", asked the same way on both sides of the module.
+            // Cheap, too — this runs before the per-reference pathfind.
+            if (p->GetExactDistSq(other) > radius * radius)
+                return false;  // left behind by geometry -> not a fight, whatever the mesh says
+            // A holder nothing in the party can ever ATTACK is not a fight at all —
+            // see DungeonClearMath::IsUnresolvableCombatHolder for why this is the
+            // trigger flag and not the selectable one. Placed ahead of the pathfind
+            // deliberately: it is a creature-template flag read, and the
+            // reachability answer for a trigger parked on top of us is always
+            // "yes", so asking that first only pays for a pathfind to reach the
+            // wrong verdict.
+            Creature* const holder = other->ToCreature();
+            if (DungeonClearMath::IsUnresolvableCombatHolder(holder != nullptr,
+                                                            holder && holder->IsTrigger(),
+                                                            holder ? holder->GetEntry() : 0))
+                return false;  // unkillable script helper -> a flag with no way out
+            if (!DcEngageGeometry::IsReachable(p, other->GetPositionX(),
+                                               other->GetPositionY(), other->GetPositionZ()))
+                return false;  // unreachable -> the phantom holder
+            if (holder && holder->AI() && !holder->AI()->CanAIAttack(p))
+                return false;  // its own script forbids it touching us -> phantom too
+            return true;
+        }
+    }
+
     HolderScan ScanCombatHolders(Player* p)
     {
         HolderScan scan;
@@ -188,51 +238,11 @@ namespace DcCombatFlag
             return scan;
         }
 
-        Map* const map = p->GetMap();
         for (auto const& kv : refs)
         {
-            CombatReference* const ref = kv.second;
-            if (!ref)
+            Unit* const other = kv.second ? kv.second->GetOther(p) : nullptr;
+            if (!IsLiveHolder(p, other, DC_ENGAGEMENT_RADIUS))
                 continue;
-            Unit* const other = ref->GetOther(p);
-            if (!other || !other->IsAlive() || other->GetMap() != map)
-                continue;
-            if (other->GetCombatManager().IsInEvadeMode())
-                continue;  // holder is bailing home -> not a real threat
-            if (DcNoFight::Is(p, other))
-                continue;  // nobody can reach it -> no fight (dungeons WF1b)
-            // RANGE FIRST, and it is not just an optimisation. DcEngageGeometry::
-            // IsReachable delegates to the CHUNKED pathfinder, which by design
-            // accepts any path with forward progress so the tank can walk a boss
-            // route farther than PathGenerator's ~296yd single-call cap. Handed a
-            // holder on the far side of a one-way relocation it therefore answers
-            // "reachable" — tr-20260818-223003-8's teardown reads `Skittering
-            // Swarmer(32593) 346.9yd 100% reachable -> LEGITIMATE` about a mob
-            // 350yd overhead through solid rock, and that verdict is what left the
-            // phantom-combat hatch inert while the party sat wedged for eleven
-            // minutes. Bound it at the same DC_ENGAGEMENT_RADIUS IsEngaged uses:
-            // one sanity radius for "a combat reference has outlived the geometry
-            // it was made in", asked the same way on both sides of the module.
-            // Cheap, too — this runs before the per-reference pathfind.
-            if (p->GetExactDistSq(other) > DC_ENGAGEMENT_RADIUS * DC_ENGAGEMENT_RADIUS)
-                continue;  // left behind by geometry -> not a fight, whatever the mesh says
-            // A holder nothing in the party can ever ATTACK is not a fight at all —
-            // see DungeonClearMath::IsUnresolvableCombatHolder for why this is the
-            // trigger flag and not the selectable one. Placed ahead of the pathfind
-            // deliberately: it is a creature-template flag read, and the
-            // reachability answer for a trigger parked on top of us is always
-            // "yes", so asking that first only pays for a pathfind to reach the
-            // wrong verdict.
-            Creature* const holder = other->ToCreature();
-            if (DungeonClearMath::IsUnresolvableCombatHolder(holder != nullptr,
-                                                            holder && holder->IsTrigger(),
-                                                            holder ? holder->GetEntry() : 0))
-                continue;  // unkillable script helper -> a flag with no way out
-            if (!DcEngageGeometry::IsReachable(p, other->GetPositionX(),
-                                               other->GetPositionY(), other->GetPositionZ()))
-                continue;  // unreachable -> the phantom holder
-            if (holder && holder->AI() && !holder->AI()->CanAIAttack(p))
-                continue;  // its own script forbids it touching us -> phantom too
             // Keep scanning so nearestDist is the CLOSEST such holder: every caller
             // asks a distance question of whichever holder is most nearly on top of
             // us, not of whichever the map happened to enumerate first.
@@ -265,11 +275,15 @@ namespace DcCombatFlag
             return false;
         if (IsEngaged(p))
             return true;
-        HolderScan const scan = ScanCombatHolders(p);
-        // `opaque` deliberately does NOT count. The hatch reads it as "leave this
-        // alone", but here the question is "is there something to fight", and a
-        // flag with no reference behind it names nothing that could be fought.
-        return scan.found && scan.nearestDist <= radius;
+        // The radius goes into the check, so a holder beyond it costs no pathfind,
+        // and the first one found is the answer. A flag with no reference behind it
+        // (HolderScan::opaque) does NOT count: the hatch reads it as "leave this
+        // alone", but here the question is "is there something to fight".
+        float const within = std::min(radius, DC_ENGAGEMENT_RADIUS);
+        for (auto const& kv : p->GetCombatManager().GetPvECombatRefs())
+            if (kv.second && IsLiveHolder(p, kv.second->GetOther(p), within))
+                return true;
+        return false;
     }
 
     bool AnyPartyHeldByLiveEnemy(Player* bot, float radius)
