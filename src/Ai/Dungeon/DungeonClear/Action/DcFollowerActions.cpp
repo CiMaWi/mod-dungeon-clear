@@ -47,6 +47,7 @@
 #include "Ai/Dungeon/DungeonClear/Data/Events/DungeonEventTables.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcEngageGeometry.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcHazard.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcHolderTrace.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearApproach.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearMath.h"
@@ -1460,6 +1461,7 @@ namespace
 
 bool DungeonClearAssistCampActionBase::Execute(Event /*event*/)
 {
+    DcHolderTrace::Call const trace(bot);  // TEMPORARY (dungeons-5 DN17)
     Player* leader = DcLeaderSignal::FindLeaderTank(bot);
     if (!leader || leader == bot)
         return false;

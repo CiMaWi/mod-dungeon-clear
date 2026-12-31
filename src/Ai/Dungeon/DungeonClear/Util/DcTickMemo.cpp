@@ -8,6 +8,7 @@
 #include <cmath>
 
 #include "DcEngageGeometry.h"
+#include "DcHolderTrace.h"
 #include "DcPartyState.h"
 #include "DungeonClearTuning.h"   // DC_ENGAGE_RANGE, DC_Z_LEVEL_TOLERANCE
 #include "Ai/Dungeon/DungeonClear/Data/ScriptedPullRegistry.h"
@@ -24,6 +25,7 @@ DcTickMemo& DcTickMemoAccess::Of(AiObjectContext* ctx)
     DcTickMemo& m = ctx->GetValue<DcTickMemo&>(DcKey::TickMemo)->Get();
     // The game time is set once per world update, so it names the step.
     m.EnsureFresh(static_cast<std::uint64_t>(GameTime::GetGameTimeMS().count()));
+    DcHolderTrace::OldFresh(m, getMSTime());  // TEMPORARY (dungeons-5 DN17)
     return m;
 }
 
@@ -88,16 +90,7 @@ bool DcTickMemoAccess::LevelReachable(Player* bot, AiObjectContext* ctx, Unit* u
         return DcEngageGeometry::IsLevelReachable(bot, u);
 
     DcTickMemo& m = Of(ctx);
-    std::uint64_t const key = u->GetGUID().GetRawValue();
-    for (std::uint8_t i = 0; i < m.levelReachableCount; ++i)
-        if (m.levelReachable[i].guid == key)
-            return m.levelReachable[i].reachable != 0;
-
-    bool const reachable = DcEngageGeometry::IsLevelReachable(bot, u);
-    if (m.levelReachableCount < DcTickMemo::kLevelReachableSlots)
-        m.levelReachable[m.levelReachableCount++] =
-            { key, static_cast<std::uint8_t>(reachable ? 1 : 0) };
-    return reachable;
+    return DcHolderTrace::LevelReachable(bot, m, u);  // TEMPORARY (dungeons-5 DN17)
 }
 
 void DcTickHeartbeat::Stamp(AiObjectContext* ctx)
