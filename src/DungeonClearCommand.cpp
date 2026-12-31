@@ -385,7 +385,6 @@ public:
             { "start",  HandleStart,  SEC_GAMEMASTER, Console::Yes },
             { "stop",   HandleStop,   SEC_GAMEMASTER, Console::Yes },
             { "cleared", HandleCleared, SEC_GAMEMASTER, Console::Yes },
-            { "wiped", HandleWiped, SEC_GAMEMASTER, Console::Yes },
             { "section", HandleSection, SEC_GAMEMASTER, Console::Yes },
             { "sections", HandleSections, SEC_GAMEMASTER, Console::Yes },
             { "state", HandleState, SEC_GAMEMASTER, Console::Yes },
@@ -521,36 +520,6 @@ public:
         next->Get();
         return reply("ok, " + std::to_string(marked) + " roster entries marked cleared, owner=" + owner->GetName() +
                      " map=" + std::to_string(owner->GetMapId()));
-    }
-
-    // `.dc wiped <bot> <n>` (console or GM, test only, dungeons-5 DN7): the running run has counted n wipes at the
-    // place it stands (bosses down, as the wipe's own judging reads it), so a test starts at a later wipe. A party of
-    // bots, or a person's dungeon party. One reply line, `DCWIPED <bot>: ok ...` or `... refused: why`.
-    static bool HandleWiped(ChatHandler* handler, std::string botName, uint32 wipes)
-    {
-        auto reply = [handler, &botName](std::string const& text)
-        {
-            handler->SendSysMessage("DCWIPED " + botName + ": " + text);
-            return true;
-        };
-        if (!DcModule::IsEnabled())
-            return reply("refused: DungeonClear.Enable is off");
-        Player* const bot = ObjectAccessor::FindPlayerByName(botName, false);
-        if (!bot || !bot->IsInWorld())
-            return reply("refused: not online");
-        if (!GET_PLAYERBOT_AI(bot) || DcPlayerbotCompat::IsSelfBot(bot))
-            return reply("refused: not a bot");
-        if (!DcActionShared::IsAllBotParty(bot) && !DcActionShared::IsPersonsDungeon(bot))
-            return reply("refused: neither in a party of bots alone nor in a person's dungeon party");
-        Player* const owner = DcLeaderSignal::FindRunOwner(bot);
-        PlayerbotAI* const ownerAI = owner ? GET_PLAYERBOT_AI(owner) : nullptr;
-        if (!ownerAI || !DcRun::Of(ownerAI).enabled)
-            return reply("refused: no run going in the party");
-        DcWipeRules::Count& count = DcRun::Of(ownerAI).wipeCount;
-        count.point = DcActionShared::RunPoint(owner, owner->GetMap());
-        count.wipes = wipes;
-        return reply("ok, " + std::to_string(wipes) + " wipes at point " + std::to_string(count.point) +
-                     ", owner=" + owner->GetName());
     }
 
     // `.dc section <bot> <k> [wing]` (console or GM, test only, dungeons WD30): starts the bot's party of bots at
