@@ -474,8 +474,10 @@ public:
     // line, `DCCLEARED <bot>: ok ...` or `... refused: why`. With `<before>`
     // (dungeons WD9d) only the entries of a lower encounter index, bosses and
     // objectives alike: a test starts the run at a later point, which the
-    // driver's own steps then pass.
-    static bool HandleCleared(ChatHandler* handler, std::string botName, Optional<uint32> before)
+    // driver's own steps then pass; `<before> objectives` also the objectives at
+    // <before>, so the boss they precede is next.
+    static bool HandleCleared(ChatHandler* handler, std::string botName, Optional<uint32> before,
+                              Optional<std::string> also)
     {
         auto reply = [handler, &botName](std::string const& text)
         {
@@ -502,13 +504,20 @@ public:
             return reply("refused: the run has no roster yet");
         std::unordered_set<uint32>& cleared = ctx->GetValue<std::unordered_set<uint32>&>(DcKey::ClearedAnchors)->Get();
         size_t marked = 0;
+        // `objectives`: the objectives that share section <before> too, so the boss they precede is the next target
+        bool const objectives = before && also && *also == "objectives";
         for (DungeonBossInfo const& entry : roster)
         {
-            if (before && entry.encounterIndex >= *before)
+            if (before && entry.encounterIndex >= *before &&
+                !(objectives && entry.encounterIndex == *before && entry.kind == DungeonAnchorKind::Objective))
                 continue;
             cleared.insert(entry.entry);
             ++marked;
         }
+        // The next target is computed anew at once, so what a test does next (a wipe) meets the new one
+        auto* const next = ctx->GetValue<std::optional<DungeonBossInfo>>(DcKey::NextDungeonBoss);
+        next->Reset();
+        next->Get();
         return reply("ok, " + std::to_string(marked) + " roster entries marked cleared, owner=" + owner->GetName() +
                      " map=" + std::to_string(owner->GetMapId()));
     }

@@ -23,7 +23,7 @@
 // Blackfathom Deeps (map 48): the pure kernels behind the party-wide chains
 // (the follower release rule, the fall volume, the
 // pooled-spawn resolution) and the shape of the
-// seven authored events + the roster patch.
+// authored events + the roster patch.
 
 namespace
 {
@@ -254,6 +254,32 @@ TEST(DungeonEventBlackfathom, SwimsAreMoveTosByAPointUnderWaterBothWays)
     }
 }
 
+// The west packs beside the walkway (world DB spawns) lie within reach of the objective's points, so the party meets
+// them on the way it walks and not from the pool.
+TEST(DungeonEventBlackfathom, WalkwayObjectivePassesEveryWestPack)
+{
+    DungeonEvent const* ev = Ev(9);
+    ASSERT_NE(ev, nullptr);
+    EXPECT_EQ(ev->activation, EventActivation::Anchored);
+    EXPECT_EQ(ev->orderIndex, 5u);
+    EXPECT_TRUE(ev->persistent);
+    ASSERT_EQ(ev->steps.size(), 5u);
+    for (EventStep const& s : ev->steps)
+        EXPECT_EQ(s.kind, EventStepKind::MoveTo);
+
+    struct Spawn { uint32 guid; float x; float y; };
+    Spawn const west[] = {{26328, -793.9f, -59.4f}, {26330, -798.5f, -55.0f}, {26333, -798.3f, -57.0f},
+                          {27352, -801.9f, -59.9f}, {27412, -822.2f, -54.7f}, {27414, -817.3f, -57.9f},
+                          {27415, -816.2f, -55.4f}};
+    for (Spawn const& spawn : west)
+    {
+        bool passed = false;
+        for (EventStep const& s : ev->steps)
+            passed = passed || std::hypot(s.x - spawn.x, s.y - spawn.y) <= 20.0f;
+        EXPECT_TRUE(passed) << spawn.guid;
+    }
+}
+
 TEST(DungeonEventBlackfathom, FiresNeverReclickAndWaitForThePortal)
 {
     DungeonEvent const* ev = Ev(5);
@@ -349,7 +375,7 @@ TEST(DungeonEventBlackfathom, StaticCrustaceanDoesNotHoldCompletedWaveThree)
     EXPECT_EQ(ev->steps[prog.stepIndex].goEntry, 21121u);
 }
 
-TEST(DungeonEventBlackfathom, SerrakisIsOptionalAndFourObjectivesStandInNaturalOrder)
+TEST(DungeonEventBlackfathom, SerrakisIsOptionalAndFiveObjectivesStandInNaturalOrder)
 {
     ASSERT_TRUE(BossRosterRegistry::HasPatch(BFD));
     // A stand-in derived roster with the seven real bosses on their DBC bits
@@ -369,8 +395,8 @@ TEST(DungeonEventBlackfathom, SerrakisIsOptionalAndFourObjectivesStandInNaturalO
         base.push_back(b);
     }
     std::vector<DungeonBossInfo> roster = BossRosterRegistry::Apply(BFD, DcDiffKey::Dungeon(DUNGEON_DIFFICULTY_NORMAL), base);
-    // Seven bosses plus four objectives.
-    ASSERT_EQ(roster.size(), 11u);
+    // Seven bosses plus five objectives.
+    ASSERT_EQ(roster.size(), 12u);
     uint32 objectives = 0;
     for (DungeonBossInfo const& b : roster)
     {
@@ -383,7 +409,7 @@ TEST(DungeonEventBlackfathom, SerrakisIsOptionalAndFourObjectivesStandInNaturalO
         EXPECT_EQ(ev->activation, EventActivation::Anchored) << b.name;
         EXPECT_EQ(ev->orderIndex, BossOrderKey(b)) << b.name;
     }
-    EXPECT_EQ(objectives, 4u);
+    EXPECT_EQ(objectives, 5u);
     // Kelris before the fires (they stand 9yd from him), the fires right
     // before Aku'mai: roster order is Kelris -> fires objective -> Aku'mai.
     auto indexOf = [&roster](auto pred) -> int
@@ -400,6 +426,12 @@ TEST(DungeonEventBlackfathom, SerrakisIsOptionalAndFourObjectivesStandInNaturalO
     ASSERT_GE(fires, 0);
     EXPECT_LT(kelris, fires);
     EXPECT_EQ(fires + 1, akumai);
+    // The walkway is cleared right before Old Serra'kis.
+    int const walkway = indexOf([](DungeonBossInfo const& b) { return b.eventId == 9; });
+    int const serrakis = indexOf([](DungeonBossInfo const& b) { return b.entry == 4830; });
+    ASSERT_GE(walkway, 0);
+    EXPECT_EQ(walkway + 1, serrakis);
+    EXPECT_EQ(roster[walkway].encounterIndex, 5u);
     // No boss was removed or reordered, and only Old Serra'kis is optional.
     for (Row const& r : rows)
     {
