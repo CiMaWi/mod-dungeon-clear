@@ -33,13 +33,15 @@ struct ScriptedPullStage;
 //     window it is the most expensive thing in the ladder.
 //
 // This is NOT a cross-tick cache (that was the door-verdict staleness-bug class):
-// the 50ms window can never span two AI ticks (>=100ms apart), so it deduplicates
-// strictly WITHIN a tick while guaranteeing every tick recomputes. Owned as a
-// per-bot value ("dungeon clear tick memo"); leader-only consumers.
+// a memo holds for one step of the server, the world update that ticks each bot
+// once at most, however long that step takes. It was a 50ms window: a step slower
+// than that dropped its own answers halfway, and the slowest steps searched the
+// same creature again and again (dungeons-5 DN17). Owned as a per-bot value
+// ("dungeon clear tick memo").
 struct DcTickMemo
 {
-    std::uint32_t stampMs = 0;          // getMSTime() of the tick that filled it
-    // Cached answers, valid only while stampMs is current: -1 unset / 0 / 1.
+    std::uint64_t step = 0;             // the server step that filled it, 0 = never filled
+    // Cached answers, valid only in that step: -1 unset / 0 / 1.
     std::int8_t atBossEngage = -1;
     std::int8_t betweenPullsReadyLoose = -1;   // requireNoLoot == false
     std::int8_t betweenPullsReadyStrict = -1;  // requireNoLoot == true
@@ -82,16 +84,15 @@ struct DcTickMemo
     LevelReachableEntry levelReachable[kLevelReachableSlots]{};
     std::uint8_t levelReachableCount = 0;
 
-    static constexpr std::uint32_t kMemoWindowMs = 50;
-
-    // True while a memo stamped at `stampMs` is still within the current tick's
-    // window. ms-wraparound safe (uses getMSTimeDiff semantics).
-    static bool MemoValid(std::uint32_t stampMs, std::uint32_t now);
-
-    // If the window has elapsed since `stampMs` (or it was never stamped), clear
-    // every cached field and re-stamp to `now` — opening a fresh tick. Call once
-    // before reading/writing a field.
-    void EnsureFresh(std::uint32_t now);
+    // Clear every answer when `now` is another step than the one that filled the
+    // memo. Step 0 (no world update yet) keeps nothing.
+    void EnsureFresh(std::uint64_t now)
+    {
+        if (now != 0 && now == step)
+            return;
+        *this = DcTickMemo{};
+        step = now;
+    }
 };
 
 // Memoised accessors. Each resolves the per-bot memo value, refreshes it for the
@@ -100,6 +101,9 @@ struct DcTickMemo
 class DcTickMemoAccess
 {
 public:
+    // The bot's memo, cleared when the server's step has changed since its last use.
+    static DcTickMemo& Of(AiObjectContext* ctx);
+
     static bool AtBossEngage(Player* bot, AiObjectContext* ctx,
                              DungeonBossInfo const& next);
     static bool BetweenPullsReady(Player* bot, AiObjectContext* ctx,

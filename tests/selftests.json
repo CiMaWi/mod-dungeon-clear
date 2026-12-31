@@ -283,6 +283,13 @@
                 "src"
             ],
             "success": "dc-leader-election: \\d+ passed, 0 failed"
+        },
+        {
+            "file": "dc-tick-memo-selftest.cpp",
+            "includes": [
+                "src"
+            ],
+            "success": "dc-tick-memo: \\d+ passed, 0 failed"
         }
     ]
 }
