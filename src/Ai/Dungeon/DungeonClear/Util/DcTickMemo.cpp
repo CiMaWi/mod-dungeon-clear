@@ -11,7 +11,6 @@
 #include "DcPartyState.h"
 #include "DungeonClearTuning.h"   // DC_ENGAGE_RANGE, DC_Z_LEVEL_TOLERANCE
 #include "Ai/Dungeon/DungeonClear/Data/ScriptedPullRegistry.h"
-#include "GameTime.h"
 #include "Player.h"
 #include "Timer.h"
 #include "Unit.h"
@@ -19,12 +18,30 @@
 #include "Value.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 
-DcTickMemo& DcTickMemoAccess::Of(AiObjectContext* ctx)
+bool DcTickMemo::MemoValid(std::uint32_t stampMs, std::uint32_t now)
 {
-    DcTickMemo& m = ctx->GetValue<DcTickMemo&>(DcKey::TickMemo)->Get();
-    // The game time is set once per world update, so it names the step.
-    m.EnsureFresh(static_cast<std::uint64_t>(GameTime::GetGameTimeMS().count()));
-    return m;
+    if (stampMs == 0)
+        return false;
+    return getMSTimeDiff(stampMs, now) <= kMemoWindowMs;
+}
+
+void DcTickMemo::EnsureFresh(std::uint32_t now)
+{
+    if (MemoValid(stampMs, now))
+        return;
+    *this = DcTickMemo{};       // clear all cached fields
+    stampMs = now ? now : 1;    // never stamp 0 (== "never filled")
+}
+
+namespace
+{
+    DcTickMemo& Memo(AiObjectContext* ctx)
+    {
+        DcTickMemo& m =
+            ctx->GetValue<DcTickMemo&>(DcKey::TickMemo)->Get();
+        m.EnsureFresh(getMSTime());
+        return m;
+    }
 }
 
 bool DcTickMemoAccess::AtBossEngage(Player* bot, AiObjectContext* ctx,
@@ -33,7 +50,7 @@ bool DcTickMemoAccess::AtBossEngage(Player* bot, AiObjectContext* ctx,
     if (!bot || !ctx)
         return DcEngageGeometry::IsAtBossEngage(bot, ctx, next, DC_ENGAGE_RANGE);
 
-    DcTickMemo& m = Of(ctx);
+    DcTickMemo& m = Memo(ctx);
     if (m.atBossEngage < 0)
         m.atBossEngage =
             DcEngageGeometry::IsAtBossEngage(bot, ctx, next, DC_ENGAGE_RANGE) ? 1 : 0;
@@ -46,7 +63,7 @@ bool DcTickMemoAccess::BetweenPullsReady(Player* bot, AiObjectContext* ctx,
     if (!bot || !ctx)
         return DcPartyState::IsBetweenPullsReady(bot, ctx, requireNoLoot);
 
-    DcTickMemo& m = Of(ctx);
+    DcTickMemo& m = Memo(ctx);
     std::int8_t& slot =
         requireNoLoot ? m.betweenPullsReadyStrict : m.betweenPullsReadyLoose;
     if (slot < 0)
@@ -59,7 +76,7 @@ ScriptedPullStage const* DcTickMemoAccess::ScriptedStage(Player* bot, AiObjectCo
     if (!bot || !ctx)
         return nullptr;
 
-    DcTickMemo& m = Of(ctx);
+    DcTickMemo& m = Memo(ctx);
     if (m.scriptedStage == -2)
     {
         ScriptedPullStage const* const due = ScriptedPullRegistry::DueStage(bot, ctx);
@@ -87,7 +104,7 @@ bool DcTickMemoAccess::LevelReachable(Player* bot, AiObjectContext* ctx, Unit* u
     if (!ctx)
         return DcEngageGeometry::IsLevelReachable(bot, u);
 
-    DcTickMemo& m = Of(ctx);
+    DcTickMemo& m = Memo(ctx);
     std::uint64_t const key = u->GetGUID().GetRawValue();
     for (std::uint8_t i = 0; i < m.levelReachableCount; ++i)
         if (m.levelReachable[i].guid == key)

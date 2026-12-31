@@ -569,8 +569,8 @@ private:
 
 // Within-tick predicate memo (DcTickMemo). Pure performance scratch: it dedups
 // IsAtBossEngage / IsBetweenPullsReady reads that several triggers + the advance
-// action make in one tick. It holds for one step of the server, so it never
-// carries an answer between ticks; Reset() clears it alongside
+// action make in one tick. Self-expiring on a 50ms window that cannot cross a
+// tick, so it never carries an answer between ticks; Reset() clears it alongside
 // the rest of the run state for tidiness, but correctness does not depend on it.
 class DungeonClearTickMemoValue : public ManualSetValue<DcTickMemo&>
 {

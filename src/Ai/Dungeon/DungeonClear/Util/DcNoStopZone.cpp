@@ -17,6 +17,7 @@
 #include "AiObjectContext.h"
 #include "Map.h"
 #include "Player.h"
+#include "Timer.h"
 #include "Value.h"
 
 namespace DcNoStopZone
@@ -57,7 +58,8 @@ namespace DcNoStopZone
         if (!bot || !context || !bot->IsInWorld())
             return false;
 
-        DcTickMemo& memo = DcTickMemoAccess::Of(context);
+        DcTickMemo& memo = context->GetValue<DcTickMemo&>(DcKey::TickMemo)->Get();
+        memo.EnsureFresh(getMSTime());
         if (memo.noStopZone >= 0)
             return memo.noStopZone == 1;
 

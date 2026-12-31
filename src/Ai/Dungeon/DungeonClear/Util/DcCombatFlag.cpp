@@ -102,14 +102,18 @@ namespace DcCombatFlag
     namespace
     {
         // The caller's own per-tick memo, or nullptr for a human/context-less
-        // read. Same one-step contract as every DcTickMemo consumer:
+        // read. Same 50ms within-tick contract as every DcTickMemo consumer:
         // several rungs ask these party-level predicates each tick, and at raid
         // sizes an unmemoised answer is a fresh full-group walk every time.
         DcTickMemo* MemoFor(Player* bot)
         {
             PlayerbotAI* ai = bot ? GET_PLAYERBOT_AI(bot) : nullptr;
             AiObjectContext* ctx = ai ? ai->GetAiObjectContext() : nullptr;
-            return ctx ? &DcTickMemoAccess::Of(ctx) : nullptr;
+            if (!ctx)
+                return nullptr;
+            DcTickMemo& m = ctx->GetValue<DcTickMemo&>(DcKey::TickMemo)->Get();
+            m.EnsureFresh(getMSTime());
+            return &m;
         }
     }
 
