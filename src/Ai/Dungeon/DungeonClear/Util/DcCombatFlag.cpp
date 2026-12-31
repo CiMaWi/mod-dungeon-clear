@@ -10,7 +10,6 @@
 #include "Ai/Dungeon/DungeonClear/DcApproachState.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcEngageGeometry.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcHolderTrace.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcNoFight.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTickMemo.h"
 #include "Ai/Dungeon/DungeonClear/Util/DungeonClearMath.h"
@@ -281,22 +280,10 @@ namespace DcCombatFlag
         // (HolderScan::opaque) does NOT count: the hatch reads it as "leave this
         // alone", but here the question is "is there something to fight".
         float const within = std::min(radius, DC_ENGAGEMENT_RADIUS);
-        auto const first = [p, within]
-        {
-            for (auto const& kv : p->GetCombatManager().GetPvECombatRefs())
-                if (kv.second && IsLiveHolder(p, kv.second->GetOther(p), within))
-                    return true;
-            return false;
-        };
-        // TEMPORARY (dungeons-5 DN17)
-        return DcHolderTrace::Held(
-            p, p->GetCombatManager().GetPvECombatRefs().size(),
-            [p, radius]
-            {
-                HolderScan const scan = ScanCombatHolders(p);
-                return scan.found && scan.nearestDist <= radius;
-            },
-            first);
+        for (auto const& kv : p->GetCombatManager().GetPvECombatRefs())
+            if (kv.second && IsLiveHolder(p, kv.second->GetOther(p), within))
+                return true;
+        return false;
     }
 
     bool AnyPartyHeldByLiveEnemy(Player* bot, float radius)

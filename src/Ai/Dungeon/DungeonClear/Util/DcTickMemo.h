@@ -84,24 +84,13 @@ struct DcTickMemo
     LevelReachableEntry levelReachable[kLevelReachableSlots]{};
     std::uint8_t levelReachableCount = 0;
 
-    // TEMPORARY (dungeons-5 DN17, DcHolderTrace.h): the same answers under the old 50 ms window.
-    struct OldWindow
-    {
-        std::uint32_t stampMs = 0;
-        LevelReachableEntry levelReachable[kLevelReachableSlots]{};
-        std::uint8_t levelReachableCount = 0;
-    };
-    OldWindow old;
-
     // Clear every answer when `now` is another step than the one that filled the
     // memo. Step 0 (no world update yet) keeps nothing.
     void EnsureFresh(std::uint64_t now)
     {
         if (now != 0 && now == step)
             return;
-        OldWindow const kept = old;
         *this = DcTickMemo{};
-        old = kept;
         step = now;
     }
 };
