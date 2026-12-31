@@ -841,7 +841,7 @@ public:
 
 // ANY role, BOTH engines. Moves the bot OUT of an active-vacate hazard emitter's
 // pulse (DcHazard::NearestVacate — the Arcatraz Destroyed Sentinel's 15yd Energy
-// Discharge, a Maraudon Creeping Sludge's 5yd Poison Shock). Aims a point directly
+// Discharge, a Noxious Cloud on the ground). Aims a point directly
 // away from the emitter, past its pulse radius plus that row's retreat slack,
 // snapped to the navmesh, clear of every other hazard's placement keep-out AND of
 // every live danger band, and path-reachable; if the straight-away point is

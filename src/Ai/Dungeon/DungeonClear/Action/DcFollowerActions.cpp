@@ -1940,9 +1940,8 @@ bool DungeonClearHazardVacateAction::Execute(Event /*event*/)
                                        _fleeTo.GetPositionZ()))
         return true;
 
-    // Aim past the pulse rim by THIS row's slack — the Destroyed Sentinel's 6 to
-    // leave-and-move-on, the Creeping Sludge's 9 to clear its wide hold band with
-    // an arrival margin. Measured from the emitter centre.
+    // Aim past the pulse rim by THIS row's slack, to leave and move on. Measured
+    // from the emitter centre.
     float const clearDist = danger.pulseRadius + danger.retreatSlack;
 
     // Bearing directly away from the emitter. If the bot is somehow exactly on
@@ -2001,8 +2000,8 @@ bool DungeonClearHazardVacateAction::Execute(Event /*event*/)
         }
 
         // Don't flee this pulse straight into ANOTHER hazard's — Sentinels and
-        // their summons sit in overlapping clusters on this map, and a Maraudon
-        // sludge pack is nothing but overlap. PointIsHot covers every live
+        // their summons sit in overlapping clusters, and so do the pools a pack
+        // leaves where it died. PointIsHot covers every live
         // emitter's PLACEMENT keep-out (the fled emitter's own is only its raw
         // pulse, which this point already clears)...
         if (DcHazard::PointIsHot(live, snap.x, snap.y, snap.z))
@@ -2011,7 +2010,7 @@ bool DungeonClearHazardVacateAction::Execute(Event /*event*/)
         // ...and this covers every live emitter's DANGER band, which is the one
         // that decides whether the trigger fires again. The two are different
         // predicates and a row whose hold band is wider than its placement radius
-        // (Creeping Sludge: 11 vs 8) passes the first and fails the second. Landing
+        // passes the first and fails the second. Landing
         // on such a point means fleeing again on arrival — forever. Reject it here
         // and let the fan keep looking.
         if (DcHazard::PointIsInVacateBand(live, snap.x, snap.y, snap.z))

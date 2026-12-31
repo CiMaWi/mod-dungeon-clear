@@ -346,10 +346,8 @@ AC_ADD_CONFIG_FILE("${CMAKE_CURRENT_LIST_DIR}/conf/mod_dungeon_clear.conf.dist")
 #   (survival move: walk every party bot out of an active-vacate emitter's pulse.
 #    Registered in BOTH strategies at DcRel::HazardVacate = 55 — the Arcatraz
 #    Destroyed Sentinel pulses after the kill, once combat has usually dropped.
-#    Per-row hysteresis decides what happens next: a thin holdBand means leave and
-#    move on (the unattackable summon), a wide one means stay out while it lives
-#    (Maraudon's Creeping Sludge, which melee are meant to abandon rather than
-#    trade with). The action COMMITS to one validated point rather than recomputing
+#    It leaves and moves on; a creature the party fights is no vacate row. The
+#    action COMMITS to one validated point rather than recomputing
 #    per tick — recomputing reverses the bearing whenever a nearer emitter is
 #    elected, which is how a sludge pack turned the retreat into a treadmill.)
 # Data/Events/ArcatrazEvents.cpp

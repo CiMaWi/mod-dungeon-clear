@@ -35,9 +35,8 @@ class Player;
 // with no rows of either kind pays one bool per call and nothing else.
 namespace DcHazard
 {
-    // The two hysteresis bands now live PER ROW (DcHazardEmitter/DcGroundHazard
-    // `holdBand` and `retreatSlack`), because they encode two different intents and
-    // one pair of globals could only ever serve one of them:
+    // Two hysteresis bands, PER ROW (DcHazardEmitter/DcGroundHazard `holdBand` and
+    // `retreatSlack`):
     //
     //   holdBand    — how far past the pulse the bot still reads IN DANGER.
     //   retreatSlack — how far past the pulse the retreat AIMS.
@@ -45,17 +44,12 @@ namespace DcHazard
     // retreatSlack > holdBand always, so the retreat overshoots the danger band and
     // the bot is genuinely clear when it arrives rather than re-firing on landing.
     //
-    // A THIN holdBand (the Destroyed Sentinel's 2) means "leave, then carry on":
-    // the trigger goes inert on arrival, normal driving resumes, and the party
-    // advances past the corpse. Nothing pulls a cleared bot back toward an
-    // unattackable summon, so there is nothing to hold for.
+    // They mean "leave, then carry on": the trigger goes inert on arrival, normal
+    // driving resumes, and the party advances past the emitter. Nothing pulls a
+    // cleared bot back toward something it cannot attack. A creature the party
+    // fights is no vacate row: who stands how near it is its fight's decision.
     //
-    // A WIDE holdBand (Maraudon's Creeping Sludge, 6) means "stay out while it
-    // lives": the emitter is a live mob the bot's own MoveChase keeps steering it
-    // back into, and only a band wider than melee reach can outlast that. The bot
-    // orbits the aura instead of oscillating through it.
-    //
-    // These remain as the DEFAULTS a row inherits when it does not say otherwise.
+    // These are the DEFAULTS a row inherits when it does not say otherwise.
     inline constexpr float VacateRetreatSlack = 6.0f;
     inline constexpr float VacateStayBand     = 2.0f;
 
