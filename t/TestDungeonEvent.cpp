@@ -1333,12 +1333,34 @@ TEST(DungeonEventConditional, UldamanIronayaSeal)
     EXPECT_FALSE(DungeonEventRegistry::HasRoomAggroEvent(70));
 }
 
+// Razorfen Downs (129): "Approach Tuten'kash" leads to the living creature, not to
+// a spot. He walks to one place when summoned and back to another after a fight he
+// let go of, so the step names him and no coordinates.
+TEST(DungeonEventConditional, RazorfenDownsApproachLeadsToTheCreature)
+{
+    DungeonEvent const* e = DungeonEventRegistry::Find(129, 2);
+    ASSERT_NE(e, nullptr);
+    EXPECT_EQ(e->activation, EventActivation::Conditional);
+    EXPECT_TRUE(static_cast<bool>(e->condition));
+    EXPECT_TRUE(e->repeatable);
+    EXPECT_EQ(e->panelGatesBossEntry, 7355u);  // folded under Tuten'kash
+
+    ASSERT_EQ(e->steps.size(), 1u);
+    EXPECT_EQ(e->steps[0].kind, EventStepKind::KillCreature);
+    EXPECT_TRUE(e->steps[0].engage);
+    EXPECT_EQ(e->steps[0].creatureEntry, 7355u);
+    // The condition's own range: a creature it sees and the step does not would
+    // complete the step beside the living boss.
+    EXPECT_FLOAT_EQ(e->steps[0].radius, 100.0f);
+    EXPECT_FLOAT_EQ(e->steps[0].x, 0.0f);
+    EXPECT_FLOAT_EQ(e->steps[0].y, 0.0f);
+}
+
 // Hellfire Ramparts (543): the "Approach Vazruden" event — a CONDITIONAL +
 // REPEATABLE single MoveTo that walks the tank onto the lower platform between
 // the two Hellfire Sentries, whose deaths fly the summoned final boss down.
-// Same summon-boss shape as RFD's "Approach Tuten'kash": the real boss (17537)
-// is a TempSummon invisible to the live-boss spawn-store scan, so the repeatable
-// MoveTo holds the tank on the trigger until aggro lands. Folded under Vazruden
+// The real boss (17537) is a TempSummon invisible to the live-boss spawn-store
+// scan, so the repeatable MoveTo holds the tank on the trigger until aggro lands. Folded under Vazruden
 // in the panel.
 TEST(DungeonEventConditional, HellfireRampartsApproachVazruden)
 {

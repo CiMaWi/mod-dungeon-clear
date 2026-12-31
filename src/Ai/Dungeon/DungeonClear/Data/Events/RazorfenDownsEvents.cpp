@@ -48,27 +48,20 @@
 // NOT_SELECTABLE, so condition 4 reads false). Rendered first in the panel
 // (PanelBeforeBoss 7355) since it precedes boss #0.
 //
-// --- "Approach Tuten'kash" (condition 11) — close the last gap to him ------
-// The ring phase parks the tank AT the gong. But Tuten'kash does NOT spawn at
-// the gong: creature_summon_groups summons him ~83yd off (2487.94, 804.22) and
-// his SmartAI ("On Reset - Move Point") then walks him to a fixed combat spot
-// (2515.71, 854.81, 47.68) — which is still ~37yd from the gong, OUTSIDE his
-// aggro radius. So once he settles the party stands at the gong, he stands at
-// his spot, and nobody aggros: the run deadlocks ("holding for at-boss",
-// live=0, forever).
+// --- "Approach Tuten'kash" (condition 11) — go to him and fight him --------
+// The ring phase parks the tank AT the gong. Tuten'kash is summoned ~83yd off
+// (creature_summon_groups: 2487.94, 804.22) and his SmartAI walks him, once, to
+// a spot ~37yd from the gong, OUTSIDE his aggro radius. After a fight he let go
+// of he walks back to where he was summoned and stays there. So he can stand in
+// either place or on the way, and nowhere does he come to the party.
 //
-// The boss flow can't recover this on its own. He is a TempSummon (no spawnId),
-// so GetLiveBoss / FindLiveCreatureOnMap — which scan the map's spawn-id store
-// (DB spawns only) — never see him; live-boss tracking reads him as absent and
-// the tank holds on the static gong anchor. We don't need to TRACK him, though;
-// we just need to walk to where he goes. A second conditional event fires the
-// instant he is summoned (a grid FindNearestCreature DOES see a summon, unlike
-// the spawn-store scan) and MoveTos the party onto his combat spot, putting them
-// in aggro range. REPEATABLE so the completed step holds the tank planted there
-// (DcRunEventAction returns true on a repeatable completion) until aggro lands
-// and the combat engine takes over — and so it self-heals if he ever evades and
-// walks back to reset. The condition reads false once his encounter bit is set
-// (killed), ending the loop. Folded under Tuten'kash in the panel (he gates it).
+// The event therefore leads to the living creature: its one step seeks him by
+// entry and the engage pipeline walks the tank to wherever he is and opens the
+// fight. It is due while he is up within the scan range of the tank; farther
+// off, his boss anchor brings the party back to the gong, from where both of
+// his places are in range. REPEATABLE, so it leads there again after a fight he
+// was lost in. His encounter bit (killed) ends it. Folded under Tuten'kash in
+// the panel (he gates it).
 
 namespace
 {
@@ -76,6 +69,11 @@ namespace
     bool RfdApproach(Player* bot, AiObjectContext* context);
 
     constexpr float RFD_GONG_X = 2552.44f, RFD_GONG_Y = 856.984f, RFD_GONG_Z = 51.495f;
+
+    // How far "Approach Tuten'kash" looks for him, its condition and its step
+    // alike: he is summoned ~83yd from the gong (where the tank rings) and goes
+    // back there after a fight he let go of.
+    constexpr float RFD_TUTENKASH_SCAN = 100.0f;
 }
 
 void RegisterRazorfenDownsEvents(std::vector<DungeonEvent>& out)
@@ -101,12 +99,7 @@ void RegisterRazorfenDownsEvents(std::vector<DungeonEvent>& out)
                       .Conditional(&RfdApproach)
                       .Repeatable()
                       .PanelBeforeBoss(/*Tuten'kash*/ 7355)
-                      // His SmartAI "On Reset - Move Point" target — the spot he
-                      // walks to and idles at. A tight arrival radius walks the
-                      // tank essentially onto it so aggro is guaranteed even if his
-                      // radius is small or he is still en route from the summon
-                      // spot when the tank arrives.
-                      .MoveTo(/*combat spot*/ 2515.71f, 854.81f, 47.68f, /*radius*/ 6.0f)
+                      .KillCreatureEngage(/*Tuten'kash*/ 7355, /*count*/ 1, RFD_TUTENKASH_SCAN)
                       .Build());
 }
 
@@ -135,11 +128,6 @@ namespace
     // larger than the boss engage range so the event takes over the instant
     // boss-nav has parked the tank at the gong, before the stall escalates.
     constexpr float RFD_GONG_RING_RANGE = 30.0f;
-    // How far the "Approach Tuten'kash" condition scans for the summoned boss.
-    // He spawns ~83yd from the gong (where the tank rings), so this must reach
-    // that far to detect him at his summon spot; the grid around the party is
-    // loaded out to there (it rang the gong that summoned him).
-    constexpr float RFD_TUTENKASH_SCAN = 100.0f;
 
     bool RfdGong(Player* bot, AiObjectContext* context)
     {
@@ -176,12 +164,12 @@ namespace
     }
 
     // --- the approach gate (condition 11, repeatable) ---------------------
-    // DUE while Tuten'kash has been summoned (the 3rd ring is rung) but is not
-    // yet killed: drive the party from the gong onto his combat spot so they
-    // enter aggro range. Reads false before he is up (the gong event still owns
-    // the ring phase) and once his encounter bit is set (dead) — the two gates
-    // (gong selectable vs boss present) are mutually exclusive, so the gong and
-    // approach events never both fire.
+    // DUE while Tuten'kash has been summoned (the 3rd ring is rung), lives within
+    // the scan range of the tank and is not yet killed: the party goes to him.
+    // Reads false before he is up (the gong event still owns the ring phase) and
+    // once his encounter bit is set (dead) — the two gates (gong selectable vs
+    // boss present) are mutually exclusive, so the gong and approach events never
+    // both fire.
     bool RfdApproach(Player* bot, AiObjectContext* /*context*/)
     {
         // Done for good once he is killed — his kill flips encounter bit 0, the
@@ -190,11 +178,8 @@ namespace
         if (inst && (inst->GetCompletedEncounterMask() & (1u << RFD_TUTENKASH_BIT)))
             return false;
 
-        // Fire only once the 3rd ring has SUMMONED him. He is a
-        // creature_summon_groups TempSummon (no spawnId), invisible to the
-        // map-wide spawn-store scan (FindLiveCreatureOnMap) — but a grid
-        // FindNearestCreature DOES see a summon, which is all we need to know
-        // he is up. Until then the gong event owns the ring phase; stand down.
+        // Only once the 3rd ring has SUMMONED him, and with the range of the
+        // step's own search: a creature the step does not see would complete it.
         return bot->FindNearestCreature(RFD_TUTENKASH, RFD_TUTENKASH_SCAN,
                                         /*alive*/ true) != nullptr;
     }

@@ -1656,6 +1656,23 @@ namespace
         DungeonEventExecutor::HandFailure(prog, DcEventStallRules::Reason::NoTarget, now);
         return true;
     }
+
+    // Where the creature an event leads to stands: a line for the first place and for each one farther than
+    // LED_TO_STEP_YD from the last.
+    void LogLedTo(Player* bot, DungeonEvent const& ev, Creature* target, DungeonEventProgress& prog)
+    {
+        constexpr float LED_TO_STEP_YD = 15.0f;
+        if (prog.ledToEntry == target->GetEntry() &&
+            target->IsWithinDist3d(prog.ledToX, prog.ledToY, prog.ledToZ, LED_TO_STEP_YD))
+            return;
+        prog.ledToEntry = target->GetEntry();
+        target->GetPosition(prog.ledToX, prog.ledToY, prog.ledToZ);
+        LOG_INFO("playerbots.dungeonclear",
+                 "[DC:{}] event '{}' leads to {} (entry {}) at ({:.1f}, {:.1f}, {:.1f}), {:.0f} yd off, {:.0f} yd "
+                 "from its spawn",
+                 bot->GetName(), ev.name, target->GetName(), target->GetEntry(), prog.ledToX, prog.ledToY, prog.ledToZ,
+                 bot->GetExactDist(target), target->GetDistance(target->GetHomePosition()));
+    }
 }
 
 bool DungeonClearEngageActionBase::DriveEscortCreature(EventStep const& step,
@@ -2890,6 +2907,7 @@ bool DcRunEventAction::Execute(Event /*event*/)
                     DcMovement::ResolveEscortConflict(bot);
                     SetPhase(context, "event");
                     prog.killWait = {};
+                    LogLedTo(bot, *ev, target, prog);
                     return EngageDirect(target);
                 }
                 if (DungeonEventExecutor::FindKillTarget(bot, step) && !KillWaitHandedOver(bot, step, prog))
