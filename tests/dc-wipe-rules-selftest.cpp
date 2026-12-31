@@ -1203,6 +1203,10 @@ void RunInRecord()
     wiring.Hold(2, 3u, 900u);
     DcRecordRules::Facts const facts = wiring.FactsOf(2);
     Check(facts.enabled && facts.holds && facts.startMs == 50u, "outside it knows that its run rests");
+    TestRun waits;
+    waits.wipeHold.awaitsOwner = true;
+    Check(DcRecordRules::FactsOf(waits).awaitsOwner && !facts.awaitsOwner,
+          "the facts say whether a counted wipe still waits for the owner");
     wiring.Moves(2, true);
     TestRun const& back = wiring.Of(2);
     Check(back.enabled && back.paused && back.wipeHold.active && !back.wipeHold.awaitsOwner &&
@@ -1597,7 +1601,7 @@ struct Beside
             case Act::GiveUp:
                 if (self.at != At::Ghost || !self.way)
                     return;
-                switch (DcWipeRules::OnGiveUp(party, i == owner, self.alone, Lives(i)))
+                switch (DcWipeRules::OnGiveUp(party, i == owner, self.alone, Lives(i), awaits))
                 {
                     case DcWipeRules::GiveUp::Hold:
                         hold = gaveUp = true;
@@ -2227,15 +2231,21 @@ int main()
     }
 
     // A ghost that never comes back, bounded by kRecoveryMs.
-    Check(DcWipeRules::OnGiveUp(false, true, false) == GiveUp::Healer, "a member's lone ghost gives up: spirit healer");
-    Check(DcWipeRules::OnGiveUp(false, false, false) == GiveUp::Healer,
+    Check(DcWipeRules::OnGiveUp(false, true, false, false) == GiveUp::Healer,
+          "a member's lone ghost gives up: spirit healer");
+    Check(DcWipeRules::OnGiveUp(false, false, false, true) == GiveUp::Healer,
           "a member after a wipe gives up: spirit healer");
-    Check(DcWipeRules::OnGiveUp(true, true, true) == GiveUp::EndFailed,
-          "the owner's lone ghost never back, others alive: the run fails, the members leave");
-    Check(DcWipeRules::OnGiveUp(true, false, false) == GiveUp::EndWipedOut,
-          "the owner after a wipe gives up: wiped out");
-    Check(DcWipeRules::OnGiveUp(true, true, false) == GiveUp::EndWipedOut,
-          "the owner's lone ghost never back, nobody inside: wiped out");
+    Check(DcWipeRules::OnGiveUp(true, true, true, true) == GiveUp::EndFailed,
+          "the owner's lone ghost never back, a member alive inside: the run fails, the members leave");
+    Check(DcWipeRules::OnGiveUp(true, true, false, false) == GiveUp::EndWipedOut,
+          "the owner's lone ghost never back, bodies inside only: wiped out");
+    Check(DcWipeRules::OnGiveUp(true, false, false, true) == GiveUp::EndWipedOut &&
+              DcWipeRules::OnGiveUp(true, false, true, true) == GiveUp::EndWipedOut,
+          "the owner of a counted wipe that never got back: wiped out");
+    Check(DcWipeRules::OnGiveUp(true, false, true, false) == GiveUp::EndFailed,
+          "the owner stood inside again and died once more in the regroup, a member alive: the run fails");
+    Check(DcWipeRules::OnGiveUp(true, false, false, false) == GiveUp::EndWipedOut,
+          "the same with nobody alive inside: wiped out");
     Check(Same(DcWipeRules::BackWord(), "back"), "back row word");
 
     {

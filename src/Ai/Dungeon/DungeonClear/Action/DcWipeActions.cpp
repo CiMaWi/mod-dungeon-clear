@@ -746,13 +746,18 @@ bool DungeonClearFindCorpseAction::GiveUp(char const* why)
              bot->GetName(), mine.wipe.alone ? "own way back" : "wiped", why);
     // The owner cannot come back, so its run ends here.
     // After its own way back the members inside read that in the table and leave (dungeons-4 WJ1a).
-    // Another member may be on another thread: only its map id is read.
-    bool memberInside = false;
+    // Another member may be on another thread: only its map id and its death state are read, each one word and at
+    // worst a tick old.
+    bool memberInside = false;  // alive or not: a tank that takes the run over may still lie there
+    bool memberAlive = false;
     if (Group* const group = bot->GetGroup())
-        for (GroupReference* ref = group->GetFirstMember(); ref && !memberInside; ref = ref->next())
+        for (GroupReference* ref = group->GetFirstMember(); ref && !memberAlive; ref = ref->next())
         {
             Player* const member = ref->GetSource();
-            memberInside = member && member != bot && member->GetMapId() == mine.wipe.map;
+            if (!member || member == bot || member->GetMapId() != mine.wipe.map)
+                continue;
+            memberInside = true;
+            memberAlive = member->IsAlive();
         }
     PurposeSight const sight(bot);
     DcWipeRules::Party const party = sight.PartyOf(bot);
@@ -761,7 +766,7 @@ bool DungeonClearFindCorpseAction::GiveUp(char const* why)
         DcWipeRules::MayPassOn(party, run.enabled, sight.IsRaid(), run.holds, memberInside) && DcRecord::PassOn(botAI);
     DcWipeRules::GiveUp const giveUp =
         passedOn ? DcWipeRules::GiveUp::Healer
-                 : DcWipeRules::OnGiveUp(party, run.enabled, mine.wipe.alone, memberInside);
+                 : DcWipeRules::OnGiveUp(party, run.enabled, mine.wipe.alone, memberAlive, run.awaitsOwner);
     // Beside a person the run rests until its owner has walked in again; after a wipe it rests already
     if (giveUp == DcWipeRules::GiveUp::Hold && !run.holds)
         DcRecord::Hold(botAI, 0u, Now());
