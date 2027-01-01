@@ -722,7 +722,10 @@ private:
 class DungeonClearZfStraySummonScript : public AllCreatureScript
 {
 public:
-    DungeonClearZfStraySummonScript() : AllCreatureScript("DungeonClearZfStraySummonScript") {}
+    DungeonClearZfStraySummonScript()
+        : AllCreatureScript("DungeonClearZfStraySummonScript", {ALLCREATUREHOOK_ON_CREATURE_ADD_WORLD})
+    {
+    }
 
     void OnCreatureAddWorld(Creature* creature) override
     {

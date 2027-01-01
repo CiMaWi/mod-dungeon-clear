@@ -49,7 +49,10 @@ public:
 class DungeonClearLabStageScript : public AllCreatureScript
 {
 public:
-    DungeonClearLabStageScript() : AllCreatureScript("DungeonClearLabStageScript") {}
+    DungeonClearLabStageScript()
+        : AllCreatureScript("DungeonClearLabStageScript", {ALLCREATUREHOOK_ON_CREATURE_ADD_WORLD})
+    {
+    }
 
     void OnCreatureAddWorld(Creature* creature) override
     {
