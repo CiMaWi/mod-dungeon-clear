@@ -426,6 +426,10 @@ void DcLeaderSignal::WakeParty(Player* leader)
     if (!run.enabled && !run.partySign)
         return;
 
+    // Logic cost LI27j: the leader decides for the whole party, so it asks for its looks itself, as often as the clock
+    if (run.enabled)
+        leaderAI->LookAt(BotEvents::Due::Lead, leaderAI->ComputeReactDelay());
+
     // What the members act on: the pull and its camp, the run's pause and rests, and whether the leader goes or fights
     std::uint64_t sign = 0;
     if (run.enabled)
