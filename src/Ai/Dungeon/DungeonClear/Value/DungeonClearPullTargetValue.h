@@ -27,7 +27,7 @@ class PlayerbotAI;
 // This value runs the scan at most once per interval and makes the answer
 // sticky: while the governor's per-pack latch (DcPullContext::decisionTarget)
 // still resolves to a valid pull target (DcTargeting::IsStickyPullTargetValid —
-// alive, hostile, not the abort target, within the scan look-ahead plus slack,
+// alive, hostile, not in a failed pack, within the scan look-ahead plus slack,
 // level-reachable, no closed door between), it IS the answer and no scan runs.
 // A sticky target is what makes the verdict latch actually latch.
 //

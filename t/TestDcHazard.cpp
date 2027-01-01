@@ -475,7 +475,7 @@ TEST(DcHazardArcatrazTest, EredarRoomIsNotRegisteredAsEmitters)
 //     per second in 5.0yd for 20s — in combat AND on death. It is a pool row, and
 //     one row covers both casters because the key is the spell.
 
-TEST(DcHazardMaraudonTest, CreepingSludgeIsFledAndStayedAwayFrom)
+TEST(DcHazardMaraudonTest, CreepingSludgeIsAKeepOutForPlacesOnly)
 {
     DcHazardEmitter const* sludge = DcHazardRegistry::Find(349, 12222);
     ASSERT_NE(sludge, nullptr);
@@ -483,35 +483,9 @@ TEST(DcHazardMaraudonTest, CreepingSludgeIsFledAndStayedAwayFrom)
     EXPECT_EQ(sludge->creatureEntry, 12222u);
     // 5yd Poison Shock (22595) + 3yd drift margin for placement...
     EXPECT_FLOAT_EQ(sludge->radius, 8.0f);
-    // ...and the RAW 5yd pulse for the retreat.
-    EXPECT_FLOAT_EQ(sludge->vacateRadius, 5.0f);
-
-    // The invariant that matters, and the one tr-20260815-134844-3/-5 was lost to
-    // when this row carried vacateRadius 0. Melee reach is 3D < 4.75yd against a
-    // 5.0yd pulse, so "in melee" and "in the aura" are the same place: there is no
-    // stance from which a melee bot trades with this mob for free. It moves at
-    // 2.0 yd/s, so nobody has to — the party leaves it standing and shoots it.
-    //
-    // holdBand must therefore be WIDER than melee reach, or the bot's own
-    // MoveChase simply walks it back in and it oscillates through the aura.
-    EXPECT_GT(sludge->holdBand, 4.75f);
-    EXPECT_FLOAT_EQ(sludge->holdBand, 6.0f);
-    EXPECT_FLOAT_EQ(sludge->retreatSlack, 9.0f);
-}
-
-TEST(DcHazardMaraudonTest, SludgeRetreatOvershootsItsOwnHoldBand)
-{
-    // The retreat must land somewhere the trigger will NOT re-fire, or the bot
-    // flees on arrival and never stops. That means aim > hold, with margin, and the
-    // aim point also has to clear the placement keep-out the action screens against.
-    DcHazardEmitter const* sludge = DcHazardRegistry::Find(349, 12222);
-    ASSERT_NE(sludge, nullptr);
-
-    float const hold = sludge->vacateRadius + sludge->holdBand;      // 11 — still in danger
-    float const aim  = sludge->vacateRadius + sludge->retreatSlack;  // 14 — where it runs to
-    EXPECT_GT(aim, hold);
-    EXPECT_GT(aim, sludge->radius);
-    EXPECT_GE(aim - hold, 2.0f);  // arrival margin, so a yard of snap-back is survivable
+    // ...and no retreat: who leaves the pulse in the fight is mod-playerbots' "maraudon" strategy's decision (its
+    // MaraRules.h). A retreat here took the melee out of fights nobody else fought (dungeons-5 DN13).
+    EXPECT_FLOAT_EQ(sludge->vacateRadius, 0.0f);
 }
 
 TEST(DcHazardMaraudonTest, EveryVacateRowOvershootsItsHoldBand)
@@ -521,7 +495,6 @@ TEST(DcHazardMaraudonTest, EveryVacateRowOvershootsItsHoldBand)
     // the trigger re-fires, the action re-plots, and the bot thrashes in place
     // until something kills it.
     for (DcHazardEmitter const* e : { DcHazardRegistry::Find(552, 21761),
-                                      DcHazardRegistry::Find(349, 12222),
                                       DcHazardRegistry::Find(574, 23997) })
     {
         ASSERT_NE(e, nullptr);
@@ -550,7 +523,8 @@ TEST(DcHazardMaraudonTest, FoughtEmittersKeepTheThinDefaultBands)
     // here would read as intent that isn't there.
     for (DcHazardEmitter const* e : { DcHazardRegistry::Find(552, 20869),
                                       DcHazardRegistry::Find(552, 21303),
-                                      DcHazardRegistry::Find(552, 21304) })
+                                      DcHazardRegistry::Find(552, 21304),
+                                      DcHazardRegistry::Find(349, 12222) })
     {
         ASSERT_NE(e, nullptr);
         EXPECT_FLOAT_EQ(e->vacateRadius, 0.0f);
@@ -700,7 +674,7 @@ TEST(DcHazardUtgardeKeepTest, IngvarThrowDummyIsAVacateEmitter)
     // would leave the party standing in ~2000 dps that nothing can be done about.
     EXPECT_FLOAT_EQ(axe->vacateRadius, 5.0f) << "the raw 42751 radius";
 
-    // "Leave, then carry on" bands, NOT Maraudon's wide stay-out pair: the party
+    // "Leave, then carry on" bands: the party
     // is mid-encounter with a boss it must keep tanking and the dummy deletes
     // itself in ~10s, so a wide hold band would walk the melee off Ingvar.
     EXPECT_FLOAT_EQ(axe->holdBand, 2.0f);

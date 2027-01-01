@@ -239,6 +239,11 @@ namespace
             // Done" state the tripwire guards against needs a boss that is both
             // within 40yd and frozen — i.e. the tank is already there.
             {604, 2},
+            // Razorfen Downs "Approach Tuten'kash": RfdApproach does a 100yd
+            // FindNearestCreature FROM THE BOT for him, the range of the step's own
+            // search, so whenever it reads true the lone KillCreatureEngage has him
+            // to walk to and cannot report Done.
+            {129, 2},
             // Utgarde Pinnacle "Bring down Grauf": UpGraufFlying is gated on the
             // instance's own state word — GetData(DATA_SKADI) == IN_PROGRESS —
             // which is a STRICTLY STRONGER near-gate than a distance check,

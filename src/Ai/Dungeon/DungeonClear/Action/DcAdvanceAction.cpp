@@ -336,7 +336,11 @@ namespace
 
             MotionMaster* mm = bot->GetMotionMaster();
             if (mm)
+            {
                 mm->MovePoint(0, nx, ny, nz, FORCED_MOVEMENT_NONE, 0.0f, 0.0f, /*generatePath*/ true, false);
+                DcMovement::NoteGlide(GET_PLAYERBOT_AI(bot), G3D::Vector3(nx, ny, nz),
+                                      MovementPriority::MOVEMENT_NORMAL);
+            }
             return true;
         }
         return false;

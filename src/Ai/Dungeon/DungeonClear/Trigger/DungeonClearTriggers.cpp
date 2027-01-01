@@ -8,6 +8,8 @@
 #include "Ai/Dungeon/DungeonClear/Action/DcWipeActions.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcBossStandDown.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRunProgress.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcExitWalk.h"
 
 #include <algorithm>
 #include <cmath>
@@ -167,6 +169,8 @@ bool DungeonClearIdleTrigger::IsActive()
     // look identical again, which is the exact confusion it exists to end.
     // Non-combat engine; the combat ladder stamps in the break-stuck-combat rung.
     DcTickHeartbeat::Stamp(context);
+    // Above the gates too: a paused run stands (dungeons DN20)
+    DcStillClock::Look(bot, context);
 
     if (!IsEnabled(context, bot))
         return false;
@@ -560,10 +564,10 @@ bool DungeonClearAtBossTrigger::IsActive()
 {
     char const* const heldBy = HeldBy();
 
-    // One line per change near a raid's boss: a raid that reaches him without its muster names the gate that held.
+    // One line per change near a boss: a party that stands before him names the gate that holds it.
     // The words are literals, so the pointers compare
     Map const* const map = bot ? bot->GetMap() : nullptr;
-    if (heldBy == lastHeldBy || !map || !map->IsRaid() || !bot->IsAlive() || !IsEnabled(context, bot))
+    if (heldBy == lastHeldBy || !map || !map->IsDungeon() || !bot->IsAlive() || !IsEnabled(context, bot))
         return !heldBy;
     std::optional<DungeonBossInfo> const next =
         AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);
@@ -806,7 +810,7 @@ bool DungeonClearBlockingTrashTrigger::IsActive()
     // this it would preempt the pull for any pack in the 20-35yd band the pull
     // is deliberately waiting to close). Two exceptions fall through to the
     // normal walk-in:
-    //   * a pack a prior pull gave up on (abort target) — so the run never
+    //   * a pack a prior pull gave up on (DcRunState::failedPulls) — so the run never
     //     livelocks on it, and
     //   * a BYSTANDER — a pack the pull never selected — found by our
     //     aggro-shaped scan while the pull phase is IDLE (nothing in flight to
@@ -817,7 +821,7 @@ bool DungeonClearBlockingTrashTrigger::IsActive()
     //     (non-Idle) we keep standing down as before; the maneuver must not be
     //     thrashed. Decision core: DungeonClearMath::ShouldStandDownForPull.
     if (AI_VALUE(bool, DcKey::PullModeCurrent) &&
-        trash->GetGUID() != AI_VALUE(DcPullContext&, DcKey::PullContext).abortTarget)
+        !DcPullMemoryRules::Has(DcRun::Of(context).failedPulls, trash->GetGUID().GetRawValue()))
     {
         DcPullContext const& pull = AI_VALUE(DcPullContext&, DcKey::PullContext);
         bool const packIsPullsOwn = trash->GetGUID() == pull.decisionTarget ||
@@ -1004,6 +1008,47 @@ bool DungeonClearLeaveInstanceTrigger::IsActive()
     return bot && DcWalkOutRules::LeaveTicks(DcRun::Own(context).exit != nullptr, bot->IsAlive());
 }
 
+bool DcStillTrigger::IsActive()
+{
+    // Here because this trigger is asked in combat too, where a failed pack's fight is seen (DcPullMemoryRules)
+    DcRunState& run = DcRun::Of(context);
+    if (!run.failedPulls.empty() && bot->IsInWorld() && bot->GetMap()->IsDungeon())
+        DcPullMemoryRules::Forget(run.failedPulls, [this](uint64 const guid)
+        {
+            Unit* const member = ObjectAccessor::GetUnit(*bot, ObjectGuid(guid));
+            return DcPullMemoryRules::Seen{member && member->IsAlive(), member && member->IsInCombat()};
+        });
+    return DcStillClock::Over(bot, botAI);
+}
+
+bool DcLeaveFightTrigger::IsActive()
+{
+    DcExitWalk* const exit = bot ? DcRun::Own(context).exit.get() : nullptr;
+    if (!exit || !bot->IsAlive() || !bot->IsInWorld() || bot->IsBeingTeleported() || bot->GetMapId() != exit->map ||
+        bot->GetInstanceId() != exit->instanceId)
+        return false;
+    // The combat engine without the flag holds it as well: a target it keeps
+    bool const inFight = bot->IsInCombat() || botAI->GetState() == BOT_STATE_COMBAT;
+    bool inReach = false;
+    // Struck is the member or anyone of its party in here: nobody walks away from a fight the others are in
+    auto const look = [&inReach](Player* member)
+    {
+        for (Unit* const attacker : member->getAttackers())
+            inReach = inReach || attacker->IsWithinMeleeRange(member) || attacker->HasUnitState(UNIT_STATE_CASTING);
+    };
+    if (inFight)
+    {
+        look(bot);
+        if (Group* const group = bot->GetGroup())
+            for (GroupReference* ref = group->GetFirstMember(); ref && !inReach; ref = ref->next())
+                if (Player* const member = ref->GetSource();
+                    member && member != bot && member->IsInWorld() && member->FindMap() == bot->FindMap() &&
+                    member->IsAlive())
+                    look(member);
+    }
+    return DcExitRules::LetsGo(exit->held, inFight, inReach, bot->GetHealth(), getMSTime());
+}
+
 bool DungeonClearAllClearedTrigger::IsActive()
 {
     if (!bot)
@@ -1176,7 +1221,8 @@ bool DungeonClearDoorBlockedTrigger::IsActive()
 bool DungeonClearDrainTrigger::IsActive()
 {
     DcRunState const& run = DcRun::Of(context);
-    if (!bot || DcPartyRunRules::PauseDue(run.enabled, run.paused, run.drain, run.held) == DcPartyRunRules::Pause::None)
+    if (!bot || DcPartyRunRules::PauseDue(run.enabled, run.paused, run.drain, DcRunStop::Held(bot, run)) ==
+                    DcPartyRunRules::Pause::None)
         return false;
     if (!DcLeaderSignal::IsDungeonClearLeader(bot))
         return false;
@@ -1185,7 +1231,7 @@ bool DungeonClearDrainTrigger::IsActive()
 
 bool DungeonClearHoldLiftedTrigger::IsActive()
 {
-    return bot && !bot->isDead() && DcRunStop::HoldLifted(DcRun::Of(context)) &&
+    return bot && !bot->isDead() && DcRunStop::HoldLifted(bot, DcRun::Of(context)) &&
            DcLeaderSignal::IsDungeonClearLeader(bot);
 }
 
@@ -1653,9 +1699,9 @@ bool DungeonClearPullTrigger::IsActive()
     }
 
     // Don't loop on a pack a previous pull gave up on — let engage-trash walk in.
-    if (AI_VALUE(DcPullContext&, DcKey::PullContext).abortTarget == trash->GetGUID())
+    if (DcPullMemoryRules::Has(DcRun::Of(context).failedPulls, trash->GetGUID().GetRawValue()))
     {
-        DC_PULL_DEBUG("[DC:{}] pull trigger: target {} is the abort target -> defer "
+        DC_PULL_DEBUG("[DC:{}] pull trigger: target {} is in a failed pack -> defer "
                       "to normal engage", bot->GetName(), trash->GetGUID().ToString());
         return false;
     }
@@ -2168,6 +2214,7 @@ bool DungeonClearBreakStuckCombatTrigger::IsActive()
     // combat ladder, so stamping here keeps the heartbeat live for the whole of a
     // fight, when the non-combat ladder above is not being evaluated at all.
     DcTickHeartbeat::Stamp(context);
+    DcStillClock::Look(bot, context);
     // Both engines run this rung, so every member looks for a creature nobody can reach here (dungeons WF1b), and the
     // leader's hold is traced from here (dungeons WF1a).
     DcNoFight::Tick(bot);

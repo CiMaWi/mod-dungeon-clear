@@ -71,6 +71,14 @@
 //      or its surface, neither linked to #0: the server's search leads out from
 //      both, through the water and up the ramp at the pool's north end.
 //
+//   5. THE TEMPLE'S WALKWAY (event 9, before Serra'kis). The way to him runs
+//      past the temple's west packs, and woken from the pool they are fought
+//      from the water with no ground to stand on. An objective at the west end
+//      makes boss-nav walk there first, on the dry walkway, so those packs are
+//      met on it; its steps walk the walkway once more from its east end.
+//      PERSISTENT: the first step lies far outside the anchor's radius. Not
+//      party-wide: followers follow and fight as on any walk.
+//
 // Lorgus Jett needs nothing here: under mod-individual-progression he is a
 // 1-of-3 spawn pool (guids 26173 / 695095 / 695096, all on the #0 corridor),
 // and DungeonBossesValue re-anchors a pooled boss on the spawn the live
@@ -128,6 +136,9 @@ namespace
     // --- 3. the fires -------------------------------------------------------
     constexpr float BFD_FIRES_X = -818.7f, BFD_FIRES_Y = -164.5f, BFD_FIRES_Z = -24.5f;
     constexpr float BFD_FIRE_SEARCH = 100.0f;
+
+    // --- 4. the temple's walkway, its west end ------------------------------
+    constexpr float BFD_WALKWAY_X = -820.0f, BFD_WALKWAY_Y = -79.0f, BFD_WALKWAY_Z = -29.6f;
 
 }
 
@@ -193,6 +204,18 @@ void RegisterBlackfathomDeepsEvents(std::vector<DungeonEvent>& out)
             .MoveTo(BFD_PASSAGE_LAKE.x, BFD_PASSAGE_LAKE.y, BFD_PASSAGE_LAKE.z, /*radius*/ 4.0f)
             .Build());
 
+    // --- 4. Clear the temple's walkway (OBJ(4) key 5, before Serra'kis) ------
+    out.push_back(
+        EventBuilder(48, 9, "Clear the temple's walkway")
+            .Anchored(/*encounterIndex*/ 5)
+            .Persistent()
+            .MoveTo(-741.0f, -56.0f, -32.0f, /*radius*/ 3.0f)
+            .MoveTo(-769.0f, -59.0f, -30.0f, /*radius*/ 3.0f)
+            .MoveTo(-797.0f, -61.0f, -30.0f, /*radius*/ 3.0f)
+            .MoveTo(-809.0f, -62.0f, -30.0f, /*radius*/ 3.0f)
+            .MoveTo(BFD_WALKWAY_X, BFD_WALKWAY_Y, BFD_WALKWAY_Z, /*radius*/ 3.0f)
+            .Build());
+
     // --- 3. Light the Fires of Aku'mai (OBJ(3) key 7, before Aku'mai) --------
     // Light one fire, kill its wave, repeat; the script opens the portal on the
     // last wave's death. KillCreatureEngage rather than the passive gate: the
@@ -227,12 +250,12 @@ void RegisterBlackfathomDeepsEvents(std::vector<DungeonEvent>& out)
 }
 
 // --- roster patch ----------------------------------------------------------
-// Four travel OBJECTIVES, each sharing its ordering key with the boss it
+// Five OBJECTIVES, each sharing its ordering key with the boss it
 // precedes (the objective-before-boss tie-break runs it first); every kept
 // boss keeps its DungeonEncounter bit and position. Old Serra'kis (bit 5) is
 // optional — see the header. Final order:
 //   0 jump puzzle -> Ghamoo-ra | 1 dive -> Sarevess | 2 swim back -> Gelihast |
-//   3 Lorgus (live spawn) | 5 Serra'kis | 6 Kelris | 7 fires -> Aku'mai.
+//   3 Lorgus (live spawn) | 5 walkway -> Serra'kis | 6 Kelris | 7 fires -> Aku'mai.
 void RegisterBlackfathomDeepsRoster(std::vector<BossRosterPatch>& t)
 {
     using namespace DcRoster;
@@ -250,6 +273,9 @@ void RegisterBlackfathomDeepsRoster(std::vector<BossRosterPatch>& t)
         MakeObjective(OBJ(2), /*encounterIndex*/ 2, 48, "Swim back to the Pool of Ask'ar",
                       BFD_PASSAGE_CHAMBER.x, BFD_PASSAGE_CHAMBER.y, BFD_PASSAGE_CHAMBER.z, /*arriveRadius*/ 6.0f,
                       /*gateEntry*/ 0, /*hook*/ 0, /*eventId*/ 2),
+        MakeObjective(OBJ(4), /*encounterIndex*/ 5, 48, "Clear the temple's walkway",
+                      BFD_WALKWAY_X, BFD_WALKWAY_Y, BFD_WALKWAY_Z, /*arriveRadius*/ 6.0f,
+                      /*gateEntry*/ 0, /*hook*/ 0, /*eventId*/ 9),
         MakeObjective(OBJ(3), /*encounterIndex*/ 7, 48, "Light the Fires of Aku'mai",
                       BFD_FIRES_X, BFD_FIRES_Y, BFD_FIRES_Z, /*arriveRadius*/ 8.0f,
                       /*gateEntry*/ 0, /*hook*/ 0, /*eventId*/ 5),

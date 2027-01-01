@@ -176,7 +176,7 @@ namespace DcLab
                                .Add("decision", DecisionName(d.decision)).Add("seq", d.decisionSeq)
                                .Add("pred", d.predicted).Add("ceil", d.ceiling).Add("cx", d.campX)
                                .Add("cy", d.campY).Add("cz", d.campZ).Guid("pullT", d.pullTarget)
-                               .Guid("tagT", d.tagTarget).Guid("abortT", d.abortTarget)
+                               .Guid("tagT", d.tagTarget)
                                .Add("released", d.partyReleased).Add("los", d.losPull)
                                .Add("scout", d.scoutAggro).Add("on", d.enabled).Add("paused", d.paused)
                                .Str()
@@ -352,7 +352,6 @@ namespace DcLab
                 d.campZ = static_cast<float>(v["cz"].AsNumber());
                 d.pullTarget = v["pullT"].AsU64();
                 d.tagTarget = v["tagT"].AsU64();
-                d.abortTarget = v["abortT"].AsU64();
                 d.partyReleased = v["released"].AsBool();
                 d.losPull = v["los"].AsBool();
                 d.scoutAggro = v["scout"].AsBool();

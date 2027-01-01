@@ -51,6 +51,10 @@ namespace DcPartyRunRules
         return party.mayStart && !party.held && !party.personFirst ? Step::Start : Step::None;
     }
 
+    // The run is held by the person's word (DcRunState::held), or by "wait here" said to the leader itself, which
+    // holds in every group. The two stay apart: the party's look rewrites the first every second
+    inline bool Held(bool held, bool leaderWaits) { return held || leaderWaits; }
+
     // Whose pause it is. A run that stands for several reasons keeps the first one's, and each lifts only its own
     enum class Pause
     {

@@ -8,8 +8,10 @@
 
 #include <cstdint>
 
+class AiObjectContext;
 class Player;
 class PlayerbotAI;
+class Unit;
 
 // "Is this run still moving?" — the one definition of PROGRESS the module's
 // no-progress failsafes share, and the last-seen snapshot each of them needs to
@@ -59,6 +61,25 @@ namespace DcRunProgress
     // Has the clock been stale for `windowMs`? False while unarmed, and false
     // when `windowMs` is 0 (the feature is off).
     bool Stale(Mark const& mark, std::uint32_t nowMs, std::uint32_t windowMs);
+}
+
+// What feeds the run's no-progress clock (DcStillRules, on the run's record). All on the instance's map thread
+namespace DcStillClock
+{
+    // The leader's look at its party, from the first rung of both engines; a pause does not stop it
+    void Look(Player* bot, AiObjectContext* context);
+
+    // The run's bound: DcStillRules::kBoundMs, a test party's short one
+    std::uint32_t BoundMs(PlayerbotAI* botAI);
+
+    // Has the leader's run stood for a bound? The one place that asks the clock (trigger `dc still`), in both engines
+    bool Over(Player* bot, PlayerbotAI* botAI);
+
+    // A creature died: counts when a member of the run, or its pet or totem, killed it
+    void Killed(Unit* victim, Unit* killer);
+
+    // The event step that runs now; `advanced`: the event has just gone on to it
+    void NoteEventStep(Player* bot, std::uint32_t eventId, std::uint32_t step, bool advanced);
 }
 
 #endif  // _PLAYERBOT_DCRUNPROGRESS_H

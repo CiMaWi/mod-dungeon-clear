@@ -38,6 +38,7 @@ struct DcExitWalk
     // (DcExitRules::SpendsRouteBuild). lastTickMs: the leave action's last tick, its gap is the fight.
     bool foughtSinceBuild = false;
     uint32 lastTickMs = 0;
+    DcExitRules::Held held;  // a fight that holds it in, and nobody strikes it
     uint32 finderTries = 0;
     uint32 finderSentMs = 0;  // getMSTime() of the finder port asked for (0: none)
 

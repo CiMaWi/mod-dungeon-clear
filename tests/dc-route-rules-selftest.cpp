@@ -107,6 +107,15 @@ int main()
     door(through(nightX, nightY, facing, {{-145.6f, 2167.9f}, boss, {-108.0f, 2157.8f}}) == 1,
          "a route that goes on through that door");
 
+    // A walker in the doorway of a shut door (dungeons-5 DN3): where the route leaves it, for the ray to ask.
+    auto out = [&](DcRouteRules::DoorPoint walker, std::vector<DcRouteRules::DoorPoint> const& points)
+    { return DcRouteRules::OutOfDoorway(panel, walker, points, 2.0f); };
+    door(out({-0.5f, -0.9f}, {{-1, -2}, {-3, -4}, {-7, -9}}) == 1, "in the doorway, half a yard past its middle");
+    door(out({0.2f, 0}, {{1, 0}, {5, 0}}) == 1, "in the doorway, the route back the way it came");
+    door(out({-0.5f, 0}, {{-1, 0}, {1, 0}}) == -1, "in the doorway, the route ends there");
+    door(out({-3.5f, 0}, {{-5, 0}, {-9, 0}}) == -1, "in front of the door");
+    door(out({-0.5f, 7}, {{-5, 7}}) == -1, "in the door's plane, but beside it");
+
     std::cout << "dc-route-rules: " << passed << " passed, " << failed << " failed\n";
     return failed ? 1 : 0;
 }

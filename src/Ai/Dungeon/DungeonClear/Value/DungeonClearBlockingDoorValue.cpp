@@ -403,11 +403,24 @@ ObjectGuid DungeonClearBlockingDoorValue::Calculate()
             route.push_back(point);
         }
         int const lastPast = DcRouteRules::LastPastDoor(panel, walker, route, DOOR_PATH_PAD);
-        if (lastPast < 0)
-            continue;
-        size_t const legs = std::min(segments.size(), static_cast<size_t>(lastPast) + 1);
-
+        // In the doorway itself: the shut door is in the way when it stands between him and the route's way out of it
         bool crosses = false;
+        if (lastPast < 0)
+        {
+            int const out = DcRouteRules::OutOfDoorway(panel, walker, route, DOOR_PATH_PAD);
+            if (out < 0)
+                continue;
+            float doorLoZ, doorHiZ;
+            DoorZSpan(go, disp, doorLoZ, doorHiZ);
+            G3D::Vector3 const& way = pts[cursor + static_cast<size_t>(out)];
+            if (!LegSharesDoorFloor(doorLoZ, doorHiZ, botZ, way.z) ||
+                map->isInLineOfSight(botX, botY, botZ + 2.0f, way.x, way.y, way.z + 2.0f, bot->GetPhaseMask(),
+                                     LINEOFSIGHT_CHECK_GOBJECT_ALL, VMAP::ModelIgnoreFlags::Nothing))
+                continue;
+            crosses = true;
+        }
+        size_t const legs = crosses ? 0 : std::min(segments.size(), static_cast<size_t>(lastPast) + 1);
+
         for (size_t i = 0; i < legs; ++i)
         {
             auto const& seg = segments[i];

@@ -16,6 +16,7 @@
 #include "Ai/Dungeon/DungeonClear/DcPullContext.h"
 #include "Ai/Dungeon/DungeonClear/DcValueKeys.h"
 #include "Ai/Dungeon/DungeonClear/Data/DungeonBossInfo.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
 #include "Playerbots.h"
 
@@ -754,7 +755,7 @@ Unit* ScriptedPullRegistry::NearestPackMember(Player* bot, AiObjectContext* ctx,
     // member to that same spot is ~25yd — comfortably in range.
     //
     // NEVER the pack member a pull already gave up on. An abort hands ONE mob to the
-    // normal walk-in engage (DcPullContext::abortTarget), and every ordinary target
+    // normal walk-in engage (DcRunState::failedPulls), and every ordinary target
     // path honours that — the corridor scan filters it, the sticky latch releases on
     // it, the pull trigger defers on it. This path did not, and being the path that
     // runs AHEAD of all of them that made the abort unescapable rather than merely
@@ -777,12 +778,11 @@ Unit* ScriptedPullRegistry::NearestPackMember(Player* bot, AiObjectContext* ctx,
     // and the tag then decides how much of a head start this pack gets rather than how
     // short the walk is. Everything else about selection is untouched, including the
     // abort-target exclusion below, which still applies in both modes.
-    DcPullContext const& pull = ctx->GetValue<DcPullContext&>(DcKey::PullContext)->Get();
     Position const stand(s.standX, s.standY, s.standZ);
     Position const avoid(s.avoidX, s.avoidY, s.avoidZ);
     return DcTargeting::NearestHostileNearPoint(bot, ctx, s.packX, s.packY, s.packZ,
                                                 s.packRadius, s.packZBand, &s.entries,
-                                                &stand, pull.abortTarget,
+                                                &stand, &DcRun::Of(ctx).failedPulls,
                                                 s.HasAvoidAnchor() ? &avoid : nullptr);
 }
 

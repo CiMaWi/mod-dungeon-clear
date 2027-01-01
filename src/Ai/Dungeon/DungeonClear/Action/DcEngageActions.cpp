@@ -42,6 +42,7 @@
 #include "PathGenerator.h"
 #include "Player.h"
 #include "PlayerbotAIConfig.h"
+#include "PlayerbotTextMgr.h"
 #include "Position.h"
 #include "ServerFacade.h"
 #include "SharedDefines.h"
@@ -76,6 +77,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcStrandedRecovery.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcExitRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcExitWalk.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRunProgress.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPlayerbotCompat.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcDoorIndex.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcZoneLine.h"
@@ -1219,15 +1221,15 @@ bool DungeonClearEngageBossAction::Execute(Event event)
     {
         DcMovement::StopBot(bot, DcMovement::Stop::Hold);
 
-        // Both Advancing abort paths latch abortTarget to hand the pack to "the
+        // Both Advancing abort paths remember the failed pull to hand the pack to "the
         // normal walk-in engage so the run never hangs" — which for a pull-back
         // boss is the one thing that must not happen, so the pull trigger stands
         // down on the latch and this rung would otherwise hold forever in silence.
         // Keep the never-hang contract, pay it in a STALL: say the pull failed and
         // point at `dc skip`, instead of either swimming out or wedging quietly.
-        // The latch clears at the pull's Engage cleanup, and ClearStall on any
+        // The memory goes once the boss fought or is dead, and ClearStall on any
         // later successful engage, so a recovered pull resumes normally.
-        if (AI_VALUE(DcPullContext&, DcKey::PullContext).abortTarget == boss->GetGUID())
+        if (DcPullMemoryRules::Has(DcRun::Of(context).failedPulls, boss->GetGUID().GetRawValue()))
         {
             StallDungeonClear(botAI,
                 "Can't pull " + next->name + " back to safe ground (the drag kept "
@@ -1653,6 +1655,23 @@ namespace
             return false;
         DungeonEventExecutor::HandFailure(prog, DcEventStallRules::Reason::NoTarget, now);
         return true;
+    }
+
+    // Where the creature an event leads to stands: a line for the first place and for each one farther than
+    // LED_TO_STEP_YD from the last.
+    void LogLedTo(Player* bot, DungeonEvent const& ev, Creature* target, DungeonEventProgress& prog)
+    {
+        constexpr float LED_TO_STEP_YD = 15.0f;
+        if (prog.ledToEntry == target->GetEntry() &&
+            target->IsWithinDist3d(prog.ledToX, prog.ledToY, prog.ledToZ, LED_TO_STEP_YD))
+            return;
+        prog.ledToEntry = target->GetEntry();
+        target->GetPosition(prog.ledToX, prog.ledToY, prog.ledToZ);
+        LOG_INFO("playerbots.dungeonclear",
+                 "[DC:{}] event '{}' leads to {} (entry {}) at ({:.1f}, {:.1f}, {:.1f}), {:.0f} yd off, {:.0f} yd "
+                 "from its spawn",
+                 bot->GetName(), ev.name, target->GetName(), target->GetEntry(), prog.ledToX, prog.ledToY, prog.ledToZ,
+                 bot->GetExactDist(target), target->GetDistance(target->GetHomePosition()));
     }
 }
 
@@ -2319,12 +2338,17 @@ bool DungeonClearEngageActionBase::DriveUseItemOnGO(EventStep const& step)
             return true;  // a move (nav or forced) is still running — let it land
         if (!DcMovement::DcMovementAllowed(botAI))
             return false;
+        if (DcWalkGoal::Refused(botAI, "dc objective walk-in"))
+            return false;
         DcMovement::ResolveEscortConflict(bot);
         bot->GetMotionMaster()->Clear();
         bot->GetMotionMaster()->MovePoint(0, target->GetPositionX(), target->GetPositionY(),
                                           target->GetPositionZ(), FORCED_MOVEMENT_NONE,
                                           0.0f, 0.0f, /*generatePath*/ true,
                                           /*forceDestination*/ true);
+        DcMovement::NoteGlide(botAI,
+                              G3D::Vector3(target->GetPositionX(), target->GetPositionY(), target->GetPositionZ()),
+                              MovementPriority::MOVEMENT_NORMAL);
         return true;
     }
 
@@ -2883,6 +2907,7 @@ bool DcRunEventAction::Execute(Event /*event*/)
                     DcMovement::ResolveEscortConflict(bot);
                     SetPhase(context, "event");
                     prog.killWait = {};
+                    LogLedTo(bot, *ev, target, prog);
                     return EngageDirect(target);
                 }
                 if (DungeonEventExecutor::FindKillTarget(bot, step) && !KillWaitHandedOver(bot, step, prog))
@@ -3370,7 +3395,10 @@ void DcActionShared::BeginWayOut(PlayerbotAI* ownerAI, DcWalkOutRules::Leg leg, 
              leg.door, leg.routeYd, leg.budgetMs / IN_MILLISECONDS);
 }
 
-bool DungeonClearDisableOnClearedAction::Execute(Event /*event*/)
+namespace
+{
+// The run's end once nothing is left to fight: the way out first, then the end and the members' leave
+bool EndCleared(Player* bot, PlayerbotAI* botAI)
 {
     // The party's way out (dungeons WD25-i, WD.39): an all-bot party does not end its run at the last boss. The
     // leader chooses the door once and the run goes on to it as its last leg (NextDungeonBossValue's anchor), with
@@ -3415,6 +3443,75 @@ bool DungeonClearDisableOnClearedAction::Execute(Event /*event*/)
     // The run's end hands every member bot its way out (dungeons WD3a), after the
     // Reset inside DisableDungeonClear, which would clear it.
     BeginLeaving(bot, runDoor, chooseDoor);
+    return true;
+}
+}
+
+bool DungeonClearDisableOnClearedAction::Execute(Event /*event*/) { return EndCleared(bot, botAI); }
+
+bool DcStillAction::Execute(Event /*event*/)
+{
+    DcRunState& run = DcRun::Of(context);
+    if (!run.enabled)
+        return false;
+    // Nothing left: no next boss, or only the way out, which NextDungeonBossValue returns as an anchor
+    std::optional<DungeonBossInfo> const next = AI_VALUE(std::optional<DungeonBossInfo>, DcKey::NextDungeonBoss);
+    bool const nothingLeft = !AI_VALUE(std::vector<DungeonBossInfo>, DcKey::DungeonBosses).empty() &&
+                             (!next || next->entry == DcWalkOutRules::kAnchorEntry);
+    uint32 const now = getMSTime();
+    uint32 const boundMs = DcStillClock::BoundMs(botAI);
+    uint32 const stoodS = getMSTimeDiff(run.still.stampMs, now) / IN_MILLISECONDS;
+    DcStillRules::Verdict const verdict =
+        DcStillRules::Ask(run.still, {now, PlayerInParty(bot->GetGroup()) != nullptr, nothingLeft, boundMs});
+    std::string const row = DcRunRowRules::StuckRowWord(DcRunRowRules::Stuck::Still, nullptr);
+    switch (verdict)
+    {
+        case DcStillRules::Verdict::Tell:
+            LOG_INFO("playerbots.dungeonclear", "[DC:{}] still: no progress for {}s -> the person is told",
+                     bot->GetName(), stoodS);
+            EventLog::DungeonRun(bot, run.runMap ? run.runMap : bot->GetMapId(), DcRunRowRules::kToldStill,
+                                 DcActionShared::RunPoint(botAI, bot->GetMap()), run.still.told);
+            botAI->SayToParty(PlayerbotTextMgr::instance().GetBotTextOrDefault(
+                "dungeon_run_still", "We haven't got any further for a good while. I don't see how to go on from here.",
+                {}));
+            return true;
+        case DcStillRules::Verdict::End:
+            LOG_INFO("playerbots.dungeonclear", "[DC:{}] still: no progress for {}s{} -> run ended", bot->GetName(),
+                     stoodS, bot->IsInCombat() ? ", in a fight" : "");
+            DcActionShared::EndStuckRun(bot, botAI, row, true,
+                                        "The party got no further \xe2\x80\x94 dungeon clear ended.",
+                                        DcRunRowRules::kCauseStill);
+            return true;
+        case DcStillRules::Verdict::Done:
+            LOG_INFO("playerbots.dungeonclear", "[DC:{}] still: nothing left and no way out for {}s -> run ended",
+                     bot->GetName(), stoodS);
+            DcActionShared::EndStuckRun(bot, botAI, row, false, "", nullptr);
+            run.wayOut.stage = DcWalkOutRules::Stage::Ended;
+            return EndCleared(bot, botAI);
+        default:
+            return false;
+    }
+}
+
+bool DcLeaveFightAction::Execute(Event /*event*/)
+{
+    DcExitWalk* const exit = DcRun::Own(context).exit.get();
+    if (!exit)
+        return false;
+    LOG_INFO("playerbots.dungeonclear",
+             "[DC:{}] leaving the instance: lets go of a fight nobody strikes it in (flag {}, {} attackers)",
+             bot->GetName(), bot->IsInCombat(), bot->getAttackers().size());
+    if (!exit->held.letGo)
+        EventLog::DungeonRun(bot, exit->map, DcRunRowRules::kLetGo, 0, bot->getAttackers().size());
+    exit->held.letGo = true;
+    exit->held.sinceMs = 0;
+    exit->foughtSinceBuild = true;
+    // Both sides, or the creature's threat puts the flag back; no cast is broken, it may be the stone's
+    bot->CombatStop();
+    bot->GetThreatMgr().RemoveMeFromThreatLists();
+    bot->SetTarget();
+    context->GetValue<Unit*>(DcKey::Stock::CurrentTarget)->Set(nullptr);
+    botAI->ChangeEngine(BOT_STATE_NON_COMBAT);
     return true;
 }
 

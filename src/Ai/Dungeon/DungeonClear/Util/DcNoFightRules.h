@@ -29,6 +29,9 @@
 // - Hidden: a creature, boss or not, that the party cannot see or that is immune to players is no fight at once,
 //   without a route search, and an ordinary one in the look it comes out. A boss that already fights is left to its
 //   script: that is a phase of its fight.
+// - Lying and holding: a creature, boss or not, that nobody can select, that neither moves nor strikes nor casts, while
+//   no other creature fights the party, is no fight after kLyingMs, judged by the time alone without a route search.
+//   It is an ordinary one again at once when any of that ends.
 // - The caller has every member leave a remembered creature alone, so nobody renews its combat, and drives on under its
 //   flag.
 // - WaitStep, RestSpot: a party that must rest while such a creature holds it goes back along its way until it is clear
@@ -45,6 +48,7 @@ namespace DcNoFightRules
     constexpr std::size_t kAskMost = 5;         // a party's worth of route searches
     constexpr uint32_t kWaitBoundMs = 60000;    // the longest wait for rest while it holds the party
     constexpr uint32_t kWaitGapMs = 10000;      // free of it, or not waiting, for this long ends the wait
+    constexpr uint32_t kLyingMs = 60000;        // lying and holding the party for this long: no fight
 
     struct Seen
     {
@@ -55,6 +59,9 @@ namespace DcNoFightRules
         bool inCombat = false;
         bool invisible = false;
         bool immune = false;        // ...to players
+        bool unselectable = false;
+        bool acts = false;          // it strikes somebody or casts
+        bool othersFight = false;   // another creature fights the party
     };
 
     inline bool Hidden(Seen const& seen)
@@ -77,6 +84,7 @@ namespace DcNoFightRules
         uint32_t fightsSinceMs = 0; // in combat without evading since; 0 = not
         bool noFight = false;
         bool hidden = false;        // ...because it was Hidden
+        uint32_t lyingSinceMs = 0;  // lying and holding since; 0 = not
     };
 
     struct Wait
@@ -146,6 +154,8 @@ namespace DcNoFightRules
         if (seen.boss || seen.moving || seen.goingHome || Hidden(seen))
             return false;
         Mark const* const mark = Find(memory, guid);
+        if (mark && mark->lyingSinceMs && !seen.evading)
+            return false;           // judged by its time, not by a route
         if (!mark || mark->hidden)
             return seen.evading;
         return (mark->noFight || seen.evading) && (!mark->asked || now - mark->askedMs >= kProbeMs);
@@ -166,6 +176,20 @@ namespace DcNoFightRules
         }
         if (it != memory.marks.end() && it->hidden)
             *it = Mark{guid};       // it came out
+        // A boss's evading says nothing here; any other evading creature is judged by its routes.
+        if (seen.unselectable && !seen.acts && !seen.othersFight && !seen.moving && !seen.goingHome &&
+            (seen.boss || !seen.evading))
+        {
+            Mark& mark = it == memory.marks.end() ? memory.marks.emplace_back() : *it;
+            mark.guid = guid;
+            if (!mark.lyingSinceMs)
+                mark.lyingSinceMs = now ? now : 1;
+            if (now - mark.lyingSinceMs >= kLyingMs)
+                mark.noFight = true;
+            return mark.noFight;
+        }
+        if (it != memory.marks.end() && it->lyingSinceMs)
+            *it = Mark{guid};       // it got up, or something else fights
         if (seen.goingHome && !seen.boss)
             return it != memory.marks.end() && it->noFight;
         if (seen.boss || seen.moving)

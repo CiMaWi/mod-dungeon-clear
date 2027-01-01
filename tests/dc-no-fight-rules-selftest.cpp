@@ -156,6 +156,59 @@ int main()
         phase.boss = false;
         Check(Look(memory, phase, false, 1500), "a creature immune in the fight holds nobody");
     }
+    // Lying and holding: a boss in its fight that nobody can select, that strikes nobody and does not move, while
+    // nothing else fights the party.
+    {
+        Memory memory;
+        int asked = 0;
+        Seen lies;
+        lies.boss = true;
+        lies.inCombat = true;
+        lies.immune = true;
+        lies.unselectable = true;
+        Check(!Look(memory, lies, false, 1000, &asked) && !Look(memory, lies, false, 1000 + kLyingMs - 1, &asked),
+              "lying for less than its time: still its fight");
+        Check(Look(memory, lies, false, 1000 + kLyingMs, &asked) && IsNoFight(memory, G) && asked == 0,
+              "lying and holding: no fight, no route asked");
+        Seen second = lies;
+        second.othersFight = true;
+        Check(!Look(memory, second, false, 62000) && !IsNoFight(memory, G), "a second enemy on the party: a fight");
+        Check(!Look(memory, second, false, 62000 + kLyingMs), "and stays one while the second fights");
+        Check(!Look(memory, lies, false, 130000) && Look(memory, lies, false, 130000 + kLyingMs),
+              "alone again: the time starts anew");
+        Seen up = lies;
+        up.unselectable = false;
+        Check(!Look(memory, up, false, 200000) && !IsNoFight(memory, G), "selectable again: a fight at once");
+    }
+    // A boss under a shield that casts or strikes, and one that moves, fight.
+    {
+        Seen shield;
+        shield.boss = true;
+        shield.inCombat = true;
+        shield.unselectable = true;
+        shield.acts = true;
+        Seen walks = shield;
+        walks.acts = false;
+        walks.moving = true;
+        for (Seen const& seen : {shield, walks})
+        {
+            Memory memory;
+            Look(memory, seen, false, 1000);
+            Check(!Look(memory, seen, false, 1000 + 2 * kLyingMs), "a boss under a shield that acts or moves: a fight");
+        }
+    }
+    // A creature that lies without evading: the routes are never asked, not even once it is no fight.
+    {
+        Memory memory;
+        int asked = 0;
+        Seen lies;
+        lies.inCombat = true;
+        lies.unselectable = true;
+        Look(memory, lies, false, 1000, &asked);
+        Check(Look(memory, lies, false, 1000 + kLyingMs, &asked), "a lying creature that is no boss: no fight");
+        Look(memory, lies, false, 1500 + kLyingMs, &asked);
+        Check(asked == 0, "and no route is asked for it");
+    }
     // The wait for rest.
     {
         Wait wait;

@@ -68,10 +68,11 @@ private:
     bool ExecuteNoWay(Event event, DcRunState& run);
 };
 
-// The server is stopping (dungeons WD9d) or the party's person said to wait (groups-3 GC14), fired by
-// DungeonClearDrainTrigger: the run pauses as `dc pause` does, with the reason DcRunStop::DRAIN_REASON, which the
-// stop's unhold lifts, or HOLD_REASON (`DungeonRun held`), which DcHoldLiftedAction lifts. Progress is kept; combat
-// that comes to the paused party is fought as at any pause. Not a chat keyword.
+// The server is stopping (dungeons WD9d), the party's person said to wait (groups-3 GC14) or the leader itself was
+// told to "wait here", fired by DungeonClearDrainTrigger: the run pauses as `dc pause` does, with the reason
+// DcRunStop::DRAIN_REASON, which the stop's unhold lifts, or HOLD_REASON (`DungeonRun held`), which
+// DcHoldLiftedAction lifts. Progress is kept; combat that comes to the paused party is fought as at any pause. Not a
+// chat keyword.
 class DcDrainPauseAction : public Action
 {
 public:
@@ -79,7 +80,8 @@ public:
     bool Execute(Event event) override;
 };
 
-// The party's person said to go on (groups-3 GC14), fired by DungeonClearHoldLiftedTrigger: the run resumes where it
+// The hold is lifted (groups-3 GC14, or the waiting leader was called), fired by
+// DungeonClearHoldLiftedTrigger: the run resumes where it
 // stands (`DungeonRun goes_on`), as at a door that opened. Not a chat keyword.
 class DcHoldLiftedAction : public Action
 {
