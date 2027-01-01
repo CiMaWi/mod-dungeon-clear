@@ -68,10 +68,6 @@ public:
     // state", and FindLeaderTank wherever it is "who is DRIVING right now".
     static Player* FindRunOwner(Player* bot);
 
-    // Logic cost LI27d: after a run leader's update; where what the members read of it changed, each party bot on its
-    // map is woken
-    static void WakeParty(Player* leader);
-
     // Elects the single member that runs the TERMINAL rungs — the party-died
     // bailout and the all-cleared completion. These two are not driving decisions;
     // they are the run's own verdict on itself, and a run whose tank is a corpse

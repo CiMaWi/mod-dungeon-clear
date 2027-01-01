@@ -28,7 +28,6 @@
 #include <utility>
 #include <vector>
 #include "AttackersValue.h"
-#include "BotEvents.h"
 #include "CellImpl.h"
 #include "Creature.h"
 #include "CreatureGroups.h"
@@ -410,66 +409,6 @@ Player* DcLeaderSignal::FindLeaderTank(Player* reference)
             leader ? leader->GetGUID() : ObjectGuid::Empty, now};
     }
     return leader;
-}
-
-void DcLeaderSignal::WakeParty(Player* leader)
-{
-    Map* const map = leader ? leader->FindMap() : nullptr;
-    if (!map || !map->IsDungeon() || !leader->GetGroup())
-        return;
-    PlayerbotAI* const leaderAI = GET_PLAYERBOT_AI(leader);
-    if (!leaderAI)
-        return;
-
-    AiObjectContext* const ctx = leaderAI->GetAiObjectContext();
-    DcRunState& run = DcRun::Of(ctx);
-    if (!run.enabled && !run.partySign)
-        return;
-
-    // Logic cost LI27j: the leader decides for the whole party, so it asks for its looks itself, as often as the clock
-    if (run.enabled)
-        leaderAI->LookAt(BotEvents::Due::Lead, leaderAI->ComputeReactDelay());
-
-    // What the members act on: the pull and its camp, the run's pause and rests, and whether the leader goes or fights
-    std::uint64_t sign = 0;
-    if (run.enabled)
-    {
-        DcPullContext const& pull = ctx->GetValue<DcPullContext&>(DcKey::PullContext)->Get();
-        sign = 1;
-        for (std::uint64_t const part :
-             {static_cast<std::uint64_t>(pull.phase), static_cast<std::uint64_t>(pull.decision),
-              static_cast<std::uint64_t>(static_cast<std::int64_t>(pull.camp.GetPositionX())),
-              static_cast<std::uint64_t>(static_cast<std::int64_t>(pull.camp.GetPositionY())),
-              static_cast<std::uint64_t>(pull.partyReleased),
-              static_cast<std::uint64_t>(ctx->GetValue<bool>(DcKey::PullMode)->Get()),
-              static_cast<std::uint64_t>(run.paused), static_cast<std::uint64_t>(run.held),
-              static_cast<std::uint64_t>(run.smartRestLatched), static_cast<std::uint64_t>(run.musterPhase),
-              static_cast<std::uint64_t>(leader->IsInCombat()),
-              // in a fight it steps about all the time, and the fight wakes the members itself
-              static_cast<std::uint64_t>(!leader->IsInCombat() && leader->isMoving())})
-            sign = sign * 1099511628211ull + part;
-        if (!sign)
-            sign = 1;
-    }
-    if (sign == run.partySign)
-        return;
-    run.partySign = sign;
-
-    std::uint32_t woken = 0;
-    for (GroupReference* itr = leader->GetGroup()->GetFirstMember(); itr; itr = itr->next())
-    {
-        Player* const member = itr->GetSource();
-        // Its own map only: another map's thread moves the others
-        if (!member || member == leader || member->FindMap() != map)
-            continue;
-        if (PlayerbotAI* const memberAI = GET_PLAYERBOT_AI(member))
-        {
-            memberAI->Notify(BotEvents::Work);
-            ++woken;
-        }
-    }
-    DC_PULL_DEBUG("[DC:{}] party wake: {} marked (moving {}, combat {})", leader->GetName(), woken,
-                  leader->isMoving(), leader->IsInCombat());
 }
 
 DcLeaderSignal::WayAhead DcLeaderSignal::WayLeader(Player* bot)

@@ -89,9 +89,6 @@ struct DcRunState
 {
     // === run session — cleared by Reset() (dc on / dc off / death / all-cleared) ===
     bool        enabled = false;   // the run's master switch (leader-owned)
-    // what the members read of the leader, as last seen (DcLeaderSignal::WakeParty; 0: no run). SURVIVES Reset: a run's
-    // end is a change too, seen against it
-    uint64      partySign = 0;
     bool        paused  = false;   // soft-stop layered on `enabled`; see OnResume
 
     // The server is stopping (dungeons WD9d): set on the run's owner by the stop's `hold` hook at the console's
@@ -936,7 +933,6 @@ struct DcRunState
         kept.eventProgressSeq = eventProgressSeq;
         kept.testExtras = testExtras;
         kept.runWing = runWing;
-        kept.partySign = partySign;
         return kept;
     }
 

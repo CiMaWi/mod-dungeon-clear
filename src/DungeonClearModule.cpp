@@ -98,7 +98,6 @@
 #include "DungeonQueueFill/DcDungeonQueueFillManager.h"
 #include "Util/DcProvisionBudget.h"
 #include "Util/DcSpectator.h"
-#include "Ai/Dungeon/DungeonClear/Util/DcLeaderSignal.h"
 #include "Ai/Dungeon/DungeonClear/Settings/DcSettings.h"
 #include "Ai/Dungeon/DungeonClear/Action/DcActionShared.h"
 #include "Ai/Dungeon/DungeonClear/Action/DcWipeActions.h"
@@ -212,8 +211,6 @@ public:
         // and the window must never be left half-open by one.
         DcSpectator::EndBotAiMoverWindow(player);
         DcSpectator::Tick(player, p_time);
-        // after playerbots' update, so the leader's change of this update is seen
-        DcLeaderSignal::WakeParty(player);
     }
 };
 
