@@ -275,7 +275,7 @@ struct ScriptedPullStage
     // waking, and the row takes the tag from the far side of its own.
     //
     // Everything else about selection is unchanged — the candidate must still be a live
-    // member of THIS stage's cylinder, still reachable, still not the abort target.
+    // member of THIS stage's cylinder, still reachable, still in no failed pack.
     // (0,0,0) => rank nearest-to-the-stand-spot, as before.
     float avoidX{0.0f}, avoidY{0.0f}, avoidZ{0.0f};
 

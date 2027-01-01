@@ -56,6 +56,28 @@ inline int LastPastDoor(DoorPanel const& panel, DoorPoint walker, std::vector<Do
     return -1;
 }
 
+// The index of the first route point out of the doorway, for a walker who stands in it: within half the panel's
+// thickness plus `pad` of its middle, and beside no more than its width. -1: he stands elsewhere, or the route ends in
+// the doorway. Such a walker has no other side for LastPastDoor to measure: a walk straight at a boss carried a leader
+// half a yard past the middle of a shut door, and nobody opened it for 2.8 h (dungeons-5 DN3). Whether the shut door
+// still holds him is a ray's answer, to this point.
+inline int OutOfDoorway(DoorPanel const& panel, DoorPoint walker, std::vector<DoorPoint> const& route, float pad)
+{
+    bool const thinX = panel.maxX - panel.minX <= panel.maxY - panel.minY;
+    float const lo = thinX ? panel.minX : panel.minY;
+    float const hi = thinX ? panel.maxX : panel.maxY;
+    float const middle = (lo + hi) * 0.5f;
+    float const reach = (hi - lo) * 0.5f + pad;
+    float const beside = thinX ? walker.y : walker.x;
+    if (std::fabs((thinX ? walker.x : walker.y) - middle) > reach ||
+        beside < (thinX ? panel.minY : panel.minX) - pad || beside > (thinX ? panel.maxY : panel.maxX) + pad)
+        return -1;
+    for (std::size_t i = 0; i < route.size(); ++i)
+        if (std::fabs((thinX ? route[i].x : route[i].y) - middle) > reach)
+            return static_cast<int>(i);
+    return -1;
+}
+
 // Every search ends as exactly one of these.
 enum class Route
 {

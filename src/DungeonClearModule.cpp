@@ -113,6 +113,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcStratTrapAlley.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcFirstContact.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcNoFight.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcRunProgress.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcPullBrake.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunStop.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSectionStart.h"
@@ -922,6 +923,19 @@ public:
     }
 };
 
+// A first kill moves the run's no-progress clock (dungeons DN20)
+class DungeonClearStillKillScript : public UnitScript
+{
+public:
+    DungeonClearStillKillScript() : UnitScript("DungeonClearStillKillScript", true, {UNITHOOK_ON_UNIT_DEATH}) {}
+
+    void OnUnitDeath(Unit* unit, Unit* killer) override
+    {
+        if (DcModule::IsEnabled())
+            DcStillClock::Killed(unit, killer);
+    }
+};
+
 // The DungeonRun `boss` row (dungeons WD1b): the core credits an encounter on
 // the map's thread; when the credit changed the instance's completed mask, the
 // run in that map (if any) writes its row. Event-driven, nothing per tick.
@@ -972,6 +986,7 @@ void AddSC_dungeon_clear_module()
     new DungeonClearIronHallGuardianScript();
     new DungeonClearEranikusCombatReleaseScript();
     new DungeonClearRunRowScript();
+    new DungeonClearStillKillScript();
     DcDeathWatch::AddScript();
 
     // `.dc test` harness: receive each changed STATUS frame for the monitored

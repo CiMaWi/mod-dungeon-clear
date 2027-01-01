@@ -53,6 +53,7 @@
 #include "Ai/Dungeon/DungeonClear/Util/NavmeshSnap.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTankForm.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRun.h"
+#include "Bot/Debug/EventLog.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSocialQuarantine.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTargeting.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcTickMemo.h"
@@ -136,6 +137,42 @@ namespace
     // because DungeonClearPullAction::Execute reaches the camp-fight teardown before
     // that point in the file.
     void EndCampFight(Player* bot, AiObjectContext* context, DcPullContext& pull);
+
+    // The pull gave up: `target` and its pack are walked up to from here on (DcPullMemoryRules), with a row
+    void RememberFailedPull(Player* bot, AiObjectContext* context, DcPullContext const& pull, Unit* target)
+    {
+        std::vector<Unit*> pack{target};
+        if (std::find(pull.packMembers.begin(), pull.packMembers.end(), target->GetGUID()) != pull.packMembers.end())
+        {
+            for (ObjectGuid const guid : pull.packMembers)
+                if (Unit* const member = ObjectAccessor::GetUnit(*bot, guid))
+                    pack.push_back(member);
+        }
+        else if (PlayerbotAI* const botAI = GET_PLAYERBOT_AI(bot))
+        {
+            // No plan of this pack to read it from (a stage, an unplanned aggro)
+            for (Unit* const member : DcPullPlanner::PackShooters(botAI, target, /*everyMember*/ true))
+                pack.push_back(member);
+        }
+
+        std::vector<uint64> members;
+        uint32 key = 0;  // the lowest spawn id, the row's name for the pack
+        for (Unit* const member : pack)
+        {
+            uint64 const guid = member->GetGUID().GetRawValue();
+            if (std::find(members.begin(), members.end(), guid) != members.end())
+                continue;
+            members.push_back(guid);
+            if (Creature const* const creature = member->ToCreature())
+                if (uint32 const spawn = creature->GetSpawnId())
+                    key = key ? std::min(key, spawn) : spawn;
+        }
+
+        DcRunState& run = DcRun::Of(context);
+        DcPullMemoryRules::Remember(run.failedPulls, members);
+        EventLog::DungeonRun(bot, run.runMap ? run.runMap : bot->GetMapId(), "pull_failed", key,
+                             static_cast<uint32>(members.size()));
+    }
     bool ScriptedPackStillFighting(Player* bot, ScriptedPullStage const& stage,
                                    float* hpSum = nullptr);
 
@@ -149,7 +186,7 @@ namespace
     // A latched stage short-circuits every gate above it: ScriptedPullRegistry::Find
     // returns the pinned row whatever the arm gates say, DungeonClearPullTargetValue
     // resolves that row's pack AHEAD of the corridor scan, the advance rung stands
-    // down outright and the followers stay camp-held. So the abort set abortTarget to
+    // down outright and the followers stay camp-held. So the abort remembered
     // the very GUID the plan then kept handing back, the pull trigger deferred on it
     // every tick, the maneuver never ran again — and nothing was left that could clear
     // either flag.
@@ -424,7 +461,7 @@ namespace
 
     // Consecutive fizzled pulls of the SAME pack (Engage cleanup found the pull
     // target alive and idle — the drag never delivered it) before the pack is
-    // handed to the normal walk-in engage via abortTarget. Casters and planted
+    // handed to the normal walk-in engage (DcRunState::failedPulls). Casters and planted
     // stragglers ignore the drag-back, evade home once the tank breaks LOS at
     // camp, and a re-pull just repeats the fizzle — the tank bouncing forward
     // and back while the party stands at camp never entering combat.
@@ -1212,7 +1249,7 @@ bool DungeonClearPullAction::Execute(Event /*event*/)
                 // Hand this pack to the normal walk-in engage so the run never hangs —
                 // which means unlatching a scripted stage too, or "so the run never
                 // hangs" is exactly what it stops doing (see AbandonScriptedStage).
-                pull.abortTarget = trash->GetGUID();
+                RememberFailedPull(bot, context, pull, trash);
                 AbandonScriptedStage(pull);
                 DcSetPullPhase(context, DcPullPhase::Idle);
                 DC_PULL_INFO("[DC:{}] advanced-pull: tag timed out (target {} at "
@@ -1331,7 +1368,7 @@ bool DungeonClearPullAction::Execute(Event /*event*/)
                 }
                 if (chase == DungeonClearMath::ChaseVerdict::GiveUp)
                 {
-                    pull.abortTarget = trash->GetGUID();
+                    RememberFailedPull(bot, context, pull, trash);
                     DcSetPullPhase(context, DcPullPhase::Idle);
                     DC_PULL_INFO("[DC:{}] advanced-pull: {} kept walking away from the "
                                  "spot we planned the pull against ({:.1f}yd out) -> "
@@ -1954,7 +1991,7 @@ bool DungeonClearPullAction::Execute(Event /*event*/)
             // Couldn't move, not moving, and not there: navmesh wedge. Abort to normal
             // engage. Unlatch any scripted stage on the way out — see
             // AbandonScriptedStage for what leaving it latched costs.
-            pull.abortTarget = trash->GetGUID();
+            RememberFailedPull(bot, context, pull, trash);
             AbandonScriptedStage(pull);
             DcSetPullPhase(context, DcPullPhase::Idle);
             DC_PULL_INFO("[DC:{}] advanced-pull: tag navmesh-wedged ({:.1f}yd to "
@@ -2022,8 +2059,6 @@ namespace
     //     !IsInCombat() — see the maneuver's Engage branch for what that cost.
     void EndCampFight(Player* bot, AiObjectContext* context, DcPullContext& pull)
     {
-            pull.abortTarget = ObjectGuid::Empty;
-
             // Engage-fizzle latch. The fight "ended" (tank out of combat) with
             // the pulled pack still alive and idle: the drag never delivered it
             // — a caster/planted straggler held its ground and evaded home the
@@ -2031,7 +2066,7 @@ namespace
             // same fizzle (the tank bounces forward and back while the party
             // stands passive at camp, never entering combat), so after
             // DC_PULL_FIZZLE_MAX consecutive fizzles hand the pack to the
-            // normal walk-in engage: blocking-trash exempts the abortTarget
+            // normal walk-in engage: blocking-trash exempts a failed pack
             // from pull-mode standdown, the tank fights it where it stands, and
             // the leader-fight assist drives the party in. A pack that died or
             // is still being fought by the party resets the latch.
@@ -2071,7 +2106,7 @@ namespace
                 // combat when its target became unreachable.
                 if (handoff)
                 {
-                    pull.abortTarget = pull.fizzleTarget;
+                    RememberFailedPull(bot, context, pull, pulled);
                     DC_PULL_INFO("[DC:{}] advanced-pull: pull of {} fizzled {}x "
                                  "(alive and idle after the camp fight, {:.0f}% hp, "
                                  "{:.1f}yd) -> handing to normal engage",

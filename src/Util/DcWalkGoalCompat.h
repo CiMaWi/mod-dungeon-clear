@@ -33,6 +33,18 @@ namespace DcWalkGoal
 #endif
     }
 
+    // The layer refuses a bare MovePoint of the bot's AI: true is a move that failed (positioning §7)
+    inline bool Refused(PlayerbotAI* botAI, char const* name)
+    {
+#ifdef DC_HAS_WALK_GOAL
+        return botAI && Steering::Refuses(botAI, Steering::Raw::Move, name);
+#else
+        (void)botAI;
+        (void)name;
+        return false;
+#endif
+    }
+
     // A creature beside that one, named until it is dead or gone: one that blocked the walk (DcWayPull)
     inline void NoteBeside(PlayerbotAI* botAI, ObjectGuid unit)
     {

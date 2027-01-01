@@ -50,7 +50,8 @@
 //   Maraudon's Creeping Sludge (map 349, entry 12222) is the same threat one tier
 //   down: a permanent 5yd / ~100 dps "Poison Shock" sphere on a mob that moves at
 //   2.0 yd/s. Slow enough that everyone except the melee swinging at it can simply
-//   stand outside, which is exactly what a threat-1 keep-out buys.
+//   stand outside, which is exactly what a threat-1 keep-out buys. Who steps out of
+//   it in the fight is mod-playerbots' "maraudon" strategy's decision, not a row's.
 //
 //   (2) A persistent pulse the party must actively VACATE, from a creature it
 //   canNOT fight. On death the live Sentinel summons the "Destroyed Sentinel"
@@ -103,10 +104,9 @@ struct DcHazardEmitter
     float  zBand{12.0f};
 
     // Active-vacate pulse (threat 2), yd. When > 0, this is a creature the party
-    // must MOVE OUT of — either because it cannot be fought at all (the Destroyed
-    // Sentinel is NOT_SELECTABLE) or because meleeing it is never worth the aura
-    // (Maraudon's Creeping Sludge, which at 2.0 yd/s can be left standing). This
-    // is the raw pulse radius; the two bands below place the retreat around it.
+    // must MOVE OUT of because it cannot be fought at all (the Destroyed Sentinel
+    // is NOT_SELECTABLE). This is the raw pulse radius; the two bands below place
+    // the retreat around it.
     // 0 => this emitter is fought or merely avoided in placement, never fled.
     float  vacateRadius{0.0f};
 
@@ -120,12 +120,6 @@ struct DcHazardEmitter
     // The defaults (2 / 6) are the Destroyed Sentinel's: flee just past the rim
     // and go inert on arrival, so the party carries ONWARD past the corpse rather
     // than being pinned at the rim by a summon that cannot be killed.
-    //
-    // A row raises `holdBand` when the party must not merely leave but STAY OUT
-    // while the emitter lives — a live, slow mob the melee are meant to abandon
-    // rather than trade with. A wide hold band beats the bot's own MoveChase:
-    // every time the chase pulls it back inside, the retreat pushes it out again,
-    // so it orbits outside the aura instead of oscillating through it.
     float  holdBand{2.0f};
     float  retreatSlack{6.0f};
 };

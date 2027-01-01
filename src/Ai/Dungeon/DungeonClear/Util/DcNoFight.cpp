@@ -93,8 +93,31 @@ namespace
         {
             seen.invisible = !creature->IsVisible();   // the script's switch, not stealth
             seen.immune = creature->IsImmuneToPC();
+            seen.unselectable = creature->HasUnitFlag(UNIT_FLAG_NOT_SELECTABLE);
+            seen.acts = creature->GetVictim() || creature->IsNonMeleeSpellCast(false);
         }
         return seen;
+    }
+
+    // Does a creature other than this one fight the party? One that lies too, or is no fight already, does not.
+    bool OthersFight(Player* bot, Memory const& memory, Creature const* creature)
+    {
+        bool fight = false;
+        EachMember(bot, [&](Player* member)
+        {
+            for (auto const& [guid, ref] : member->GetCombatManager().GetPvECombatRefs())
+            {
+                Unit* const other = ref ? ref->GetOther(member) : nullptr;
+                Creature* const second = other ? other->ToCreature() : nullptr;
+                if (second && second != creature && second->IsAlive() && !second->IsControlledByPlayer() &&
+                    (!second->HasUnitFlag(UNIT_FLAG_NOT_SELECTABLE) || second->isMoving() || second->GetVictim() ||
+                     second->IsNonMeleeSpellCast(false)) &&
+                    member->GetExactDistSq(second) <= DC_ENGAGEMENT_RADIUS * DC_ENGAGEMENT_RADIUS &&
+                    !DcNoFightRules::IsNoFight(memory, second->GetGUID().GetRawValue()))
+                    fight = true;
+            }
+        });
+        return fight;
     }
 
     void Look(Player* bot, Memory& memory, Creature* creature, uint32 now)
@@ -104,21 +127,24 @@ namespace
         seen.evading = creature->GetCombatManager().IsInEvadeMode();
         seen.moving = creature->isMoving();
         seen.goingHome = creature->GetCombatManager().GetEvadeState() == EVADE_STATE_HOME;
+        seen.othersFight = seen.unselectable && !seen.acts && OthersFight(bot, memory, creature);
         bool const before = DcNoFightRules::IsNoFight(memory, guid);
         Route const route =
             DcNoFightRules::RouteDue(memory, guid, seen, now) ? RouteTo(bot, creature) : Route::NotAsked;
         bool const after = DcNoFightRules::Note(memory, guid, seen, route, now);
         if (after != before)
+        {
+            DcNoFightRules::Mark const* const mark = DcNoFightRules::Find(memory, guid);
+            char const* const why = DcNoFightRules::Hidden(seen) ? "it is hidden"
+                                    : mark && mark->lyingSinceMs ? "it lies and only holds"
+                                                                 : "nobody has a route to it";
             LOG_INFO("playerbots.dungeonclear",
-                     "[DC:{}] {} (entry {}, spawn {}) at {:.1f}yd: {} (evading {}, moving {}, route {})",
+                     "[DC:{}] {} (entry {}, spawn {}) at {:.1f}yd: {}{}{} (evading {}, moving {}, route {})",
                      bot->GetName(), creature->GetName(), creature->GetEntry(), creature->GetSpawnId(),
-                     bot->GetExactDist(creature),
-                     after ? (DcNoFightRules::Hidden(seen)
-                                  ? "no fight, it is hidden; the party leaves it alone"
-                                  : "no fight, nobody has a route to it; the party leaves it alone")
-                           : "an ordinary fight again",
-                     seen.evading, seen.moving,
+                     bot->GetExactDist(creature), after ? "no fight, " : "an ordinary fight again", after ? why : "",
+                     after ? "; the party leaves it alone" : "", seen.evading, seen.moving,
                      route == Route::NotAsked ? "not asked" : (route == Route::Some ? "some" : "none"));
+        }
     }
 
     // The driver's own holds on the creature: a target it kept for the pull, a pull under way, the scout's drag-back.

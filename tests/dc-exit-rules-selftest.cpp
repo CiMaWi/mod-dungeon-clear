@@ -105,6 +105,28 @@ int main()
         Check(!x.TickRejoin(5, 8.0f, 0.5f, 0x00001800u, 6000), "across the clock's wrap: lost after the window");
     }
 
+    // A leaving member held in a fight (dungeons DN20): let go once nobody has struck it for the bound.
+    {
+        using DcExitRules::Held;
+        using DcExitRules::kHeldMs;
+        using DcExitRules::LetsGo;
+        Held h;
+        Check(!LetsGo(h, false, false, 100, 1000), "held: no fight, nothing to let go");
+        Check(!LetsGo(h, true, false, 100, 2000), "held: a fight just begun");
+        Check(!LetsGo(h, true, false, 100, 2000 + kHeldMs - 1), "held: inside the bound");
+        Check(LetsGo(h, true, false, 100, 2000 + kHeldMs), "held: nobody struck it for the bound");
+        h.letGo = true;
+        Check(!LetsGo(h, false, false, 100, 8000), "held: free after it let go");
+        Check(LetsGo(h, true, false, 100, 8100), "held: the fight back without a blow is let go at once");
+        Check(!LetsGo(h, true, true, 100, 8200), "held: an attacker in reach");
+        Check(!LetsGo(h, true, false, 100, 8300), "held: the bound counts anew from the blow");
+        Check(!LetsGo(h, true, false, 90, 8200 + kHeldMs), "held: struck from afar, health falls");
+        Check(LetsGo(h, true, false, 95, 8200 + 2 * kHeldMs), "held: health that rises is no blow");
+        Held w;
+        Check(!LetsGo(w, true, false, 100, 0xFFFFFF00u), "held: across the clock's wrap, begun");
+        Check(LetsGo(w, true, false, 100, 0xFFFFFF00u + kHeldMs), "held: across the clock's wrap, let go");
+    }
+
     // The leave row's word.
     Check(Same(DcExitRules::LeaveWord(Way::Walk), "leave walk"), "walk word");
     Check(Same(DcExitRules::LeaveWord(Way::Hearth), "leave hearth"), "hearth word");

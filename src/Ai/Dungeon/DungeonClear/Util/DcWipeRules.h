@@ -272,17 +272,19 @@ namespace DcWipeRules
         Hold,         // the owner beside a person: the spirit healer; the run holds (DcWipeHold) until it is back
     };
 
-    // `memberInside`: another member online is on the run's map, alive or not.
-    inline GiveUp OnGiveUp(bool owner, bool alone, bool memberInside)
+    // `memberAlive`: another member online stands alive on the run's map; bodies are no party left (DN.7).
+    // `awaitsOwner` (DcWipeHold): a counted wipe whose owner never stood inside since. Without it, and with no way of
+    // its own, the owner stood again and died once more on the wipe's way.
+    inline GiveUp OnGiveUp(bool owner, bool alone, bool memberAlive, bool awaitsOwner)
     {
         if (!owner)
             return GiveUp::Healer;
-        return alone && memberInside ? GiveUp::EndFailed : GiveUp::EndWipedOut;
+        return memberAlive && (alone || !awaitsOwner) ? GiveUp::EndFailed : GiveUp::EndWipedOut;
     }
 
-    inline GiveUp OnGiveUp(Party party, bool owner, bool alone, bool memberInside)
+    inline GiveUp OnGiveUp(Party party, bool owner, bool alone, bool memberAlive, bool awaitsOwner)
     {
-        return party == Party::Person && owner ? GiveUp::Hold : OnGiveUp(owner, alone, memberInside);
+        return party == Party::Person && owner ? GiveUp::Hold : OnGiveUp(owner, alone, memberAlive, awaitsOwner);
     }
 
     // The driver that gives up its way back may pass the run on to a tank that stands inside (consolidation-5 CN27c4;

@@ -111,6 +111,13 @@ struct DungeonEventProgress
     // Drive runs (dungeons WJ10); this is the time it waited so.
     DcEventStallRules::WaitClock killWait;
 
+    // Where the creature a kill step leads to stood when it was last logged: one line per place, none per tick.
+    // ledToEntry 0: none logged.
+    uint32 ledToEntry{0};
+    float ledToX{0.0f};
+    float ledToY{0.0f};
+    float ledToZ{0.0f};
+
     // The failure a drive path hands to the executor for a wait that Drive does
     // not see (HandFailure); RunStep takes it. None: nothing handed.
     DcEventStallRules::Reason handedReason{DcEventStallRules::Reason::None};
@@ -213,6 +220,7 @@ struct DungeonEventProgress
         lastDriveMs = 0;
         instanceId = 0;
         escortMemory = {};
+        ledToEntry = 0;
         maxStepIndex = 0;
         progressMs = 0;
         ClearUsedUp();

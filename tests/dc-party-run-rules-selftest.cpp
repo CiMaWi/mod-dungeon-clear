@@ -69,13 +69,15 @@ struct Run
     bool enabled = true;
     bool drain = false;
     bool held = false;
+    bool leaderWaits = false;  // "wait here" said to the leader itself
     Pause pause = Pause::None;
 
     void Tick()
     {
-        if (Pause const due = PauseDue(enabled, pause != Pause::None, drain, held); due != Pause::None)
+        bool const holds = Held(held, leaderWaits);
+        if (Pause const due = PauseDue(enabled, pause != Pause::None, drain, holds); due != Pause::None)
             pause = due;
-        else if (GoesOn(enabled, pause != Pause::None, held, pause == Pause::Person))
+        else if (GoesOn(enabled, pause != Pause::None, holds, pause == Pause::Person))
             pause = Pause::None;
     }
     void StopCalledOff()
@@ -121,6 +123,28 @@ void CaseHold()
     Check(!GoesOn(false, true, false, true), "a run that ended goes on");
     Check(PauseDue(false, false, true, true) == Pause::None, "a run that is off pauses");
 }
+
+// The leader told to "wait here" holds the run in every group, whatever its purpose writes each second
+void CaseLeaderWaits()
+{
+    Run run;
+    run.leaderWaits = true;
+    run.Tick();
+    Check(run.pause == Pause::Person, "a waiting leader's run goes on");
+    run.held = false;  // the once-a-second pass of a purpose without a hold
+    run.Tick();
+    Check(run.pause == Pause::Person, "the purpose's pass lifts the leader's own wait");
+    run.leaderWaits = false;
+    run.Tick();
+    Check(run.pause == Pause::None, "the called leader does not go on");
+
+    run.held = true;
+    run.leaderWaits = true;
+    run.Tick();
+    run.leaderWaits = false;
+    run.Tick();
+    Check(run.pause == Pause::Person, "the leader's call lifts the person's hold of the run");
+}
 }  // namespace
 
 int main()
@@ -129,6 +153,7 @@ int main()
     CaseBots();
     CasePerson();
     CaseHold();
+    CaseLeaderWaits();
     std::cout << "dc-party-run-rules: " << passed << " passed, " << failed << " failed\n";
     return failed ? 1 : 0;
 }

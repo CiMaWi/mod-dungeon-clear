@@ -84,37 +84,16 @@ namespace
     // idle as well as in combat — merely walking a follower within 5yd of a
     // sleeping one costs ~200 and pulls it.
     //
-    // The sludge is what makes a keep-out the RIGHT tool rather than a lie: at
-    // speed_run 0.285714 it moves ~2.0 yd/s, under a third of a player's 7.0, so
-    // a bot that stays out of the sphere can never be dragged back into it. That
-    // is the opposite of the Eredar Deathbringer note below, where the aura is
-    // wider than the party's working ranges and standing off is impossible.
-    //
     // radius 8 = the 5yd pulse plus 3yd of drift margin, the same sizing as the
     // Noxious Cloud pool below and for the same reason: wide enough that a camp
     // anchor or a fan-out slot is not planted on the rim, tight enough that 24 of
     // them do not sterilise the corridors the party still has to clear.
     //
-    // MELEE NEVER TRADE WITH THIS MOB. That is how the sludge is meant to be
-    // fought and it is what the vacate bands encode: melee reach is 3D < 4.75yd
-    // against a 5.0yd pulse, so "in melee" and "in the aura" are the same place —
-    // there is no stance from which a melee bot can hit it without eating ~100 dps,
-    // and against 4-8 of them at once that is 400-800 dps on the melee cluster. The
-    // sludge is slow enough that nobody has to accept that trade: the party leaves
-    // it standing, the ranged shoot it down, and it never catches anyone.
-    //
-    // Hence vacateRadius 5 with holdBand 6 (in danger inside 11yd) and
-    // retreatSlack 9 (flee to 14yd). The wide hold band is the whole point — it
-    // has to outlast the bot's own MoveChase, which will keep pulling it back to
-    // 4.75yd. At holdBand 2 the bot would read clear at 7yd, get chased back to
-    // 4.75, and oscillate THROUGH the aura taking roughly half the damage for none
-    // of the benefit. At 6 the chase never gets it closer than 11 before the
-    // retreat pushes it back out to 14, so it orbits the pack and takes nothing.
-    //
-    // First attempt at this row (S1799) set vacateRadius 0 — avoidance only, on the
-    // reasoning that melee must be able to swing. tr-20260815-134844-3 and -5 are
-    // what that cost: the tank stood in the sphere for the whole fight and died on
-    // the first sludge pull of both runs, ending them at 4m24s and 3m41s.
+    // NO vacateRadius: who steps out of the pulse in a fight is mod-playerbots' "maraudon" strategy's decision alone
+    // (its MaraRules.h). Ranged and healer always leave; melee leave the pack while a ranged damage dealer shoots one
+    // of it, and go in when nobody does. This row drove every role out to 14yd before that strategy existed, because
+    // the tank then stood in the pulse for the whole fight and died on the first pull (tr-20260815-134844-3 and -5).
+    // Beside the strategy it moved melee out every 3s of fights nobody else fought (dungeons-5 DN13).
     //
     // No DcNavPenaltyRegistry counterpart: every Creeping Sludge spawn has
     // MovementType != 0 with wander_distance 1-5, so there is no author-time
@@ -143,8 +122,7 @@ namespace
     // be interrupted. Leaving is the whole answer.
     //
     // The bands are the Destroyed Sentinel's "leave, then carry on" pair (hold 2,
-    // slack 6), NOT Maraudon's wide stay-out pair, and that is deliberate: the
-    // party is mid-encounter with a live boss it must keep tanking, the dummy
+    // slack 6), and that is deliberate: the party is mid-encounter with a live boss it must keep tanking, the dummy
     // despawns on its own in ~10s, and a wide hold band would walk the melee off
     // Ingvar for a hazard that is about to delete itself. Danger band is
     // 5 + 2 = 7yd; the retreat aims at 5 + 6 = 11yd, outside this row's own 7yd
@@ -309,7 +287,7 @@ namespace
         { 552, 21761, /*Destroyed Sentinel (leave once)  */ 15.0f, 12.0f, 15.0f, 2.0f, 6.0f },
         { 552, 21303, /*Defender Corpse                  */ 12.0f,  8.0f,  0.0f, 2.0f, 6.0f },
         { 552, 21304, /*Warder Corpse                    */ 12.0f,  8.0f,  0.0f, 2.0f, 6.0f },
-        { 349, 12222, /*Creeping Sludge    (STAY OUT)    */  8.0f,  6.0f,  5.0f, 6.0f, 9.0f },
+        { 349, 12222, /*Creeping Sludge    (fought)      */  8.0f,  6.0f,  0.0f, 2.0f, 6.0f },
         { 574, 23997, /*Ingvar Throw Dummy (leave once)  */  7.0f, 10.0f,  5.0f, 2.0f, 6.0f },
         { 599, 28265, /*Searing Gaze trig  (leave once)  */  8.0f,  8.0f,  5.0f, 2.0f, 6.0f },
         { 599, 28237, /*Dark Matter Target (leave once)  */  8.0f, 12.0f,  5.0f, 2.0f, 6.0f },

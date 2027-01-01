@@ -27,6 +27,7 @@ namespace DcRecordRules
         uint32_t runMap = 0;
         uint32_t runInstance = 0;
         DcRunRowRules::Fight fight;
+        bool awaitsOwner = false;  // DcWipeHold::awaitsOwner
     };
 
     struct AwayHalf
@@ -112,7 +113,9 @@ namespace DcRecordRules
     template <class Run>
     Facts FactsOf(Run const& run)
     {
-        return Facts{run.enabled, run.wipeHold.active, run.startMs, run.runMap, run.runInstance, run.fight};
+        return Facts{run.enabled,     run.wipeHold.active, run.startMs,
+                     run.runMap,      run.runInstance,     run.fight,
+                     run.wipeHold.awaitsOwner};
     }
 
     // The bot begins to drive the instance's run: the state it holds itself becomes the run's. Another driver's name

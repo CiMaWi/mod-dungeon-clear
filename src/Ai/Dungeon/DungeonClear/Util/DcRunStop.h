@@ -35,8 +35,11 @@ namespace DcRunStop
     // The pause reason of a run the party's person holds (groups-3 GC14)
     inline constexpr char const* HOLD_REASON = "you asked to wait or go first";
 
-    // The run stands by its person's hold, which is lifted: it goes on
-    bool HoldLifted(DcRunState const& run);
+    // The run of `leader` is held: by its person, or because the leader itself was told to "wait here"
+    bool Held(Player* leader, DcRunState const& run);
+
+    // The run stands by a hold, which is lifted: it goes on
+    bool HoldLifted(Player* leader, DcRunState const& run);
 
     // World thread, once a second, a started run of a dungeon purpose: the person's hold goes onto the run of
     // `asker`'s party, or off it. True once per pause at a door the driver cannot open, when `tellsPerson`:

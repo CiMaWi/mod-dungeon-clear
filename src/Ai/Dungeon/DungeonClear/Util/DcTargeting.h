@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "ObjectGuid.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPullMemoryRules.h"
 #include "MoveSplineInitArgs.h"
 #include "Position.h"
 #include "Ai/Dungeon/DungeonClear/Util/ChunkedPathfinder.h"
@@ -150,7 +151,7 @@ public:
     static bool IsBossSummon(Unit const* u);
 
     // Validity predicate for KEEPING the sticky pull target between scans:
-    // alive, hostile, not a dungeon boss, not the pull context's abort target,
+    // alive, hostile, not a dungeon boss, not in a pack whose pull failed,
     // within the scan look-ahead plus a slack band, level-reachable, and no
     // closed door between.
     // Deliberately does NOT require it to still be the closest blocker or
@@ -370,7 +371,7 @@ public:
                                          float radius, float zBand = 20.0f,
                                          std::vector<uint32> const* entryFilter = nullptr,
                                          Position const* rankFrom = nullptr,
-                                         ObjectGuid exclude = ObjectGuid::Empty,
+                                         std::vector<DcPullMemoryRules::Pack> const* exclude = nullptr,
                                          Position const* awayFrom = nullptr);
 
 };

@@ -187,6 +187,11 @@ void DungeonClearStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
         "dungeon clear door reopened",
         { NextAction("dungeon clear door reopened", DcRel::DoorReopened) }));
 
+    // The run's no-progress clock and the leave of a member held in combat (dungeons DN20): in both engines. Named
+    // without the "dungeon clear" prefix, so a raid encounter's stand-down does not silence them.
+    triggers.push_back(new TriggerNode("dc still", { NextAction("dc still", DcRel::Still) }));
+    triggers.push_back(new TriggerNode("dc leave fight", { NextAction("dc leave fight", DcRel::LeaveFight) }));
+
     // A party of bots at a door that stays shut: one fresh look, then the run ends (dungeons WJ22).
     triggers.push_back(new TriggerNode(
         "dungeon clear stand",
@@ -516,6 +521,11 @@ void DungeonClearStrategy::InitMultipliers(std::vector<Multiplier*>& multipliers
 
 void DungeonClearCombatStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
 {
+    // The run's no-progress clock and the leave of a member held in combat (dungeons DN20): in both engines. Named
+    // without the "dungeon clear" prefix, so a raid encounter's stand-down does not silence them.
+    triggers.push_back(new TriggerNode("dc still", { NextAction("dc still", DcRel::Still) }));
+    triggers.push_back(new TriggerNode("dc leave fight", { NextAction("dc leave fight", DcRel::LeaveFight) }));
+
     // Phantom-combat escape hatch (ANY member). A bot left flagged in combat by a
     // mob that spawned far away / behind a gate — nothing meleeing it, no victim, no
     // reachable holder — force-clears its combat after DungeonClear.StuckCombatTimeout

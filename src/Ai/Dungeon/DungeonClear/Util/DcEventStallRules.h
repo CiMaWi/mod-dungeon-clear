@@ -193,6 +193,19 @@ namespace DcEventStallRules
         return seenDue && canJudge ? Sweep::Done : Sweep::Leave;
     }
 
+    // A door's event (dungeons-5 DN21): condition and judge look at the same thing, the door. Due while it is found
+    // shut and its turn has come; judged wherever it is found. So only a door found open latches the event: a
+    // condition that also asks for something farther off reads false from inside the judge's circle, as if done.
+    inline bool DoorDue(bool isTurn, bool found, bool shut)
+    {
+        return isTurn && found && shut;
+    }
+
+    inline bool DoorJudged(bool isTurn, bool found)
+    {
+        return isTurn && found;
+    }
+
     // The waits a drive path holds before the executor sees the step (dungeons WJ10). Each has a clock here, and when
     // it is over the path hands the executor a failure (DungeonEventExecutor::HandFailure): the retry and the end stay
     // the executor's. A clock adds up the time between two readings; a longer gap than `gapMs` (a fight, another

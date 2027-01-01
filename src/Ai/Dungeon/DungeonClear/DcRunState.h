@@ -25,8 +25,10 @@
 #include "Ai/Dungeon/DungeonClear/Util/DcRunRowRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcRunWing.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcOptionalBossRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcPullMemoryRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcSectionRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStandRules.h"
+#include "Ai/Dungeon/DungeonClear/Util/DcStillRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStrandedDecision.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcStuckCombatRules.h"
 #include "Ai/Dungeon/DungeonClear/Util/DcThrottle.h"
@@ -164,6 +166,9 @@ struct DcRunState
 
     // The creatures that blocked the driver's way, until they are gone (DcWayPull).
     std::vector<DcWayPullRules::Held> wayPulls;
+
+    // The packs a pull gave up on: walked up to and fought where they stand, until they fought or are dead
+    std::vector<DcPullMemoryRules::Pack> failedPulls;
 
     // Wait at Boss (DungeonClear.WaitAtBoss): GUID of the last boss the run
     // auto-paused at for the human's go-ahead, stamped AT PAUSE TIME by the
@@ -332,6 +337,8 @@ struct DcRunState
     // for. See Util/DcCombatPurge.h.
     DcRunProgress::Mark progress;
     DcRunProgress::Mark purgeProgress;
+    // The run's own clock over every stand (dungeons DN20, DcStillRules): only progress writes it. Fed by DcStillClock
+    DcStillRules::State still;
     // The stranded wait's own clock (DcStrandedDecision::NextStrandedSince): getMSTime() of the first tick of this
     // stretch with a member stranded outside the anchor's fight, 0 = none; and why `progress` last re-armed in it
     // (DcStrandedDecision::Rearm), for the recovery's line.
@@ -916,7 +923,8 @@ struct DcRunState
     }
 
     // What goes along when a start moves the run to another tank (DcOnAction): its start, its wing, a `section` row
-    // still to write, a stop's hold, a raid's tries. A run taken over (DcActionShared::TakeRunOver) stays whole.
+    // still to write, a stop's hold, a raid's tries, its no-progress clock, its failed pulls. A run
+    // taken over (DcActionShared::TakeRunOver) stays whole.
     void MovesFrom(DcRunState const& last)
     {
         startMs = last.startMs;
@@ -924,6 +932,8 @@ struct DcRunState
         section = last.section;
         drain = last.drain;
         raidTries = last.raidTries;
+        still = last.still;
+        failedPulls = last.failedPulls;
     }
 
     // What a full teardown leaves
