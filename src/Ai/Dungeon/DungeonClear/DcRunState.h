@@ -339,12 +339,12 @@ struct DcRunState
     DcRunProgress::Mark purgeProgress;
     // The run's own clock over every stand (dungeons DN20, DcStillRules): only progress writes it. Fed by DcStillClock
     DcStillRules::State still;
-    // The stranded wait's own clock (DcStrandedDecision::NextStrandedSince): getMSTime() of the first tick of this
-    // stretch with a member stranded outside the anchor's fight, 0 = none; and why `progress` last re-armed in it
+    // The stranded wait's own clock (DcStrandedDecision::NoteOut): getMSTime() of the first tick of the longest
+    // running stray's time, 0 = no stray; and why `progress` last re-armed in it
     // (DcStrandedDecision::Rearm), for the recovery's line.
     uint32 strandedSinceMs = 0;
     uint8 strandedRearm = 0;
-    // ...and each stray's own first tick (DcStrandedDecision::NoteOut), by the member's guid.
+    // ...and each member's own first tick and place since it was a stray (NoteOut), by the member's guid.
     std::vector<DcStrandedDecision::OutSince> strandedOut;
     // The leader's wait on a member left behind (dungeons WD20, DcLeftBehindRules): one stretch per member, kept by
     // Util/DcLeftBehind.cpp, ended by the member inside the gate, another stray, or the recovery's bound.

@@ -6,9 +6,10 @@
 // Standalone check of the stranded-member rule's two clocks (src/Ai/Dungeon/DungeonClear/Util/DcStrandedDecision.h,
 // dungeons WDL3): the no-progress clock as before (a fight in the party or a fresh stamp holds it), and the wait's own
 // clock, which every wait ends by: a member out of range past twice the window is recovered however often the
-// no-progress clock was re-armed meanwhile; the anchor's own fight and the end of the stray stop it; a member's fight
-// far off does not. Either clock moves only a member that was itself out of range for the window
-// (groups-4 GD.12). Run by the hub's `node tools/selftests.js --repo <mod-dungeon-clear>` (tests/selftests.json).
+// no-progress clock was re-armed meanwhile; the anchor's own fight and the member's own move (awareness-9 BE1a, not
+// the leader coming to it) end it; a member's fight far off does not. Either clock moves only a member that was itself
+// out of range for the window (groups-4 GD.12). Run by the hub's `node tools/selftests.js --repo <mod-dungeon-clear>`
+// (tests/selftests.json).
 #include <cstdint>
 #include <iostream>
 #include <string>
@@ -43,7 +44,15 @@ Member Bot(float distToTank, bool tank = false)
     m.onMap = true;
     m.isTank = tank;
     m.distToTank = distToTank;
+    m.x = distToTank;  // the tank stands at the origin, unless a case moves it
     return m;
+}
+
+// `m` walks to `yards` from a tank at the origin.
+void Stand(Member& m, float yards)
+{
+    m.x = yards;
+    m.distToTank = yards;
 }
 
 // Tank, two members close, a healer 55 yd off (the Deadmines case).
@@ -65,7 +74,6 @@ int RunOf(PartyAt partyAt, int ticks, Rearm rearm, AnchorFights anchorFights, bo
 {
     std::vector<DcStrandedDecision::OutSince> out;
     uint32_t progress = start;
-    uint32_t since = 0;
     for (int t = 0; t <= ticks; ++t)
     {
         uint32_t const now = start + static_cast<uint32_t>(t) * 1000u;
@@ -78,10 +86,7 @@ int RunOf(PartyAt partyAt, int ticks, Rearm rearm, AnchorFights anchorFights, bo
         in.partyEngaged = rearm(t);
         in.anchorEngaged = anchorFights(t);
         std::vector<Member> party = partyAt(t);
-        DcStrandedDecision::NoteOut(in, party, out);
-        bool const anyStray = !DcStrandedDecision::Strays(in, party).empty();
-        since = DcStrandedDecision::NextStrandedSince(since, anyStray, in.anchorEngaged, now);
-        in.strandedSinceMs = since;
+        in.strandedSinceMs = DcStrandedDecision::NoteOut(in, party, out);
         DcStrandedDecision::Result const r = DcStrandedDecision::Decide(in, party);
         if (r.recover)
         {
@@ -141,7 +146,7 @@ int main()
             return [healerFrom, thirdFrom](int t)
             {
                 std::vector<Member> party = Party(t >= healerFrom ? 55.0f : 8.0f);
-                party[2].distToTank = t >= thirdFrom ? 40.0f : 8.0f;
+                Stand(party[2], t >= thirdFrom ? 40.0f : 8.0f);
                 return party;
             };
         };
@@ -155,15 +160,15 @@ int main()
               "dips in and out: never");
         Check(Run(Party(55.0f), 17 * 60, every30, never, byBound) == 120 && byBound,
               "the 17-minute wait still ends at the bound");
-        // The party's wait goes from one member to the next: the bound waits for the second one's own minute.
+        // The party's wait goes from one member to the next: the first walked back, so the second has its own bound.
         auto const relay = [](int t)
         {
             std::vector<Member> party = Party(t < 70 ? 55.0f : 8.0f);
-            party[2].distToTank = t >= 65 ? 40.0f : 8.0f;
+            Stand(party[2], t >= 65 ? 40.0f : 8.0f);
             return party;
         };
-        Check(RunOf(relay, 600, every30, never, byBound, taken) == 125 && byBound && taken == std::vector<int>{2},
-              "one after the other: the bound takes only who was out for a minute");
+        Check(RunOf(relay, 600, every30, never, byBound, taken) == 185 && byBound && taken == std::vector<int>{2},
+              "one after the other: the second has its own two minutes");
 
         // The move (the glue's Recover) asks IsTaken with OutFor: it names whom the verdict named.
         std::vector<OutSince> out;
@@ -206,6 +211,68 @@ int main()
         in.anchorEngaged = true;
         DcStrandedDecision::NoteOut(in, party, out);
         Check(party[3].outMs == 0 && out.empty(), "the tank fights: no member's time runs");
+    }
+
+    // Awareness-9 BE1a: only the member's own move ends its time out of range, not the leader coming to it.
+    {
+        std::vector<int> taken;
+        // The leader at `tankX` of a standing healer (at 55 yd): every 27 s it walks back to 15 yd from it.
+        auto const walkBack = [](int t)
+        {
+            float const tankX = t % 27 < 15 ? 0.0f : 40.0f;
+            std::vector<Member> party = Party(55.0f);
+            party[0].x = tankX;
+            party[1].x = tankX + 5.0f;
+            party[2].x = tankX + 8.0f;
+            party[3].distToTank = 55.0f - tankX;
+            return party;
+        };
+        Check(RunOf(walkBack, 600, every30, never, byBound, taken) == 120 && byBound && taken == std::vector<int>{3},
+              "the leader walks back four times to a standing member: taken at the bound");
+        auto const fightBetween = [](int t) { return t >= 100 && t < 110; };
+        Check(RunOf(walkBack, 600, every30, fightBetween, byBound, taken) == 230 && byBound,
+              "a fight between clears it: the bound from the fight's end");
+
+        // The healer follows 12 yd every 27 s and stays 55 yd behind: the tank goes on as far.
+        auto const follows = [](int t)
+        {
+            float const walked = 12.0f * static_cast<float>(t / 27);
+            std::vector<Member> party = Party(55.0f);
+            for (Member& m : party)
+                m.x += walked;
+            return party;
+        };
+        Check(RunOf(follows, 600, every30, never, byBound, taken) == -1,
+              "a member that follows 10 yd each time: never");
+
+        // The third member stands 40 yd off while the healer walks about out of range.
+        auto const oneMoves = [](int t)
+        {
+            std::vector<Member> party = Party(55.0f);
+            Stand(party[2], 40.0f);
+            party[3].y = t / 27 % 2 ? 12.0f : 0.0f;
+            return party;
+        };
+        Check(RunOf(oneMoves, 600, every30, never, byBound, taken) == 120 && taken == std::vector<int>{2},
+              "one moves, another stands: only the standing one is taken");
+
+        // Under 10 yd: back by its own walk ends the time; the leader coming to it does not.
+        std::vector<DcStrandedDecision::OutSince> out;
+        Inputs in;
+        in.nowMs = 1000;
+        std::vector<Member> party = Party(30.0f);
+        DcStrandedDecision::NoteOut(in, party, out);
+        Stand(party[3], 24.0f);
+        in.nowMs = 2000;
+        DcStrandedDecision::NoteOut(in, party, out);
+        Check(out.empty(), "back with the party by its own walk: its time ends");
+        party = Party(30.0f);
+        DcStrandedDecision::NoteOut(in, party, out);
+        party[0].x = 10.0f;
+        party[3].distToTank = 20.0f;
+        in.nowMs = 3000;
+        DcStrandedDecision::NoteOut(in, party, out);
+        Check(out.size() == 1 && party[3].outMs == 0, "the leader came to it: its time is kept, it is no stray");
     }
 
     // A stray that comes back ends the wait: its clock starts afresh on the next stray.
