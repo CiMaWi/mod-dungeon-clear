@@ -390,36 +390,6 @@ TEST(DungeonEventWait, InstanceDataWaitOutlastsAShortConfiguredStepTimeout)
               EventDriveOutcome::Running);
 }
 
-TEST(DungeonEventWait, PlainWaitIgnoresInstanceData)
-{
-    DungeonEvent e = EventBuilder(0, 1, "e").Wait(10000).Build();
-    EventStep const& s = e.steps[0];
-    EXPECT_FALSE(DungeonEventExecutor::WaitStepDone(s, 9999, 100));
-    EXPECT_TRUE(DungeonEventExecutor::WaitStepDone(s, 10000, 0));
-}
-
-TEST(DungeonEventWait, InstanceDataWaitEndsWhenReachedOrAtDeadline)
-{
-    DungeonEvent e = EventBuilder(0, 1, "e").WaitForInstanceData(0, 9, 15000).Build();
-    EventStep const& s = e.steps[0];
-    EXPECT_EQ(s.kind, EventStepKind::Wait);
-
-    EXPECT_FALSE(DungeonEventExecutor::WaitStepDone(s, 0, 8));
-    EXPECT_FALSE(DungeonEventExecutor::WaitStepDone(s, 14999, 8));
-    EXPECT_TRUE(DungeonEventExecutor::WaitStepDone(s, 0, 9));
-    EXPECT_TRUE(DungeonEventExecutor::WaitStepDone(s, 0, 12));
-    // The event continues at the deadline even if the phase never arrives.
-    EXPECT_TRUE(DungeonEventExecutor::WaitStepDone(s, 15000, 8));
-}
-
-TEST(DungeonEventWait, InstanceDataWaitOutlastsAShortConfiguredStepTimeout)
-{
-    DungeonEvent e = EventBuilder(0, 1, "e").WaitForInstanceData(0, 9, 15000).Build();
-    DungeonEventProgress p = Prog(1);
-    EXPECT_EQ(DungeonEventExecutor::Advance(e, p, StepResult::Running, 14999, 5000),
-              EventDriveOutcome::Running);
-}
-
 // --- DungeonEventRegistry (shipped table) ---------------------------------
 
 TEST(DungeonEventRegistryTest, FindAndHasEvents)
