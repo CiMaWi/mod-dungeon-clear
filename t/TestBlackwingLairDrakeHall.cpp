@@ -423,6 +423,7 @@ namespace
         tank.isTank = true;
         follower.isBot = follower.isAlive = follower.onMap = true;
         follower.distToTank = 53.0f;
+        follower.outMs = now - 1000u;  // out of range itself since the start (our third guard, IsTaken)
         return DcStrandedDecision::Decide(in, {tank, follower});
     }
 }
