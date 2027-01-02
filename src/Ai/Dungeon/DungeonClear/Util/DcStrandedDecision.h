@@ -7,6 +7,7 @@
 #define _PLAYERBOT_DCSTRANDEDDECISION_H
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -39,7 +40,8 @@
 //      A camp-anchored gate adds its own test beside it — past the gate's spread
 //      of the CAMP (see IsStranded). A human is never relocated (player agency); dead members are the rez
 //      recovery's job.
-//   3. That member has itself been out of range for the whole window (NoteOut).
+//   3. That member has itself been out of range for the whole window (NoteOut): only its own move ends that
+//      time, not the leader coming to it.
 //      The clocks above are the run's: a member that fell behind a second before
 //      one of them ran out is not stuck, it walks (groups-4 GD.12).
 //
@@ -97,7 +99,10 @@ namespace DcStrandedDecision
         bool  inWater = false;     // it swims
         bool  waits = false;       // told to "wait here" (groups-4 GD.1): left where it is, however far the run goes
         std::uint64_t id = 0;      // who it is, for NoteOut
-        std::uint32_t outMs = 0;   // how long it has been a stray without a break (NoteOut)
+        std::uint32_t outMs = 0;   // how long a stray's time out of range has run (NoteOut)
+        float x = 0.0f;            // where it stands
+        float y = 0.0f;
+        float z = 0.0f;
     };
 
     // Since when one member is a stray.
@@ -105,6 +110,9 @@ namespace DcStrandedDecision
     {
         std::uint64_t id = 0;
         std::uint32_t sinceMs = 0;
+        float x = 0.0f;  // where it stood when the time began
+        float y = 0.0f;
+        float z = 0.0f;
     };
 
     struct Inputs
@@ -132,8 +140,9 @@ namespace DcStrandedDecision
     // point. Each re-arm is right on its own, but together they can keep the clock young for as long as the run
     // lasts while the tank's advance gate waits on one member out of range: the tank held "waiting on <healer>
     // (out of range)" for 17 minutes and the failsafe never fired. So the wait has a clock of its own that nothing
-    // but the wait's end re-arms: it starts on the first tick a member is stranded outside the anchor's own fight,
-    // and stops when no member is stranded or the anchor fights (the healer standing back in a fight is no stray).
+    // but the member's own move re-arms: a member's time starts on the first tick it is stranded outside the anchor's
+    // own fight, and ends when it moves on (MovedOn) or the anchor fights (the healer standing back in a fight is no
+    // stray). The wait's clock is the oldest of the current strays' times.
     // Past kWaitBoundFactor x the no-progress window the strays are recovered as the clock would have done.
     constexpr std::uint32_t kWaitBoundFactor = 2;
 
@@ -164,8 +173,8 @@ namespace DcStrandedDecision
         }
     }
 
-    // The wait's clock, one tick on: 0 while no member is stranded or the anchor fights, else the first tick of
-    // this stretch (kept), never 0 once armed.
+    // A time's first tick, one tick on: 0 while not stranded or the anchor fights, else the first tick of this
+    // stretch (kept), never 0 once armed.
     inline std::uint32_t NextStrandedSince(std::uint32_t sinceMs, bool anyStray, bool anchorEngaged,
                                            std::uint32_t nowMs)
     {
@@ -215,22 +224,64 @@ namespace DcStrandedDecision
         return idx;
     }
 
-    // Each member's own time out of range, one tick on: `out` keeps the strays' first ticks, by the wait's own rule
-    // (NextStrandedSince), and every member's `outMs` is filled in from it.
-    inline void NoteOut(Inputs const& in, std::vector<Member>& members, std::vector<OutSince>& out)
+    // A member that walked this far from where its time began has moved (awareness-9 BE1a).
+    constexpr float kMovedYards = 10.0f;
+
+    template <typename A, typename B>
+    inline float Apart(A const& a, B const& b)
     {
+        float const dx = a.x - b.x;
+        float const dy = a.y - b.y;
+        float const dz = a.z - b.z;
+        return std::sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    // Does this member's time out of range, begun where `began` says, end now? Only by its own move: 10 yd or more,
+    // or back in range by a walk of its own, which is when it would still be out had it stayed where it began. The
+    // leader coming to it ends nothing: it would leave again and the count start over, for as long as it went on.
+    inline bool MovedOn(Inputs const& in, Member const& m, OutSince const& began, Member const* tank)
+    {
+        if (Apart(m, began) >= kMovedYards)
+            return true;
+        if (!tank || IsStray(m, in.maxSpread, in.gateSpread))
+            return false;
+        return m.distToTank + Apart(began, *tank) - Apart(m, *tank) > in.maxSpread;
+    }
+
+    // Each member's own time out of range, one tick on. `out` keeps, for every member that was a stray and has not
+    // moved on since (MovedOn), when and where that began; the anchor's own fight ends all, as does a member's
+    // death, map or "wait here". Every stray's `outMs` is filled in from it. Returns the wait's clock: the first
+    // tick of the longest-running stray, 0 while there is no stray.
+    inline std::uint32_t NoteOut(Inputs const& in, std::vector<Member>& members, std::vector<OutSince>& out)
+    {
+        Member const* tank = nullptr;
+        for (Member const& m : members)
+            if (m.isTank)
+                tank = &m;
+
+        std::uint32_t waitSince = 0;
         std::vector<OutSince> next;
         for (Member& m : members)
         {
+            m.outMs = 0;
+            if (in.anchorEngaged || m.isTank || !m.isBot || !m.isAlive || !m.onMap || m.waits)
+                continue;
+            bool const stray = IsStray(m, in.maxSpread, in.gateSpread);
             auto const known = std::find_if(out.begin(), out.end(), [&m](OutSince const& o) { return o.id == m.id; });
-            std::uint32_t const before = known != out.end() ? known->sinceMs : 0;
-            std::uint32_t const since =
-                NextStrandedSince(before, IsStray(m, in.maxSpread, in.gateSpread), in.anchorEngaged, in.nowMs);
-            m.outMs = before != 0 && since != 0 ? in.nowMs - since : 0;
-            if (since != 0)
-                next.push_back({m.id, since});
+            bool const kept = known != out.end() && !MovedOn(in, m, *known, tank);
+            if (!kept && !stray)
+                continue;
+            OutSince const entry =
+                kept ? *known : OutSince{m.id, NextStrandedSince(0, true, false, in.nowMs), m.x, m.y, m.z};
+            next.push_back(entry);
+            if (!stray)
+                continue;
+            m.outMs = kept ? in.nowMs - entry.sinceMs : 0;
+            if (waitSince == 0 || in.nowMs - entry.sinceMs > in.nowMs - waitSince)
+                waitSince = entry.sinceMs;
         }
         out = std::move(next);
+        return waitSince;
     }
 
     inline std::uint32_t OutFor(std::vector<OutSince> const& out, std::uint64_t id, std::uint32_t nowMs)
@@ -248,8 +299,8 @@ namespace DcStrandedDecision
         return IsStray(m, maxSpread, gateSpread) && m.outMs >= windowMs;
     }
 
-    // After a rescue: the members moved begin anew, and the wait goes on for the others from the first of them, so
-    // the bound holds for each. Returns the wait's clock, 0 when nobody else is out.
+    // After a rescue: the members moved begin anew, and the others keep their times, so the bound holds for each.
+    // Returns the oldest time kept, 0 when none is (the next NoteOut gives the wait's clock again).
     inline std::uint32_t SinceAfterRescue(std::vector<OutSince>& out, std::vector<std::uint64_t> const& movedIds,
                                           std::uint32_t nowMs)
     {

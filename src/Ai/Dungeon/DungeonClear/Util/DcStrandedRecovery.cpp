@@ -56,6 +56,9 @@ namespace
         m.inWater = member->IsInWater();
         m.waits = DcPartyState::WaitsByOrder(anchor, member);
         m.id = member->GetGUID().GetRawValue();
+        m.x = member->GetPositionX();
+        m.y = member->GetPositionY();
+        m.z = member->GetPositionZ();
         return m;
     }
 
@@ -350,7 +353,7 @@ namespace DcStrandedRecovery
         in.anchorEngaged = DcCombatFlag::IsEngaged(driver.anchor);
         in.maxSpread = bounds.maxSpread;
         in.gateSpread = bounds.campSpread;
-        DcStrandedDecision::NoteOut(in, members, run.strandedOut);
+        uint32 const strandedSince = DcStrandedDecision::NoteOut(in, members, run.strandedOut);
 
         // A party in the water is judged by the wait's bound alone
         std::vector<int> const strays = DcStrandedDecision::Strays(in, members);
@@ -359,12 +362,12 @@ namespace DcStrandedRecovery
             DcRunProgress::Stamp(run.progress, now);
         in.lastProgressMs = run.progress.stampMs;
 
-        // The wait's own clock (DcStrandedDecision::kWaitBoundFactor): only the end of the wait or the anchor's
-        // own fight re-arms it, so the re-arms above can never hold a member out of range for good.
+        // The wait's own clock (DcStrandedDecision::kWaitBoundFactor) follows the strays' own times (NoteOut): only a
+        // member's own move or the anchor's fight re-arms those, so neither the re-arms above nor the leader's walk
+        // back can hold a member out of range for good.
         using DcStrandedDecision::Rearm;
         bool const anyStray = !strays.empty();
-        run.strandedSinceMs =
-            DcStrandedDecision::NextStrandedSince(run.strandedSinceMs, anyStray, in.anchorEngaged, now);
+        run.strandedSinceMs = strandedSince;
         if (!anyStray)
             run.strandedRearm = static_cast<uint8>(Rearm::None);
         else if (progressed)

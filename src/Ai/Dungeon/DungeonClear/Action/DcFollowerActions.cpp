@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "BotMotion.h"
 #include "CombatTarget.h"
 #include "Creature.h"
 #include "CreatureTargets.h"
@@ -110,7 +111,7 @@ namespace
     // that made followers visibly half-step at each crumb. Returns true iff a
     // spline was launched (a usable >= 2-point window existed and SplinePath took
     // it); callers fall back to the single-point step / Follow fan on false.
-    bool IssueTrailGlide(PlayerbotAI* botAI, Player* bot, float lag)
+    bool IssueTrailGlide(PlayerbotAI* botAI, Player* bot, Player const& tank, float lag)
     {
         std::vector<Position> trail;
         if (!DcLeaderSignal::GetLeaderScoutTrail(bot, lag, trail) || trail.size() < 2)
@@ -119,7 +120,12 @@ namespace
         window.reserve(trail.size());
         for (Position const& p : trail)
             window.emplace_back(p.GetPositionX(), p.GetPositionY(), p.GetPositionZ());
-        return DcMovement::SplinePath(botAI, window);
+        if (!DcMovement::SplinePath(botAI, window))
+            return false;
+        // For the movement layer a walk up the trail is one after the tank, as a follow is: past what the tank has
+        // passed the member walks on
+        BotMotion::NoteAfter(botAI, tank);
+        return true;
     }
 
     // A TRANSIT OWNS THE COLUMN — follow-tank stands down for it. A true return
@@ -585,7 +591,7 @@ bool DungeonClearFollowTankAction::FollowRun(Player* tank)
             // continuous spline rather than the per-crumb single-point MoveTo below.
             if (TrailSplineRunning(bot))
                 return true;
-            if (IssueTrailGlide(botAI, bot, lag))
+            if (IssueTrailGlide(botAI, bot, *tank, lag))
             {
                 DC_PULL_DEBUG("[DC:{}] scout-lag: gliding tank's breadcrumbs "
                               "(was {:.1f}yd behind, lag {:.1f})",
@@ -605,6 +611,7 @@ bool DungeonClearFollowTankAction::FollowRun(Player* tank)
                        trailPoint.GetPositionY(), trailPoint.GetPositionZ(),
                        false, false, /*normal_only=*/true))
             {
+                BotMotion::NoteAfter(botAI, *tank);
                 DC_PULL_DEBUG("[DC:{}] scout-lag: trailing tank along breadcrumbs "
                               "(was {:.1f}yd behind, lag {:.1f})",
                               bot->GetName(), toTank, lag);
@@ -731,7 +738,7 @@ bool DungeonClearFollowTankAction::FollowRun(Player* tank)
                 // half-step the whole advance.
                 if (TrailSplineRunning(bot))
                     return true;
-                if (IssueTrailGlide(botAI, bot, lag))
+                if (IssueTrailGlide(botAI, bot, *tank, lag))
                 {
                     DC_PULL_DEBUG("[DC:{}] follow-tank: gliding tank's centered "
                                   "breadcrumbs ({:.1f}yd behind, lag {:.1f})",
@@ -749,6 +756,7 @@ bool DungeonClearFollowTankAction::FollowRun(Player* tank)
                            trailPoint.GetPositionY(), trailPoint.GetPositionZ(),
                            false, false, /*normal_only=*/true))
                 {
+                    BotMotion::NoteAfter(botAI, *tank);
                     DC_PULL_DEBUG("[DC:{}] follow-tank: trailing tank's centered "
                                   "breadcrumbs ({:.1f}yd behind, lag {:.1f})",
                                   bot->GetName(), toTank, lag);

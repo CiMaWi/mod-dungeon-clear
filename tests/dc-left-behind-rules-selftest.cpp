@@ -52,7 +52,6 @@ Stray Idle(float dist, float gate = 25.0f)
 int Run(float dist, bool reachable, int ticks, int& closedAt, int& walkBacks)
 {
     uint32_t idleSince = 0;
-    uint32_t strandedSince = 0;
     uint32_t walkBackSince = 0;
     uint32_t steps = 0;
     closedAt = -1;
@@ -84,8 +83,6 @@ int Run(float dist, bool reachable, int ticks, int& closedAt, int& walkBacks)
         in.nowMs = now;
         in.lastProgressMs = now;  // a member's fight elsewhere keeps the no-progress clock young (the live case)
         in.maxSpread = 25.0f;
-        strandedSince = DcStrandedDecision::NextStrandedSince(strandedSince, dist > in.maxSpread, false, now);
-        in.strandedSinceMs = strandedSince;
         std::vector<DcStrandedDecision::Member> party(2);
         party[0].isBot = party[1].isBot = true;
         party[0].isAlive = party[1].isAlive = true;
@@ -93,7 +90,8 @@ int Run(float dist, bool reachable, int ticks, int& closedAt, int& walkBacks)
         party[0].isTank = true;
         party[1].distToTank = dist;
         party[1].id = 1;
-        DcStrandedDecision::NoteOut(in, party, strandedOut);
+        party[0].x = -dist;  // the member stands at the origin: the leader comes and goes
+        in.strandedSinceMs = DcStrandedDecision::NoteOut(in, party, strandedOut);
         if (DcStrandedDecision::Decide(in, party).recover)
             return t;
     }
