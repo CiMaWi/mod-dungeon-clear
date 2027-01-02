@@ -3619,13 +3619,12 @@ namespace DcHallsOfReflection
     // a never-target row so no DC scan ever proposes him.
     constexpr uint32 NPC_UTHER = 37225;
 
-    // THE PART-1 LEADER'S INSTANCE GUID KEY IS ALWAYS 37223, ON BOTH FACTIONS,
-    // and this is the single most useful fact in this block. instance_halls_of
-    // _reflection::OnCreatureCreate runs InstanceScript::OnCreatureCreate (which
-    // stores the object under its CURRENT entry, 37223) BEFORE it UpdateEntry()s
-    // the creature to 37221 for an Alliance instance. So GetGuidData(37223)
-    // resolves the leader whichever faction is inside, and a lookup on 37221
-    // resolves nothing at all. Same shape for part 2: the key is 37554.
+    // THE LEADERS ARE RESOLVED BY DATA SLOT, NEVER BY THESE ENTRIES:
+    // GetGuidData(DATA_SYLVANAS_PART1 / DATA_SYLVANAS_PART2), on both factions.
+    // instance_halls_of_reflection::OnCreatureCreate runs
+    // InstanceScript::OnCreatureCreate (which files the object under its spawn
+    // entry's slot) BEFORE it UpdateEntry()s the creature to the Alliance entry,
+    // so the one slot holds Sylvanas or Jaina.
     constexpr uint32 NPC_LEADER_PART1     = 37223;  // Sylvanas; Jaina 37221 on Alliance
     constexpr uint32 NPC_LEADER_PART1_ALT = 37221;
     constexpr uint32 NPC_LEADER_PART2     = 37554;  // Sylvanas; Jaina 36955 on Alliance
@@ -3707,32 +3706,33 @@ namespace DcHallsOfReflection
     // --- instance data slots, HAND-COPIED from halls_of_reflection.h ---------
     //
     // `enum Data` is one enum holding THREE unrelated key spaces — boss-state
-    // indices, GetData/SetData slots and DoAction ids — with MAX_ENCOUNTER
+    // indices, GetData/SetData slots and object-guid slots — with MAX_ENCOUNTER
     // occupying slot 3 in the middle of it. Never hand-count it; these are the
-    // values the compiler assigns, transcribed.
+    // values the compiler assigns, transcribed, and
+    // TestHallsOfReflectionCoreSlots fails if the core renumbers them.
     //
     //   DATA_FALRIC 0 · DATA_MARWYN 1 · DATA_LICH_KING 2 · MAX_ENCOUNTER 3
     //   DATA_INTRO 4 · DATA_FROSTSWORN_GENERAL 5 · DATA_BATTERED_HILT 6 (= for SAI)
     //   DATA_LK_INTRO 7 · DATA_WAVE_NUMBER 8 · DATA_LK_BATTLE 9 · DATA_SHIP_CAPTAIN 10
-    //   ACTION_SHOW_TRASH 11 ... ACTION_DELETE_ICE_WALL 17
+    //   DATA_SHOW_TRASH 11 ... DATA_DELETE_ICE_WALL 17, then the guid-only slots:
+    //   DATA_SYLVANAS_PART1 18 · DATA_SYLVANAS_PART2 22
     //
-    // AND THESE FOUR ARE ALSO GetGuidData KEYS FOR FALRIC AND MARWYN, which is the
-    // one place this map's two lookup conventions differ and is worth stating
-    // where both are visible.
-    //
+    // GetGuidData() TAKES THESE SLOTS TOO, NEVER A CREATURE ENTRY.
     // InstanceScript::LoadObjectData stores `objectInfo[entry] = type` and
-    // OnCreatureCreate files the guid under the TYPE — so GetGuidData()'s key is
-    // the SECOND column of instance_halls_of_reflection's creatureData table. Most
-    // of this map's rows repeat the entry there ({ NPC_SYLVANAS_PART1,
-    // NPC_SYLVANAS_PART1 }, and likewise the part-2 leader, the Lich King and the
-    // Frostsworn General), which is why every other lookup in this module passes
-    // an entry. Falric and Marwyn are the exceptions — { NPC_FALRIC, DATA_FALRIC }
-    // and { NPC_MARWYN, DATA_MARWYN } — so they are filed under 0 and 1, and a
-    // lookup on 38112 returns ObjectGuid::Empty for ever.
+    // OnCreatureCreate files the guid under the TYPE, the second column of
+    // instance_halls_of_reflection's creatureData table. A lookup by entry returns
+    // ObjectGuid::Empty for ever, with nothing logged. Until core 2bdc8ab81
+    // (2026-11-20) most rows repeated the entry as the type, so lookups by entry
+    // worked for everything but Falric and Marwyn; they no longer do (issue #101).
+    // DATA_LICH_KING is both the boss-state index and the escape Lich King's slot.
     constexpr uint32 DATA_FALRIC      = 0;
     constexpr uint32 DATA_MARWYN      = 1;
     constexpr uint32 DATA_LICH_KING   = 2;
     constexpr uint32 DATA_WAVE_NUMBER = 8;
+
+    // GetGuidData only.
+    constexpr uint32 DATA_SYLVANAS_PART1 = 18;  // the part-1 leader, either faction
+    constexpr uint32 DATA_SYLVANAS_PART2 = 22;  // the part-2 leader, either faction
 
     // GetData(DATA_BATTERED_HILT) returns _batteredHiltStatus, which the leader
     // gossip does NOT touch — SetData(DATA_BATTERED_HILT, 1) only stores the
@@ -4943,16 +4943,16 @@ std::vector<uint32> const& CosWaveEntries();
 // This module only musters the party, clicks the announcer and keeps its own
 // movement off a mounted tank.
 //
-// Every slot and value below is hand-copied from trial_of_the_champion.h, whose
-// enums are plain and unnumbered past their first member.
+// Every slot and value below is hand-copied from trial_of_the_champion.h.
 namespace DcTrialOfTheChampion
 {
     constexpr uint32 MAP_ID = 650;
 
-    // --- instance data (enum eData) ------------------------------------------
+    // --- instance data (enum DataTypes) -----------------------------------------
     //
     // GetData answers ONLY slots 4 and 13; every other slot reads 0.
-    // Of the slots here, GetGuidData answers 5 and 14.
+    // GetGuidData resolves the creatures the instance script stores, 5 and 14
+    // among them. TestTrialOfTheChampionCoreSlots holds these to the core's enum.
     constexpr uint32 DATA_INSTANCE_PROGRESS  = 4;
     constexpr uint32 DATA_ANNOUNCER          = 5;   // GetGuidData — the announcer
     constexpr uint32 DATA_TEAMID_IN_INSTANCE = 13;
@@ -4960,7 +4960,7 @@ namespace DcTrialOfTheChampion
     // at progress 6 rolled — Eadric OR Paletress.
     constexpr uint32 DATA_ARGENT_CHAMPION    = 14;  // GetGuidData
 
-    // --- DATA_INSTANCE_PROGRESS values (enum eProgress) ------------------------
+    // --- DATA_INSTANCE_PROGRESS values (enum Progress) ------------------------
     constexpr uint32 PROGRESS_INITIAL               = 0;  // announcer gossip up (mounted clicker)
     constexpr uint32 PROGRESS_REACHED_DEST          = 1;  // champions parked; wave 1 incoming
     constexpr uint32 PROGRESS_GROUP_DIED_1          = 2;

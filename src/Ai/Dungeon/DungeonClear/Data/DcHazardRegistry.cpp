@@ -54,7 +54,7 @@ namespace
     // margin, no route penalty box (12yd is inside ordinary pathing jitter).
     //
     // NOT REGISTERED: the Eredar room's two 45yd auras. Its three spawn points are
-    // `creature_multispawn`, each rolling Eredar Soul-Eater (20879, "Entropic
+    // `spawn_entry`, each rolling Eredar Soul-Eater (20879, "Entropic
     // Aura" 36784 — 45yd, -25% haste and speed, no damage) or Eredar Deathbringer
     // (20880, "Unholy Aura" 27987/38844 -> 27988/38845 — 45yd, 450 normal / 750
     // heroic SCHOOL_DAMAGE every 2s to every enemy in range), re-rolled on every

@@ -48,6 +48,7 @@
 #include "Player.h"
 #include "PlayerbotAI.h"
 #include "Playerbots.h"
+#include "SpawnChances.h"
 #include "Timer.h"
 
 namespace
@@ -775,12 +776,15 @@ namespace DcSectionStart
                 {
                     bool spawned = false;
                     for (auto const& kv : sObjectMgr->GetAllCreatureData())
-                        if (kv.second.mapid == mapId &&
-                            (kv.second.id == entry || kv.second.id2 == entry || kv.second.id3 == entry))
-                        {
-                            spawned = true;
+                    {
+                        if (kv.second.mapid != mapId)
+                            continue;
+                        std::vector<SpawnEntry> const entries = EntriesOfSpawn(kv.second);
+                        spawned = std::any_of(entries.begin(), entries.end(),
+                                              [entry](SpawnEntry const& one) { return one.entry == entry; });
+                        if (spawned)
                             break;
-                        }
+                    }
                     if (!spawned)
                         return "boss " + std::to_string(entry) +
                                " before the section has no spawn (a script summons it) and the map's script keeps boss "

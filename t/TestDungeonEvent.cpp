@@ -390,6 +390,36 @@ TEST(DungeonEventWait, InstanceDataWaitOutlastsAShortConfiguredStepTimeout)
               EventDriveOutcome::Running);
 }
 
+TEST(DungeonEventWait, PlainWaitIgnoresInstanceData)
+{
+    DungeonEvent e = EventBuilder(0, 1, "e").Wait(10000).Build();
+    EventStep const& s = e.steps[0];
+    EXPECT_FALSE(DungeonEventExecutor::WaitStepDone(s, 9999, 100));
+    EXPECT_TRUE(DungeonEventExecutor::WaitStepDone(s, 10000, 0));
+}
+
+TEST(DungeonEventWait, InstanceDataWaitEndsWhenReachedOrAtDeadline)
+{
+    DungeonEvent e = EventBuilder(0, 1, "e").WaitForInstanceData(0, 9, 15000).Build();
+    EventStep const& s = e.steps[0];
+    EXPECT_EQ(s.kind, EventStepKind::Wait);
+
+    EXPECT_FALSE(DungeonEventExecutor::WaitStepDone(s, 0, 8));
+    EXPECT_FALSE(DungeonEventExecutor::WaitStepDone(s, 14999, 8));
+    EXPECT_TRUE(DungeonEventExecutor::WaitStepDone(s, 0, 9));
+    EXPECT_TRUE(DungeonEventExecutor::WaitStepDone(s, 0, 12));
+    // The event continues at the deadline even if the phase never arrives.
+    EXPECT_TRUE(DungeonEventExecutor::WaitStepDone(s, 15000, 8));
+}
+
+TEST(DungeonEventWait, InstanceDataWaitOutlastsAShortConfiguredStepTimeout)
+{
+    DungeonEvent e = EventBuilder(0, 1, "e").WaitForInstanceData(0, 9, 15000).Build();
+    DungeonEventProgress p = Prog(1);
+    EXPECT_EQ(DungeonEventExecutor::Advance(e, p, StepResult::Running, 14999, 5000),
+              EventDriveOutcome::Running);
+}
+
 // --- DungeonEventRegistry (shipped table) ---------------------------------
 
 TEST(DungeonEventRegistryTest, FindAndHasEvents)
@@ -1258,7 +1288,6 @@ TEST(DungeonEventConditional, StratholmeZigguratAcolyteEvents)
         EXPECT_EQ(e->steps[0].kind, EventStepKind::ClearRadius);
         EXPECT_TRUE(e->steps[0].engage);
     }
-    EXPECT_EQ(DungeonEventRegistry::Find(329, 6)->steps.size(), 1u);
 
     struct Zig { uint32 eventId; uint32 hookId; };
     for (Zig const z : { Zig{ 1, 44 }, Zig{ 2, 45 }, Zig{ 3, 46 } })
@@ -1288,13 +1317,35 @@ TEST(DungeonEventConditional, StratholmeZigguratAcolyteEvents)
     EXPECT_EQ(DungeonEventRegistry::Find(329, 3)->panelGatesBossEntry,
               BossRosterRegistry::ObjectiveEntry(1));
 
-    // Timmy's pre-clear (id 6) is conditional too and sorts in the panel just
-    // before Timmy himself (10808).
+    // Timmy's pre-clear (id 6) is conditional too. Repeatable: it is over when he
+    // shows himself, not when one ClearRadius finds nobody. PanelAfterBoss, so it
+    // does not stand the dynamic trash pull down near him.
     DungeonEvent const* timmy = DungeonEventRegistry::Find(329, 6);
     ASSERT_NE(timmy, nullptr);
     EXPECT_EQ(timmy->activation, EventActivation::Conditional);
     EXPECT_TRUE(static_cast<bool>(timmy->condition));
-    EXPECT_EQ(timmy->panelGatesBossEntry, 10808u);
+    EXPECT_TRUE(timmy->repeatable);
+    EXPECT_EQ(timmy->panelGatesBossEntry, 0u);
+    EXPECT_EQ(timmy->panelSortAfterBossEntry, 10808u);
+
+    // The clear covers every pack spawn the core tests for, the outermost ones
+    // included (creature 54207, 54082, 54056, 54052).
+    EventStep const& clear = timmy->steps[0];
+    for (std::pair<float, float> const spawn : { std::pair{ 3674.3f, -3211.5f }, std::pair{ 3680.7f, -3208.0f },
+                                                 std::pair{ 3680.7f, -3148.4f }, std::pair{ 3633.6f, -3170.5f } })
+        EXPECT_LT(std::hypot(spawn.first - clear.x, spawn.second - clear.y), clear.radius);
+
+    // Every pack entry then has its own seek, for a guard the clear skipped.
+    ASSERT_EQ(timmy->steps.size(), 5u);
+    std::uint32_t const pack[] = { 10418u, 10419u, 10420u, 10424u };
+    for (std::size_t i = 0; i < 4; ++i)
+    {
+        EventStep const& seek = timmy->steps[i + 1];
+        EXPECT_EQ(seek.kind, EventStepKind::KillCreature);
+        EXPECT_TRUE(seek.engage);
+        EXPECT_EQ(seek.creatureEntry, pack[i]);
+        EXPECT_GE(seek.radius, clear.radius);
+    }
 
     // These are NOT room-aggro pre-clears (ClearRadius, not KillCreature(0)).
     EXPECT_FALSE(DungeonEventRegistry::HasRoomAggroEvent(329));
