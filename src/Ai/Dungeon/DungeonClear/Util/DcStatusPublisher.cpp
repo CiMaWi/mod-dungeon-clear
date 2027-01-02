@@ -90,6 +90,8 @@ namespace
     // Throttle accumulator for the world-tick detector (ms).
     uint32 g_dcPushAccumMs = 0;
     constexpr uint32 DC_PUSH_INTERVAL_MS = 400;
+    // A patrol-gate hold older than this no longer shows in the status.
+    constexpr uint32 DC_PATROL_GATE_STATUS_MS = 3000;
 
     // Cheap fingerprint of the boss list's user-visible state. Driven entirely
     // off values that are O(1) to read — the completed-encounter bitmask (flips
@@ -200,6 +202,18 @@ void DcStatusPublisher::SendAddonMessage(PlayerbotAI* botAI, std::string const& 
     for (Player* receiver : botAI->GetRealPlayersInGroup())
         ServerFacade::instance().SendPacket(receiver, &data);
 }
+std::string DcStatusPublisher::GateWaitDetail(PlayerbotAI* botAI)
+{
+    AiObjectContext* context = botAI->GetAiObjectContext();
+    Player* bot = botAI->GetBot();
+    DcPullContext const& pull = AI_VALUE(DcPullContext&, DcKey::PullContext);
+    if (!pull.gateWaitMs || GetMSTimeDiffToNow(pull.gateWaitMs) > DC_PATROL_GATE_STATUS_MS)
+        return {};
+    Creature const* const gateBoss = DcTargeting::GetLiveBoss(bot, context, pull.gateWaitEntry);
+    return "Waiting for " + (gateBoss ? std::string(gateBoss->GetName()) : std::string("the boss")) +
+           " to walk away before pulling.";
+}
+
 std::string DcStatusPublisher::BuildStatusPayload(PlayerbotAI* botAI, DcRunState const& run)
 {
     AiObjectContext* context = botAI->GetAiObjectContext();
@@ -242,6 +256,12 @@ std::string DcStatusPublisher::BuildStatusPayload(PlayerbotAI* botAI, DcRunState
         stateStr = "paused";
         std::string const& pauseReason = run.pauseReason;
         detail = pauseReason.empty() ? "holding position" : pauseReason;
+    }
+    // A patrol gate holds the pull: say whom it waits for, in or out of a maneuver.
+    else if (enabled && bot && !GateWaitDetail(botAI).empty())
+    {
+        stateStr = "pulling";
+        detail = GateWaitDetail(botAI);
     }
     else if (enabled && bot && pullMode && DcLeaderSignal::IsPullPhaseHolding(pullPhase))
     {

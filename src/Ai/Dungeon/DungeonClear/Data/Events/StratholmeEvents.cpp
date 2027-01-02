@@ -286,6 +286,8 @@ namespace
     // a ClearRadius step run from the entrance finds nothing reachable and latches the event done. 90 yd is past the
     // farthest guard (68.8 yd), so a leader on his way to it stays inside.
     constexpr float STR_TIMMY_NEAR = 90.0f;
+    // Reaches him from anywhere inside STR_TIMMY_NEAR.
+    constexpr float STR_TIMMY_SEARCH = 120.0f;
 
     // Where the pack's state can be judged: the arming distance (dungeons WJ19).
     bool StrTimmyCorner(Player* bot, AiObjectContext* /*context*/)
@@ -299,7 +301,8 @@ namespace
     {
         if (!StrTimmyCorner(bot, context))
             return false;  // not in Timmy's corner yet — don't arm from afar
-        Creature* timmy = DcTargeting::FindLiveCreatureOnMap(bot, STR_TIMMY);
+        // A grid search: this runs several times a tick, and he has not moved yet.
+        Creature* timmy = bot->FindNearestCreature(STR_TIMMY, STR_TIMMY_SEARCH, /*alive*/ true);
         if (!timmy)
             return false;  // grid not streamed in yet, or Timmy already dead
         return timmy->FindNearestCreature(STR_CRIMSON_GUARDSMAN, STR_TIMMY_GUARD_RADIUS, /*alive*/ true) ||
@@ -381,9 +384,9 @@ void RegisterStratholmeEvents(std::vector<DungeonEvent>& out)
                       .Build());
 
     // --- Timmy the Cruel pre-clear (conditional, id 6) ---------------------
-    // Fires while his Crimson pack is still up within 40yd; the ClearRadius drives
-    // the tank to clear it so his SmartAI flips him visible + hostile, then the
-    // boss anchor engages him. See the StrTimmyGated note.
+    // Fires while he is hidden and his Crimson pack is still up within 70yd; the
+    // ClearRadius drives the tank to clear it so his SmartAI flips him visible +
+    // hostile, then the boss anchor engages him. See the StrTimmyGated note.
     out.push_back(EventBuilder(329, 6, "Timmy the Cruel (clear his pack)")
                       .Conditional(&StrTimmyGated)
                       .JudgedFrom(&StrTimmyCorner)

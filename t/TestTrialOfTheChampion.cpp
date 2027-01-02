@@ -114,13 +114,12 @@ namespace
 //  1. THE PROGRESS COUNTER — the pins everything else is measured against
 // ===========================================================================
 
-// Hand-copied from trial_of_the_champion.h's `enum eData` / `enum eProgress`,
-// both plain enums counted from their first member.
+// Hand-copied from trial_of_the_champion.h's `enum DataTypes` / `enum Progress`.
 TEST(TrialOfTheChampion, InstanceDataSlotsAndProgressValuesMatchTheCore)
 {
     EXPECT_EQ(MAP_ID, 650u);
 
-    // enum eData: BOSS_* 0-2, MAX_ENCOUNTER 3, DATA_INSTANCE_PROGRESS 4,
+    // enum DataTypes: BOSS_* 0-2, MAX_ENCOUNTER 3, DATA_INSTANCE_PROGRESS 4,
     // DATA_ANNOUNCER 5, then 6..12 setters, DATA_TEAMID_IN_INSTANCE 13,
     // DATA_PALETRESS 14.
     EXPECT_EQ(DATA_INSTANCE_PROGRESS, 4u);

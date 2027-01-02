@@ -105,19 +105,17 @@ namespace
     // --- The Eredar room (event 2) -----------------------------------------
     //
     // TWO entries, because all three spawn points are MULTISPAWN. Each of the
-    // guids 138942 / 138943 / 138944 carries a `creature_multispawn` row for
-    // 20880, so `CreatureData::id2` is set and Creature::LoadFromDB rolls
-    // GetRandomId(id, id2, id3) at spawn — an even coin flip per point between
-    // Eredar Soul-Eater (20879) and Eredar Deathbringer (20880). The roll is
-    // REDONE on every respawn (Creature::Update's `if (data->id2)` branch calls
-    // UpdateEntry with a fresh roll), so the room's composition is not stable
+    // guids 138942 / 138943 / 138944 has `spawn_entry` rows for both, so the
+    // core rolls at spawn — an even coin flip per point between Eredar
+    // Soul-Eater (20879) and Eredar Deathbringer (20880). The roll is REDONE
+    // on every respawn, so the room's composition is not stable
     // across a wipe, let alone across runs: anywhere from 3 Soul-Eaters to 3
     // Deathbringers.
     //
     // This is why `SELECT * FROM creature WHERE id=20880` returns nothing on any
     // map while the harness still records `wipeOpponentEntry 20880` — the base
     // spawn rows all say 20879. Do not conclude from an empty `creature` query
-    // that an entry never appears; check `creature_multispawn` too.
+    // that an entry never appears; check `spawn_entry` too.
     //
     // Both are the NORMAL entries and cover heroic as well: Creature::InitEntry
     // does `SetEntry(Entry); // normal entry always` and swaps only

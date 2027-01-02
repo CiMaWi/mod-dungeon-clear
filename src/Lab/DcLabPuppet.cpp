@@ -145,14 +145,7 @@ void DcLabPuppet::CompleteTeleport()
     Player* human = Human();
     if (!human || !human->IsInWorld() || !human->IsBeingTeleportedNear() || !human->GetSession())
         return;
-    Player* mover = human->m_mover ? human->m_mover->ToPlayer() : nullptr;
-    if (!mover)
-        return;
-    WorldPacket ack(MSG_MOVE_TELEPORT_ACK, 20);
-    ack << mover->GetPackGUID();
-    ack << uint32(0);  // flags
-    ack << uint32(0);  // time
-    human->GetSession()->HandleMoveTeleportAck(ack);
+    human->GetSession()->CompleteNearTeleport();
 }
 
 void DcLabPuppet::Reset()

@@ -324,13 +324,9 @@ namespace
             return ObjectiveArriveResult::Done;
         }
 
-        // BuyItemFromVendorSlot reads the session's open vendor list first; a bot
-        // that last traded elsewhere would index someone else's stock.
-        bot->GetSession()->SetCurrentVendor(plugger->GetEntry());
         uint32 const want = AleMugsNeeded() - have;
         bool const bought = bot->BuyItemFromVendorSlot(plugger->GetGUID(), slot, ITEM_DARK_IRON_ALE_MUG,
                                                        static_cast<uint8>(want), NULL_BAG, NULL_SLOT);
-        bot->GetSession()->SetCurrentVendor(0);
         if (bought)
             LOG_INFO("playerbots.dungeonclear",
                      "[DC:{}] Grim Guzzler — bought {} Dark Iron Ale Mug(s) from Plugger Spazzring "
@@ -1569,5 +1565,5 @@ void RegisterBlackrockDepthsWings(std::unordered_map<uint32, DungeonWingLayout>&
             9938,    // Magmus
             9019,    // Emperor Dagran Thaurissan
         }, "brd-uc", /*lfgDungeonId*/ 276, /*terminalBossEntry*/ 9019, /*encounterMask*/ 0x7FE00u},
-    }, WingSelect::Explicit, /*defaultWing*/ "brd-db"};
+    }, WingSelect::Explicit, /*defaultWing*/ "brd-db", /*continueToNextWing*/ true};
 }

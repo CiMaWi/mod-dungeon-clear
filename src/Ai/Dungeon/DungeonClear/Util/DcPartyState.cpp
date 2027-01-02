@@ -140,16 +140,15 @@ bool DcPartyState::IsPartyReady(Player* bot, float minHpPct, float minMpPct, flo
     {
         if (member == bot)
             return true;
-        float const spread = spreadAnchor ? member->GetDistance(*spreadAnchor)
-                                          : bot->GetDistance(member);
+        float const toTank = bot->GetDistance(member);
         // The meal's margin is a party's: a raid does not wait for one member's meal (RaidWaitsForMember)
         bool const atMeal = !raid && AtMeal(member);
-        if (spread > DcLeftBehindRules::GateFor(maxSpread, atMeal, spreadAnchor != nullptr))
-            return false;
-        // Absolute tank<->member backstop (camp-anchored mode only): a stale
-        // camp sitting where the party stands passes the anchored spread
-        // forever while the tank glides away — cap the real gap too.
-        return maxTankGap <= 0.0f || bot->GetDistance(member) <= maxTankGap;
+        // maxTankGap (camp-anchored mode only): a stale camp sitting where the
+        // party stands passes the anchored spread forever while the tank glides
+        // away, so the real gap is capped too.
+        return !DungeonClearMath::OutOfPullRange(
+            toTank, spreadAnchor ? member->GetDistance(*spreadAnchor) : toTank,
+            DcLeftBehindRules::GateFor(maxSpread, atMeal, spreadAnchor != nullptr), maxTankGap);
     };
     auto const memberRecovered = [&](Player* member)
     {
@@ -313,7 +312,7 @@ DcPartyState::SpreadGate DcPartyState::GetSpreadGate(Player* bot, AiObjectContex
     }
 
     // Pull mode between maneuvers (Idle): hold-at-camp still pins the party at
-    // the camp, so "caught up" must be measured against the camp, not the tank —
+    // the camp, so "caught up" must accept the camp, not only the tank —
     // otherwise a camp standoff at/over PartyMaxSpread deadlocks the run (see
     // the header comment on SpreadGate). (0,0,0) camp = unset, fall back.
     if (context->GetValue<bool>(DcKey::PullMode)->Get() && pull.HasCamp())
@@ -330,11 +329,10 @@ DcPartyState::SpreadGate DcPartyState::GetSpreadGate(Player* bot, AiObjectContex
         float const maxDrag = DcSettings::GetFloat(bot, "PullMaxDrag");
         gate.maxTankGap = gate.maxSpread + std::max(setback, maxDrag);
 
-        // A CAMP THE TANK HAS LEFT BEHIND IS NO ANCHOR. Past maxTankGap a member
-        // standing AT the camp fails the backstop, and one standing with the tank
-        // fails the camp spread — no position passes both, so the gate is closed
-        // for good. Measure against the tank instead: the party is with it, and the
-        // next pull stamps a fresh camp. Live (tr-20261018-230400-6): the camp stayed
+        // A CAMP THE TANK HAS LEFT BEHIND IS NO ANCHOR. Past maxTankGap it says
+        // nothing about readiness. Measure against the tank instead: the party is
+        // with it, and the next pull stamps a fresh camp.
+        // Live (tr-20261018-230400-6): the camp stayed
         // at the throne-room door while the fight carried everyone 105yd south to the
         // Emperor's standoff; every member's recall latched RAN AWAY, and the tank
         // held "Waiting on Yidama, Zesh, Moge (out of range)" with all three within
@@ -729,10 +727,11 @@ std::string DcPartyState::DescribePartyNotReady(Player* bot,
         // matters only for which single reason we surface first; distance reads
         // most intuitively, then health, then mana.
         std::string reason;
+        float const toTank = bot->GetDistance(member);
         if (member != bot &&
-            ((spreadAnchor ? member->GetDistance(*spreadAnchor)
-                           : bot->GetDistance(member)) > maxSpread ||
-             (maxTankGap > 0.0f && bot->GetDistance(member) > maxTankGap)))
+            DungeonClearMath::OutOfPullRange(
+                toTank, spreadAnchor ? member->GetDistance(*spreadAnchor) : toTank,
+                maxSpread, maxTankGap))
             reason = "out of range";
         else if (member != bot && !spreadAnchor && !member->GetMap()->IsRaid() && AtMeal(member) &&
                  bot->GetDistance(member) > DcLeftBehindRules::GateFor(maxSpread, true, false))
